@@ -58,8 +58,11 @@ import {
   computeRoomStandingPosition,
   computeStreetStandingPosition,
   computeActorWaypoints,
+  computeStairGlideRoute,
+  createDormMotionAdapter,
   renderBuildingWorld,
 } from '../src/art.js';
+import { createActorMotion } from '../src/core/actor-motion.js';
 import { createRedrawController } from '../src/redraw.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -848,6 +851,220 @@ test('Phase B: dorm scene renders 5+ F1 slots, distinct sec_cctv vs sec_deadbolt
     // Vacant room sign "ว่างให้เช่า" & 8-step stairwell
     assert.ok(findAll(world, (n) => n.tag === 'text' && n.textContent === 'ว่างให้เช่า').length === 1);
     assert.ok(findAll(world, (n) => n.attrs.class === 'stair-steps').length >= 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Phase C: diagonal 8-step stair route from F2/F3 stays inside stairwell and never clips room walls', () => {
+  let s = createInitialState(970);
+  s.cleanCash = 90000;
+  s = buildStairs(s, 2).state;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  const rF3 = buildRoom(s, 3, 2, 1);
+  s = rF3.state;
+
+  const from = { x: slotLeftX(2) + 74, y: floorTopY(s, 3) + DIM.floor - 10, floor: 3, zone: 'room' };
+  const to = computeStreetStandingPosition(s, 'p_test', 0, 1);
+  const route = computeStairGlideRoute(s, from, { x: to.x, y: to.y, floor: 0, zone: 'street' });
+
+  // Must include landings & diagonal stair segments inside DIM.padX..DIM.padX+DIM.core
+  const stairDiags = [];
+  for (let i = 1; i < route.length; i += 1) {
+    const a = route[i - 1];
+    const b = route[i];
+    const dx = Math.abs(b.x - a.x);
+    const dy = Math.abs(b.y - a.y);
+    if (b.kind === 'stair_diag') {
+      stairDiags.push({ a, b, dx, dy });
+      assert.ok(dx > 10 && dy > 20, 'stair_diag must move diagonally along 8-step staircase');
+      assert.ok(a.x >= DIM.padX && a.x <= DIM.padX + DIM.core, 'stair start inside core');
+      assert.ok(b.x >= DIM.padX && b.x <= DIM.padX + DIM.core, 'stair end inside core');
+    } else {
+      assert.ok(dx < 0.1 || dy < 0.1, `non-stair segment ${a.kind}->${b.kind} must not clip diagonally`);
+    }
+  }
+  assert.equal(stairDiags.length, 2, 'F3 -> F1 descent must traverse 2 diagonal stair flights (F3->F2, F2->F1)');
+  assert.ok(route.some((p) => p.kind === 'landing' && p.floor === 3), 'must pass F3 landing');
+  assert.ok(route.some((p) => p.kind === 'front_door' && p.floor === 1), 'must pass F1 front door');
+  assert.equal(route[route.length - 1].kind, 'street');
+});
+
+test('Phase C: actor-motion initial spawn stays in room, flips scaleX by dx, pauses cleanly, and resumes from same point', () => {
+  let s = createInitialState(971);
+  s.cleanCash = 80000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 1, 1);
+  s = r1.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = acc.state;
+  const pid = acc.personId;
+  s.persons[pid].shift = 'morning';
+  s.persons[pid].age = 26;
+  s.persons[pid].jobId = 'office_clerk';
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      isConnected: true,
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+      },
+      querySelector(sel) {
+        const stack = [...this.children];
+        while (stack.length > 0) {
+          const n = stack.shift();
+          if (sel === '.actor-flip' && n.attrs.class === 'actor-flip') return n;
+          if (sel === '.who' && (n.attrs.class || '').startsWith('who')) return n;
+          if (sel.startsWith('.paper-actor[data-person-id="')) {
+            const id = sel.slice('.paper-actor[data-person-id="'.length, -2);
+            if (n.attrs.class === 'paper-actor' && n.attrs['data-person-id'] === id) return n;
+          }
+          if (n.children) stack.push(...n.children);
+        }
+        return null;
+      },
+    };
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const world = makeMockNode('g');
+    renderBuildingWorld(world, s, { timeOfDay: 'morning' });
+    const motion = createActorMotion(world, createDormMotionAdapter(), {
+      visRng: createVisualRng(971),
+      prefersReducedMotion: () => false,
+    });
+    motion.bindWorld(world);
+    motion.syncActors(s, 'morning');
+
+    // 1. Initial spawn for morning worker MUST be inside room (not warped to sidewalk)
+    const homePos = computeRoomStandingPosition(s, s.rooms[r1.roomId], 0, 1);
+    const snap0 = motion.getActorSnapshot(pid);
+    assert.equal(snap0.zone, 'room');
+    assert.ok(Math.abs(snap0.x - homePos.x) < 0.1 && Math.abs(snap0.y - homePos.y) < 0.1, 'morning worker must spawn in room on frame 0');
+
+    // 2. Step while running -> walks left toward hallway/stairs => facing === -1 (scaleX(-1))
+    motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
+    motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
+    const snapWalk = motion.getActorSnapshot(pid);
+    assert.ok(snapWalk.x < snap0.x, 'worker should move left toward stairwell');
+    assert.equal(snapWalk.facing, -1, 'walking left (dx < 0) must set facing = -1');
+    const flipNode = world.querySelector(`.paper-actor[data-person-id="${pid}"]`).querySelector('.actor-flip');
+    assert.ok(flipNode.attrs.transform.includes('scale(-1 1)'), 'actor-flip transform must apply scale(-1 1)');
+
+    // 3. When running === false -> delta === 0 (frozen in place)
+    motion.step(100, s, { running: false, speed: 1, timeOfDay: 'morning' });
+    motion.step(100, s, { running: false, speed: 1, timeOfDay: 'morning' });
+    const snapPaused = motion.getActorSnapshot(pid);
+    assert.equal(snapPaused.x, snapWalk.x, 'x must not move while paused');
+    assert.equal(snapPaused.y, snapWalk.y, 'y must not move while paused');
+
+    // 4. Resume running === true -> continues smoothly from exact paused coordinates
+    motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
+    const snapResumed = motion.getActorSnapshot(pid);
+    assert.ok(snapResumed.x < snapPaused.x, 'must continue moving from exact paused position');
+
+    // 5. Switch to evening (off shift) -> turns right (facing === 1) heading back to room
+    motion.step(100, s, { running: true, speed: 1, timeOfDay: 'evening' });
+    const snapBack = motion.getActorSnapshot(pid);
+    assert.equal(snapBack.facing, 1, 'walking right back to room (dx > 0) must set facing = 1');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Phase C: redraw.js partial-patches mood, lastClueWeek, and hiddenRevealed without rebuilding <g id="world">', () => {
+  let s = createInitialState(972);
+  s.cleanCash = 80000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = acc.state;
+  const pid = acc.personId;
+  s.persons[pid].mood = 55;
+  s.persons[pid].secretTrait = 'powder_dealer';
+  s.persons[pid].hiddenRevealed = false;
+  s.rooms[r1.roomId].lastClueWeek = 0;
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      isConnected: true,
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+      },
+      querySelector(sel) {
+        const stack = [...this.children];
+        while (stack.length > 0) {
+          const n = stack.shift();
+          if (sel === '.who' && (n.attrs.class || '').startsWith('who')) return n;
+          if (sel === '.night-clue-badge' && n.attrs.class === 'night-clue-badge') return n;
+          if (sel === 'text' && n.tag === 'text') return n;
+          if (sel.startsWith('.paper-actor[data-person-id="')) {
+            const id = sel.slice('.paper-actor[data-person-id="'.length, -2);
+            if (n.attrs.class === 'paper-actor' && n.attrs['data-person-id'] === id) return n;
+          }
+          if (sel.startsWith('[data-room-id="')) {
+            const id = sel.slice('[data-room-id="'.length, -2);
+            if (n.attrs['data-room-id'] === id) return n;
+          }
+          if (n.children) stack.push(...n.children);
+        }
+        return null;
+      },
+    };
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const world = makeMockNode('g');
+    const ctrl = createRedrawController(world);
+    assert.equal(ctrl.redraw(s, { timeOfDay: 'morning', force: true }).rebuilt, true);
+
+    const actorBefore = world.querySelector(`.paper-actor[data-person-id="${pid}"]`);
+    assert.equal(actorBefore.querySelector('.who').attrs.class, 'who idle');
+
+    // Change mood -> must NOT rebuild world, must patch .who class in place
+    s.persons[pid].mood = 88;
+    assert.equal(ctrl.redraw(s, { timeOfDay: 'morning' }).rebuilt, false);
+    assert.equal(world.querySelector(`.paper-actor[data-person-id="${pid}"]`), actorBefore, 'DOM node must be preserved');
+    assert.equal(actorBefore.querySelector('.who').attrs.class, 'who bounce');
+
+    // Change lastClueWeek -> must NOT rebuild, must inject .night-clue-badge in place
+    s.rooms[r1.roomId].lastClueWeek = 2;
+    assert.equal(ctrl.redraw(s, { timeOfDay: 'night' }).rebuilt, false);
+    const roomNode = world.querySelector(`[data-room-id="${r1.roomId}"]`);
+    const badge = roomNode.querySelector('.night-clue-badge');
+    assert.ok(badge, 'night-clue-badge should be patched into existing room node');
+    assert.equal(badge.querySelector('text').textContent, 'น่าสงสัยดึก!');
+
+    // Reveal secretTrait -> must NOT rebuild, must update badge textContent in place
+    s.persons[pid].hiddenRevealed = true;
+    assert.equal(ctrl.redraw(s, { timeOfDay: 'night' }).rebuilt, false);
+    assert.equal(roomNode.querySelector('.night-clue-badge').querySelector('text').textContent, 'สายขายแป้ง!');
   } finally {
     globalThis.document = prevDoc;
   }

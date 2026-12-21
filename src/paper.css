@@ -468,20 +468,14 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   white-space: nowrap;
 }
 
-/* Paper Glide transition (transform only — zero filter/blur; .who motion comes from src/core/paper-base.css) */
+/* Paper Glide actor outer layer (driven directly in rAF by actor-motion.js — no CSS transition conflict) */
 .paper-actor {
-  transition-property: transform;
-  transition-duration: 450ms;
-  transition-timing-function: cubic-bezier(0.35, 0.1, 0.25, 1);
   will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .room-bubble-btn, .float-badge, .svg-spotlight-ring {
     animation: none !important;
-  }
-  .paper-actor {
-    transition: none !important;
   }
 }
 

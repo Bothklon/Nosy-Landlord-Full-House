@@ -40,7 +40,8 @@ import {
   loadMeta,
   saveMeta,
 } from './save.js';
-import { DIM, getWorldBounds, getOutputAnchor, clampCamera, zoomAroundPoint } from './art.js';
+import { DIM, getWorldBounds, getOutputAnchor, clampCamera, zoomAroundPoint, createDormMotionAdapter } from './art.js';
+import { createActorMotion } from './core/actor-motion.js';
 import { createRedrawController } from './redraw.js';
 import { initNotices } from './notices.js';
 import {
@@ -68,8 +69,9 @@ const appEl = document.getElementById('app');
 
 let state = null;
 const timeCtrl = createTimeController({ speed: 1 });
-const redrawCtrl = createRedrawController(worldEl);
 const visRng = createVisualRng(Date.now());
+const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), { visRng });
+const redrawCtrl = createRedrawController(worldEl, { actorMotion });
 
 const uiState = {
   modal: null,
@@ -463,6 +465,7 @@ function handleAction(target) {
     uiState.tutorialStep = 'build_stairs';
     state = createInitialState(Date.now());
     saveLocal(state);
+    actorMotion.reset();
     fitCamera();
     renderAll(true);
     showToast('เริ่มเกมใหม่เรียบร้อย');
@@ -563,6 +566,7 @@ new ResizeObserver(() => fitCamera()).observe(stageEl);
 // Main rAF loop
 const BUBBLE_TTL_MS = 8000;
 let lastTs = performance.now();
+let lastLoopTod = '';
 function loop(ts) {
   const dt = ts - lastTs;
   lastTs = ts;
@@ -572,12 +576,17 @@ function loop(ts) {
     syncPauseFlags();
     const ticks = timeCtrl.advance(dt);
     const snap = timeCtrl.getSnapshot();
+    const running = timeCtrl.isRunning();
     updateTimeBarOnly(snap);
     stageEl.dataset.tod = snap.timeOfDay;
-    redrawCtrl.redraw(state, { timeOfDay: snap.timeOfDay, tutorialTarget: getTutorialTargetKey() });
+    if (snap.timeOfDay !== lastLoopTod) {
+      lastLoopTod = snap.timeOfDay;
+      redrawCtrl.redraw(state, { timeOfDay: snap.timeOfDay, tutorialTarget: getTutorialTargetKey() });
+    }
+    actorMotion.step(dt, state, { running, speed: snap.speed, timeOfDay: snap.timeOfDay });
 
     // Bubble TTL (8000ms) & spawn cooldown decrement ONLY while timeCtrl.isRunning() === true
-    if (timeCtrl.isRunning()) {
+    if (running) {
       if (uiState.activeBubble) {
         uiState.activeBubble.remainingMs -= safeDt;
         if (uiState.activeBubble.remainingMs <= 0) {

@@ -269,6 +269,195 @@ export function computeActorWaypoints(state, person, room, memberIndex, toWorkin
   return toWorking ? pathOut : pathOut.slice().reverse();
 }
 
+/**
+ * Diagonal 8-step Stair Glide route for Phase C actor-motion.js:
+ * Room -> Hallway -> Floor Landing -> Diagonal along 8 real stairs inside DIM.core (64px)
+ * -> F1 Entrance Door (99/1) -> Sidewalk (streetY + 34), or to/from F1 amenities.
+ * Never clips diagonally through room walls or floor slabs.
+ */
+export function computeStairGlideRoute(state, from, to) {
+  const fromFloor = Number.isFinite(from.floor) ? from.floor : 1;
+  const toFloor = Number.isFinite(to.floor) ? to.floor : 1;
+  const fromZone = from.zone || (fromFloor === 0 ? 'street' : 'room');
+  const toZone = to.zone || (toFloor === 0 ? 'street' : 'room');
+
+  // Same floor & same zone (e.g. room stroll or sidewalk patrol) -> pure horizontal glide
+  if (fromFloor === toFloor && fromZone === toZone) {
+    return [
+      { x: from.x, y: from.y, kind: fromZone, floor: fromFloor, zone: fromZone },
+      { x: to.x, y: to.y, kind: toZone, floor: toFloor, zone: toZone },
+    ];
+  }
+
+  const stairLeftX = DIM.padX + 12;          // bottom-left of 8-step stair run
+  const stairRightX = DIM.padX + 52;         // top-right landing of 8-step stair run
+  const doorX = DIM.padX + DIM.core / 2;     // F1 double-glass entrance (99/1)
+  const hallX = DIM.padX + DIM.core + 8;     // hallway just outside stairwell
+  const f1BaseY = floorBaseY(state, 1);
+  const streetBaseY = floorTopY(state, 1) + DIM.floor + 34;
+
+  const pts = [{ x: from.x, y: from.y, kind: fromZone, floor: fromFloor, zone: fromZone }];
+  const push = (x, y, kind, floor, zone) => {
+    const prev = pts[pts.length - 1];
+    if (prev && Math.abs(prev.x - x) < 0.2 && Math.abs(prev.y - y) < 0.2) return;
+    pts.push({ x, y, kind, floor, zone });
+  };
+
+  let curFloor = fromFloor;
+
+  // Step 1: Enter stairwell from starting zone
+  if (fromZone === 'street' || curFloor === 0) {
+    push(doorX, streetBaseY, 'street_entry', 0, 'street');
+    push(doorX, f1BaseY, 'front_door', 1, 'f1');
+    curFloor = 1;
+  } else if (fromZone === 'f1') {
+    if (toZone === 'street' || toFloor === 0) {
+      push(doorX, f1BaseY, 'front_door', 1, 'f1');
+      push(doorX, streetBaseY, 'street_entry', 0, 'street');
+      push(to.x, to.y, 'street', 0, 'street');
+      return pts;
+    }
+    push(stairLeftX, f1BaseY, 'landing', 1, 'f1');
+  } else {
+    const fy = floorBaseY(state, curFloor);
+    push(hallX, fy, 'hallway', curFloor, 'room');
+    push(stairRightX, fy, 'landing', curFloor, 'stairwell');
+  }
+
+  // Step 2: Traverse floors diagonally along the 8-step staircase inside DIM.core
+  const targetBuildingFloor = toFloor === 0 ? 1 : toFloor;
+  if (curFloor > targetBuildingFloor) {
+    // Going DOWN: right landing -> diagonal down to left landing of floor below
+    while (curFloor > targetBuildingFloor) {
+      push(stairRightX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
+      const nextFloor = curFloor - 1;
+      push(stairLeftX, floorBaseY(state, nextFloor), 'stair_diag', nextFloor, 'stairwell');
+      curFloor = nextFloor;
+    }
+  } else if (curFloor < targetBuildingFloor) {
+    // Going UP: left landing -> diagonal up to right landing of floor above
+    while (curFloor < targetBuildingFloor) {
+      push(stairLeftX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
+      const nextFloor = curFloor + 1;
+      push(stairRightX, floorBaseY(state, nextFloor), 'stair_diag', nextFloor, 'stairwell');
+      curFloor = nextFloor;
+    }
+  }
+
+  // Step 3: Exit stairwell to destination zone
+  if (toZone === 'street' || toFloor === 0) {
+    push(doorX, f1BaseY, 'front_door', 1, 'f1');
+    push(doorX, streetBaseY, 'street_entry', 0, 'street');
+    push(to.x, to.y, 'street', 0, 'street');
+  } else if (toZone === 'f1') {
+    push(hallX, f1BaseY, 'hallway', 1, 'f1');
+    push(to.x, to.y, 'f1', 1, 'f1');
+  } else {
+    const destY = floorBaseY(state, targetBuildingFloor);
+    push(hallX, destY, 'hallway', targetBuildingFloor, 'room');
+    push(to.x, to.y, 'room', targetBuildingFloor, 'room');
+  }
+
+  return pts;
+}
+
+/**
+ * Theme adapter connecting Dorm state & geometry to generic src/core/actor-motion.js.
+ */
+export function createDormMotionAdapter() {
+  return {
+    listActors(state, timeOfDay) {
+      const bounds = getWorldBounds(state);
+      const workingRoster = getWorkingRoster(state, timeOfDay);
+      const workerCount = Math.max(1, workingRoster.length);
+      const streetBaseY = floorTopY(state, 1) + DIM.floor + 34;
+      const sidewalkBounds = {
+        minX: DIM.padX + 22,
+        maxX: bounds.width - DIM.padX - 22,
+        y: streetBaseY,
+      };
+
+      // Installed F1 amenities as ambient visit targets
+      const f1Floor = (state.floors || []).find((f) => f.floor === 1);
+      const f1Y = floorBaseY(state, 1);
+      const ambientTargets = [];
+      if (f1Floor && Array.isArray(f1Floor.amenities)) {
+        f1Floor.amenities.forEach((aId, slotIdx) => {
+          if (!aId) return;
+          ambientTargets.push({
+            id: `F1_${slotIdx}`,
+            x: slotLeftX(slotIdx) + DIM.slotW / 2,
+            y: f1Y,
+            floor: 1,
+          });
+        });
+      }
+
+      const list = [];
+      for (const roomObj of Object.values(state.rooms || {})) {
+        if (!roomObj.householdId) continue;
+        const hh = state.households?.[roomObj.householdId];
+        if (!hh) continue;
+        const memberCount = hh.memberIds.length;
+        const rx = slotLeftX(roomObj.slot);
+        const rw = (roomObj.width || 1) * DIM.slotW;
+        const roomY = floorBaseY(state, roomObj.floor);
+        // Keep room stroll clear of left bed (8..56) and right door (rw-24..rw)
+        const hasBed = Boolean(roomObj.furniture?.bed);
+        const minRoomX = rx + (hasBed && roomObj.width === 1 ? 58 : 24);
+        const maxRoomX = rx + rw - 28;
+
+        hh.memberIds.forEach((pid, idx) => {
+          const p = state.persons?.[pid];
+          if (!p || p.status !== 'active') return;
+          const homePos = computeRoomStandingPosition(state, roomObj, idx, memberCount);
+          const workerIndex = workingRoster.indexOf(pid);
+          const workPos = computeStreetStandingPosition(
+            state,
+            pid,
+            workerIndex >= 0 ? workerIndex : 0,
+            workerCount
+          );
+          list.push({
+            id: p.id,
+            homePos,
+            workPos,
+            isWorking: isPersonWorkingAt(p, timeOfDay),
+            floor: roomObj.floor,
+            roomBounds: {
+              minX: Math.min(minRoomX, maxRoomX - 4),
+              maxX: maxRoomX,
+              y: roomY,
+            },
+            ambientTargets,
+            sidewalkBounds,
+          });
+        });
+      }
+      return list;
+    },
+    buildRoute(state, from, to) {
+      return computeStairGlideRoute(state, from, to);
+    },
+  };
+}
+
+export function getActorMoodClass(person, timeOfDay, isWorking = false) {
+  const mood = person.mood >= 75
+    ? 'happy'
+    : person.mood <= 30
+      ? 'angry'
+      : (timeOfDay === 'night' && !isWorking ? 'sleepy' : 'main');
+  const motionCls = mood === 'happy'
+    ? 'bounce'
+    : mood === 'angry'
+      ? 'annoyed'
+      : mood === 'sleepy'
+        ? 'quiet'
+        : 'idle';
+  return { mood, motionCls };
+}
+
 export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tutorialTarget = null } = {}) {
   while (worldEl.firstChild) worldEl.removeChild(worldEl.firstChild);
   applyWorldTimeOfDay(worldEl, timeOfDay);
@@ -424,9 +613,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
   }
   worldEl.appendChild(roomsLayer);
 
-  // 7. Residents Layer (Paper Glide Actors + V4 .who mood motion)
+  // 7. Residents Layer (3-Layer SVG: .paper-actor > .actor-flip > .who)
+  // Initial DOM spawns every actor inside their home room so morning workers walk down stairs smoothly
   const actorsLayer = el('g', { id: 'actors-layer' });
-  const workingRoster = getWorkingRoster(state, timeOfDay);
   const actorScale = 0.36;
   for (const roomObj of Object.values(state.rooms || {})) {
     if (!roomObj.householdId) continue;
@@ -436,32 +625,36 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     hh.memberIds.forEach((pid, idx) => {
       const p = state.persons[pid];
       if (!p || p.status !== 'active') return;
-      const workerIndex = workingRoster.indexOf(pid);
-      const pos = computeActorPosition(state, p, roomObj, idx, timeOfDay, {
-        memberCount,
-        workerIndex: workerIndex >= 0 ? workerIndex : 0,
-        workerCount: Math.max(1, workingRoster.length),
-      });
-      const mood = p.mood >= 75 ? 'happy' : p.mood <= 30 ? 'angry' : (timeOfDay === 'night' && !pos.working ? 'sleepy' : 'main');
-      const motionCls = mood === 'happy' ? 'bounce' : mood === 'angry' ? 'annoyed' : mood === 'sleepy' ? 'quiet' : 'idle';
+      const homePos = computeRoomStandingPosition(state, roomObj, idx, memberCount);
+      const { mood, motionCls } = getActorMoodClass(p, timeOfDay, false);
       const seed = fnv1a(p.id);
       const delay = (-0.2 - ((seed % 230) / 100)).toFixed(2);
       const vary = ((((seed >> 4) % 60) - 30) / 100).toFixed(2);
       const unitPx = (1.3 / actorScale).toFixed(2);
 
+      // Layer 1: .paper-actor (x, y position & scale — owned by actor-motion.js)
       const actorG = el('g', {
         class: 'paper-actor',
         'data-person-id': p.id,
-        'data-working': pos.working ? '1' : '0',
+        'data-working': '0',
+        transform: `translate(${homePos.x.toFixed(1)} ${homePos.y.toFixed(1)}) scale(${actorScale})`,
       });
-      actorG.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px) scale(${actorScale})`;
 
+      // Layer 2: .actor-flip (horizontal facing scaleX(±1) + gentle walk bob — owned by actor-motion.js)
+      const flipG = el('g', {
+        class: 'actor-flip',
+        transform: 'translate(0 0) scale(1 1)',
+      });
+
+      // Layer 3: .who (CSS keyframe mood animation pivoted at feet 0,0 — owned by paper-base.css)
       const whoG = el('g', {
         class: `who ${motionCls}`,
         style: `--delay:${delay}s;--vary:${vary}s;--u:${unitPx}px`,
       });
       whoG.appendChild(createPersonGroup(p.look, mood, p.age < 15));
-      actorG.appendChild(whoG);
+
+      flipG.appendChild(whoG);
+      actorG.appendChild(flipG);
       actorsLayer.appendChild(actorG);
     });
   }
