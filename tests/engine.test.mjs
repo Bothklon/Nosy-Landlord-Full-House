@@ -18,6 +18,7 @@ import {
   expandBuildingWidth,
   buildStairs,
   buildF1Amenity,
+  upgradeF1Amenity,
   demolishF1Amenity,
   buildRoom,
   upgradeRoom,
@@ -29,6 +30,15 @@ import {
   executeRoomMove,
   resolveRentDeferChat,
   resolveDepositDrama,
+  resolveBuildingEvent,
+  resolveAnnualAward,
+  acceptTenantQuest,
+  declineTenantQuest,
+  hostBigEvent,
+  getSeasonInfo,
+  getMarketTrendInfo,
+  getF1AmenityTier,
+  computeDormIdentity,
   evictHousehold,
   getMilestonesStatus,
   claimMilestone,
@@ -122,7 +132,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.3');
+  assert.equal(GAME_VERSION, '0.2.4');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -442,10 +452,10 @@ test('save round-trip & v0.1.0 -> v0.1.1 migration preserve fields with zero NaN
   assert.equal(legacy.heat, 100);
 });
 
-test('data integrity: 12 bubbles, 4 3-episode arcs, 6 secret traits, secular Thai tone', () => {
+test('data integrity: 32+ bubbles, 10+ 3-episode arcs, 6 secret traits, secular Thai tone', () => {
   assert.equal(data.traits.secretTraits.length, 6);
-  assert.equal(data.arcs.bubbles.length, 12);
-  assert.equal(data.arcs.arcs.length, 4);
+  assert.ok(data.arcs.bubbles.length >= 32, 'Expected >= 32 bubbles');
+  assert.ok(data.arcs.arcs.length >= 10, 'Expected >= 10 arcs');
   for (const arc of data.arcs.arcs) {
     assert.equal(arc.episodes.length, 3, `Arc ${arc.id} must have 3 episodes`);
   }
@@ -2173,4 +2183,153 @@ test('v0.2.3: Deposit drama on move-out (3 choices) & 10 Milestones manual claim
   assert.equal(claimRes.state.milestones.hasTycoonBadge, true);
   assert.equal(claimMilestone(claimRes.state, 'year3_clean').error, 'ALREADY_CLAIMED');
   assert.equal(hasAnyNaN(normalizeState(claimRes.state)), false);
+});
+
+test('v0.2.4: 3-Season Calendar, Soi 9 Market Trend, and F1 Amenity Lv.1-3 + structureKey Re-bake', () => {
+  assert.equal(getSeasonInfo(1).id, 'summer');
+  assert.equal(getSeasonInfo(14).festivalId, 'songkran');
+  assert.equal(getSeasonInfo(20).id, 'rainy');
+  assert.equal(getSeasonInfo(20).isRainy, true);
+  assert.equal(getSeasonInfo(39).festivalId, 'valentine');
+  assert.equal(getSeasonInfo(48).id, 'cool');
+  assert.equal(getSeasonInfo(48).isFestival, true);
+
+  let s = createInitialState(2401);
+  s.cash = 100000;
+  const t0 = getMarketTrendInfo(s);
+  assert.ok(['transit_boom', 'new_dorm_rival', 'crackdown_week'].includes(t0.id));
+
+  // Build F1 laundry & upgrade Lv.1 -> Lv.2 -> Lv.3, verifying structureKey changes each time
+  s = buildF1Amenity(s, 0, 'coin_laundry').state;
+  const k1 = computeStructureKey(s, null);
+  const up2 = upgradeF1Amenity(s, 0);
+  assert.equal(up2.ok, true);
+  assert.equal(up2.level, 2);
+  assert.equal(up2.state.floors[0].amenityLevels[0], 2);
+  const k2 = computeStructureKey(up2.state, null);
+  const up3 = upgradeF1Amenity(up2.state, 0);
+  assert.equal(up3.ok, true);
+  assert.equal(up3.level, 3);
+  assert.equal(up3.state.floors[0].amenityLevels[0], 3);
+  const k3 = computeStructureKey(up3.state, null);
+  assert.equal(new Set([k1, k2, k3]).size, 3, 'F1 Lv.1 -> Lv.2 -> Lv.3 must change structureKey for Baked Canvas re-bake');
+  assert.equal(upgradeF1Amenity(up3.state, 0).error, 'MAX_F1_LEVEL');
+  assert.equal(getF1AmenityTier('coin_laundry', 3).laundryVibeMult, 0);
+
+  // Verify Lv.3 coin_laundry eliminates laundry_vibe on F2 quiet room
+  let sChem = buildStairs(up3.state, 2).state;
+  const rm = buildRoom(sChem, 2, 0, 1); sChem = rm.state;
+  const acc = acceptApplicant(sChem, sChem.applicants[0].id, rm.roomId); sChem = acc.state;
+  sChem.persons[acc.personId].traits = ['quiet'];
+  const chem = evaluateBuildingChemistry(sChem);
+  assert.equal(chem.discoveredIds.includes('laundry_vibe'), false, 'Lv.3 coin_laundry must eliminate laundry_vibe 100%');
+});
+
+test('v0.2.4: 32+ Bubbles, 10+ Mini-Arcs (x3 eps), Special Tenant Quests & Building-Wide Events', () => {
+  assert.ok((data.arcs.bubbles || []).length >= 32, `Expected >=32 bubbles, got ${data.arcs.bubbles?.length}`);
+  assert.ok((data.arcs.arcs || []).length >= 10, `Expected >=10 mini-arcs, got ${data.arcs.arcs?.length}`);
+  for (const arc of data.arcs.arcs) {
+    assert.equal(arc.episodes.length, 3, `Arc ${arc.id} must have 3 episodes`);
+  }
+
+  // Test Special Tenant Quest acceptance & auto-completion on buying AC
+  let s = createInitialState(2402);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  const rm = buildRoom(s, 2, 0, 1); s = rm.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, rm.roomId); s = acc.state;
+  const chatId = 'msg_q_test';
+  s.chats.unshift({
+    id: chatId,
+    week: s.week,
+    kind: 'quest',
+    senderName: s.persons[acc.personId].name,
+    roomId: rm.roomId,
+    text: 'ช่วยติดแอร์ให้หน่อย',
+    read: false,
+    actionState: 'pending',
+    meta: { questType: 'quest_ac', roomId: rm.roomId, floor: 2, personId: acc.personId, deadlineWeek: s.week + 4 },
+  });
+  const accQ = acceptTenantQuest(s, chatId);
+  assert.equal(accQ.ok, true);
+  assert.equal(accQ.state.activeQuests.length, 1);
+
+  const cashBefore = accQ.state.cash;
+  const boughtAc = buyFurniture(accQ.state, rm.roomId, 'cool_ac');
+  assert.equal(boughtAc.ok, true);
+  assert.equal(boughtAc.state.activeQuests.length, 0, 'Quest should auto-complete upon installing cool_ac');
+  assert.equal(boughtAc.state.stats.questsCompleted, 1);
+  assert.equal(boughtAc.state.rooms[rm.roomId].questRentBonus, 200);
+  assert.equal(boughtAc.state.cash, cashBefore - 2600 + 1200);
+
+  // Test Building-Wide Event resolution
+  let sEv = boughtAc.state;
+  sEv.pendingEvent = {
+    type: 'building_event',
+    eventId: 'soi_outage',
+    title: 'ไฟดับ/น้ำไม่ไหลทั้งซอย!',
+    text: 'ทดสอบ',
+    choices: [
+      { label: 'แก้ด่วน', cash: -1200, mood: 6, pageRisk: -4 },
+      { label: 'รอซ่อม', cash: 0, mood: -8, pageRisk: 5 },
+    ],
+  };
+  const rEv = resolveBuildingEvent(sEv, 0);
+  assert.equal(rEv.ok, true);
+  assert.equal(rEv.state.pendingEvent, null);
+});
+
+test('v0.2.4: Dorm Identity, Room Legacy (blessed/haunted), Big Events, Annual Awards (48w) & v0.2.3 Save Migration', () => {
+  let s = createInitialState(2403);
+  s.cash = 100000;
+  s = buildStairs(s, 2).state;
+  const rm = buildRoom(s, 2, 0, 1); s = rm.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, rm.roomId); s = acc.state;
+
+  // Room legacy: blessed (+8% rent)
+  const baseRent = getRoomRent(s, rm.roomId);
+  s.rooms[rm.roomId].legacy = 'blessed';
+  const blessedRent = getRoomRent(s, rm.roomId);
+  assert.ok(blessedRent > baseRent, 'blessed room must increase rent by +8%');
+
+  // Room legacy: haunted cleansed by Big Event 'merit' (1x per 48 weeks)
+  s.rooms[rm.roomId].legacy = 'haunted';
+  const meritRes = hostBigEvent(s, 'merit');
+  assert.equal(meritRes.ok, true);
+  assert.equal(meritRes.state.rooms[rm.roomId].legacy, null, 'merit big event must cleanse haunted rooms');
+  assert.equal(hostBigEvent(meritRes.state, 'merit').error, 'EVENT_ONCE_PER_YEAR');
+
+  // Dorm Identity calculation
+  s.heat = 60;
+  assert.equal(computeDormIdentity(s).id, 'shady_legend');
+
+  // Annual Award triggers at week 48
+  let s47 = createInitialState(2404);
+  s47.week = 47;
+  const t48 = tickWeek(s47);
+  assert.equal(t48.state.week, 48);
+  assert.equal(t48.state.annualAwards.length, 1);
+  assert.equal(t48.state.pendingEvent?.type, 'annual_award');
+  const ack = resolveAnnualAward(t48.state);
+  assert.equal(ack.ok, true);
+  assert.equal(ack.state.pendingEvent, null);
+
+  // Backward-compatible v0.2.3 save migration (missing amenityLevels, marketTrend, activeQuests, annualAwards, legacy)
+  const v023Save = {
+    v: 1,
+    gameVersion: '0.2.3',
+    week: 12,
+    cash: 25000,
+    floors: [
+      { floor: 1, kind: 'hub', hasStairs: true, slots: 5, amenities: ['coin_laundry', null, null, null, null] },
+      { floor: 2, kind: 'residential', hasStairs: true, slots: 5 },
+    ],
+    rooms: { rm_1: { id: 'rm_1', floor: 2, slot: 0, width: 1, level: 1, furniture: { bed: 'bed_basic' } } },
+  };
+  const migrated = normalizeState(v023Save);
+  assert.equal(hasAnyNaN(migrated), false);
+  assert.deepEqual(migrated.floors[0].amenityLevels, [1, 1, 1, 1, 1]);
+  assert.equal(migrated.rooms.rm_1.legacy, null);
+  assert.ok(Array.isArray(migrated.annualAwards));
+  assert.ok(Array.isArray(migrated.activeQuests));
 });

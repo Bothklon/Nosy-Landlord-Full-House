@@ -12,6 +12,7 @@ import {
   expandBuildingWidth,
   buildStairs,
   buildF1Amenity,
+  upgradeF1Amenity,
   demolishF1Amenity,
   buildRoom,
   upgradeRoom,
@@ -26,6 +27,12 @@ import {
   negotiateApplicantDeposit,
   markChatNoticesRead,
   resolveRentDeferChat,
+  acceptTenantQuest,
+  declineTenantQuest,
+  hostBigEvent,
+  resolveBuildingEvent,
+  resolveAnnualAward,
+  getSeasonInfo,
   executeRoomMove,
   resolveDepositDrama,
   claimMilestone,
@@ -212,12 +219,18 @@ function renderAll(forceWorld = false) {
   syncPauseFlags();
   const snap = timeCtrl.getSnapshot();
   stageEl.dataset.tod = snap.timeOfDay;
+  stageEl.classList.toggle('is-paused', !timeCtrl.isRunning());
   renderHud(hudEl, state, snap, uiState);
   renderDock(dockEl, state, snap, uiState);
   renderStageBubbles(bubblesEl, uiState.activeBubble);
   renderTutorialCard(tutorialCardEl, uiState);
   renderSheet(sheetEl, state, uiState);
-  redrawCtrl.redraw(state, { timeOfDay: snap.timeOfDay, tutorialTarget: getTutorialTargetKey(), force: forceWorld });
+  redrawCtrl.redraw(state, {
+    timeOfDay: snap.timeOfDay,
+    tutorialTarget: getTutorialTargetKey(),
+    seasonInfo: getSeasonInfo(state.week),
+    force: forceWorld,
+  });
 }
 
 function commit(nextState, toastMsg = null) {
@@ -498,6 +511,31 @@ function handleAction(target) {
     commit(res.state, `รื้อร้านแล้ว คืนเงิน +${res.refund.toLocaleString()} บาท`);
     return;
   }
+  if (act === 'confirmUpgradeF1') {
+    const res = upgradeF1Amenity(state, Number(target.dataset.slot));
+    if (!res.ok) return showToast(res.error === 'INSUFFICIENT_CASH' ? 'เงินหอไม่พออัปเกรดร้านชั้น 1' : 'อัปเกรดร้านไม่สำเร็จ');
+    commit(res.state, `อัปเกรดเป็น ${res.tier.name} (Lv.${res.level}) แล้ว!`);
+    return;
+  }
+  if (act === 'acceptQuest') {
+    const res = acceptTenantQuest(state, target.dataset.chatId);
+    if (res.ok) commit(res.state, 'รับคำขอพิเศษแล้ว! ทำให้ทันภายใน 4 สัปดาห์');
+    return;
+  }
+  if (act === 'declineQuest') {
+    const res = declineTenantQuest(state, target.dataset.chatId);
+    if (res.ok) commit(res.state, 'ปฏิเสธคำขอพิเศษแล้ว');
+    return;
+  }
+  if (act === 'hostBigEvent') {
+    const res = hostBigEvent(state, target.dataset.bigEvent);
+    if (!res.ok) {
+      if (res.error === 'EVENT_ONCE_PER_YEAR') return showToast(`จัดได้ปีละครั้ง (รออีก ${res.remainWeeks} สัปดาห์)`);
+      return showToast('เงินหอไม่พอจัดกิจกรรมใหญ่');
+    }
+    commit(res.state, `จัดงาน "${res.event.name}" เรียบร้อย!`);
+    return;
+  }
   if (act === 'confirmBuildFloor') {
     const res = buildFloor(state);
     if (!res.ok) return showToast('เงินหอไม่พอต่อเติมชั้นใหม่');
@@ -594,6 +632,16 @@ function handleAction(target) {
   if (act === 'pickDepositChoice' && state.pendingEvent?.type === 'deposit_drama') {
     const res = resolveDepositDrama(state, Number(target.dataset.idx));
     if (res.ok) commit(res.state, 'เคลียร์เรื่องคืนมัดจำเรียบร้อย');
+    return;
+  }
+  if (act === 'pickBuildingEventChoice' && state.pendingEvent?.type === 'building_event') {
+    const res = resolveBuildingEvent(state, Number(target.dataset.idx));
+    if (res.ok) commit(res.state, 'จัดการเหตุการณ์ทั้งตึกเรียบร้อย');
+    return;
+  }
+  if (act === 'ackAnnualAward' && state.pendingEvent?.type === 'annual_award') {
+    const res = resolveAnnualAward(state);
+    if (res.ok) commit(res.state, 'เก็บถ้วยรางวัลเข้าหน้าทะเบียนหอแล้ว!');
     return;
   }
   if (act === 'copySaveCode') {
@@ -736,9 +784,14 @@ function loop(ts) {
     const running = timeCtrl.isRunning();
     updateTimeBarOnly(snap);
     stageEl.dataset.tod = snap.timeOfDay;
+    stageEl.classList.toggle('is-paused', !running);
     if (snap.timeOfDay !== lastLoopTod) {
       lastLoopTod = snap.timeOfDay;
-      redrawCtrl.redraw(state, { timeOfDay: snap.timeOfDay, tutorialTarget: getTutorialTargetKey() });
+      redrawCtrl.redraw(state, {
+        timeOfDay: snap.timeOfDay,
+        tutorialTarget: getTutorialTargetKey(),
+        seasonInfo: getSeasonInfo(state.week),
+      });
     }
     actorMotion.step(dt, state, { running, speed: snap.speed, timeOfDay: snap.timeOfDay });
 

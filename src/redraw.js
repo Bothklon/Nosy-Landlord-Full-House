@@ -15,6 +15,7 @@ import {
   createNightClueBadge,
   renderBuildingWorld,
   applyWorldTimeOfDay,
+  applyWorldSeason,
   applyShadowboxTod,
   getActorMoodClass,
   isPersonWorkingAt,
@@ -44,7 +45,7 @@ function getRoomClueText(state, roomObj) {
 
 export function computeStructureKey(state, tutorialTarget) {
   const floorSig = (state.floors || [])
-    .map((f) => `${f.floor}:${f.slots || 0}:${f.hasStairs ? 1 : 0}:${f.hasKeycard ? 1 : 0}:${(f.amenities || []).join(',')}`)
+    .map((f) => `${f.floor}:${f.slots || 0}:${f.hasStairs ? 1 : 0}:${f.hasKeycard ? 1 : 0}:${(f.amenities || []).join(',')}:${(f.amenityLevels || []).join(',')}`)
     .join('|');
   const roomSig = Object.values(state.rooms || {})
     .map((r) => {
@@ -64,6 +65,7 @@ export function computeStructureKey(state, tutorialTarget) {
 export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null } = {}) {
   let lastStructureKey = '';
   let lastTimeOfDay = '';
+  let lastSeasonKey = '';
   let lastBakePromise = null;
 
   function patchDynamicVisuals(state, timeOfDay) {
@@ -123,12 +125,15 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
     });
   }
 
-  function redraw(state, { timeOfDay = 'morning', tutorialTarget = null, force = false } = {}) {
+  function redraw(state, { timeOfDay = 'morning', tutorialTarget = null, seasonInfo = null, force = false } = {}) {
     const key = computeStructureKey(state, tutorialTarget);
+    const seasonKey = seasonInfo ? `${seasonInfo.id}:${seasonInfo.isRainy ? 1 : 0}:${seasonInfo.isFestival ? 1 : 0}` : '';
     if (force || key !== lastStructureKey) {
       renderBuildingWorld(worldEl, state, { timeOfDay, tutorialTarget });
+      if (seasonInfo) applyWorldSeason(worldEl, seasonInfo);
       lastStructureKey = key;
       lastTimeOfDay = timeOfDay;
+      lastSeasonKey = seasonKey;
       if (actorMotion) {
         actorMotion.bindWorld(worldEl);
         actorMotion.syncActors(state, timeOfDay);
@@ -144,6 +149,11 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
         actorMotion.syncActors(state, timeOfDay);
       }
       triggerBake(state, key, timeOfDay);
+    }
+
+    if (seasonInfo && seasonKey !== lastSeasonKey) {
+      applyWorldSeason(worldEl, seasonInfo);
+      lastSeasonKey = seasonKey;
     }
 
     patchDynamicVisuals(state, timeOfDay);

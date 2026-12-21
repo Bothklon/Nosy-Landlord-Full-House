@@ -30,7 +30,12 @@
       "cost": 2400,
       "weeklyIncome": 200,
       "moodBonus": 3,
-      "desc": "ทำเงินสะอาด +200/สัปดาห์ · อารมณ์ลูกบ้าน +3"
+      "desc": "ทำเงินสะอาด +200/สัปดาห์ · อารมณ์ลูกบ้าน +3",
+      "tiers": [
+        { "level": 1, "name": "เครื่องซักผ้าหยอดเหรียญ", "weeklyIncome": 200, "moodBonus": 3, "laundryVibeMult": 1, "desc": "รายได้ +200/สัปดาห์ · อารมณ์ +3 (หน้าฝน +30%)" },
+        { "level": 2, "name": "ร้านซักอบด่วน", "upgradeCost": 3500, "weeklyIncome": 420, "moodBonus": 5, "laundryVibeMult": 0.5, "desc": "รายได้ +420/สัปดาห์ · อารมณ์ +5 · ลดแรงสั่นชั้น 2 ลง 50%" },
+        { "level": 3, "name": "ศูนย์ซักอบรีดครบวงจร", "upgradeCost": 6500, "weeklyIncome": 680, "moodBonus": 7, "laundryVibeMult": 0, "desc": "รายได้ +680/สัปดาห์ · อารมณ์ +7 · ตัดแรงสั่น 100% · หน้าฝน +30%" }
+      ]
     },
     {
       "id": "vending_noodle",
@@ -38,7 +43,12 @@
       "cost": 3000,
       "weeklyIncome": 250,
       "moodBonus": 4,
-      "desc": "ทำเงินสะอาด +250/สัปดาห์ · สายกะดึกปลื้ม"
+      "desc": "ทำเงินสะอาด +250/สัปดาห์ · สายกะดึกปลื้ม",
+      "tiers": [
+        { "level": 1, "name": "ตู้กดบะหมี่ 24 ชม.", "weeklyIncome": 250, "moodBonus": 4, "applicantBonus": 0, "desc": "รายได้ +250/สัปดาห์ · อารมณ์ +4 · สายกะดึกปลื้ม" },
+        { "level": 2, "name": "มินิมาร์ทใต้หอ", "upgradeCost": 3500, "weeklyIncome": 480, "moodBonus": 6, "applicantBonus": 0, "desc": "รายได้ +480/สัปดาห์ · อารมณ์ +6" },
+        { "level": 3, "name": "มินิมาร์ท & คาเฟ่ 24 ชม.", "upgradeCost": 6500, "weeklyIncome": 780, "moodBonus": 8, "applicantBonus": 1, "desc": "รายได้ +780/สัปดาห์ · อารมณ์ +8 · ใบสมัคร +1" }
+      ]
     },
     {
       "id": "parcel_desk",
@@ -47,7 +57,12 @@
       "weeklyIncome": 290,
       "moodBonus": 2,
       "pageRiskReduce": 1.2,
-      "desc": "ทำเงินสะอาด +290/สัปดาห์ · ลดเสี่ยงเพจแฉ"
+      "desc": "ทำเงินสะอาด +290/สัปดาห์ · ลดเสี่ยงเพจแฉ",
+      "tiers": [
+        { "level": 1, "name": "โต๊ะรับพัสดุนิติ", "weeklyIncome": 290, "moodBonus": 2, "pageRiskReduce": 1.2, "preventTheft": false, "shadyScanBoost": 0, "desc": "รายได้ +290/สัปดาห์ · ลดเพจแฉ -1.2/สัปดาห์" },
+        { "level": 2, "name": "ห้องนิติ & ล็อกเกอร์", "upgradeCost": 3500, "weeklyIncome": 460, "moodBonus": 4, "pageRiskReduce": 1.8, "preventTheft": true, "shadyScanBoost": 0, "desc": "รายได้ +460/สัปดาห์ · ลดเพจแฉ -1.8/สัปดาห์ · กันพัสดุหาย" },
+        { "level": 3, "name": "ศูนย์นิติอัจฉริยะ", "upgradeCost": 6500, "weeklyIncome": 700, "moodBonus": 5, "pageRiskReduce": 2.5, "preventTheft": true, "shadyScanBoost": 0.15, "desc": "รายได้ +700/สัปดาห์ · ลดเพจแฉ -2.5/สัปดาห์ · สแกนพิรุธสายเทา +15%" }
+      ]
     }
   ],
   "FURNITURE": [

@@ -94,6 +94,40 @@ export function normalizeState(raw) {
       quietHours: Boolean(raw.dormRules?.quietHours),
       strictScreen: Boolean(raw.dormRules?.strictScreen),
     },
+    marketTrend: {
+      id: ['new_dorm_rival', 'transit_boom', 'crackdown_week'].includes(raw.marketTrend?.id)
+        ? raw.marketTrend.id
+        : 'transit_boom',
+      untilWeek: Math.max(1, Math.floor(safeNum(raw.marketTrend?.untilWeek, Math.max(8, safeNum(raw.week, 1) + 7)))),
+    },
+    activeQuests: Array.isArray(raw.activeQuests)
+      ? raw.activeQuests.filter((q) => q && typeof q === 'object').slice(0, 6).map((q) => ({
+        id: String(q.id || `qst_${base.seq}`),
+        chatId: String(q.chatId || ''),
+        questType: String(q.questType || 'quest_noodle'),
+        roomId: typeof q.roomId === 'string' ? q.roomId : null,
+        floor: Math.max(1, Math.floor(safeNum(q.floor, 2))),
+        personId: typeof q.personId === 'string' ? q.personId : null,
+        senderName: String(q.senderName || 'ลูกบ้าน'),
+        deadlineWeek: Math.max(1, Math.floor(safeNum(q.deadlineWeek, safeNum(raw.week, 1) + 4))),
+        status: ['accepted', 'completed', 'expired'].includes(q.status) ? q.status : 'accepted',
+      }))
+      : [],
+    bigEventLastWeek: {
+      merit: Math.max(0, Math.floor(safeNum(raw.bigEventLastWeek?.merit, 0))),
+      mookata: Math.max(0, Math.floor(safeNum(raw.bigEventLastWeek?.mookata, 0))),
+      repaint: Math.max(0, Math.floor(safeNum(raw.bigEventLastWeek?.repaint, 0))),
+    },
+    annualAwards: Array.isArray(raw.annualAwards)
+      ? raw.annualAwards.filter((a) => a && typeof a === 'object').slice(0, 20).map((a) => ({
+        year: Math.max(1, Math.floor(safeNum(a.year, 1))),
+        id: String(a.id || 'people_choice'),
+        icon: String(a.icon || '🏆'),
+        title: String(a.title || 'หอขวัญใจชาวซอย'),
+        summary: String(a.summary || ''),
+        bonus: Math.max(0, Math.round(safeNum(a.bonus, 2000))),
+      }))
+      : [],
   };
 
   // Building width (migrate legacy 3-slot saves cleanly to minimum 5 slots)
@@ -131,6 +165,9 @@ export function normalizeState(raw) {
         const am = Array.isArray(f?.amenities) ? f.amenities.slice(0, detectedWidth) : [];
         while (am.length < detectedWidth) am.push(null);
         entry.amenities = am.map((x) => (typeof x === 'string' && x ? x : null));
+        const lv = Array.isArray(f?.amenityLevels) ? f.amenityLevels.slice(0, detectedWidth) : [];
+        while (lv.length < detectedWidth) lv.push(1);
+        entry.amenityLevels = lv.map((x) => clamp(Math.floor(safeNum(x, 1)), 1, 3));
       }
       return entry;
     });
@@ -168,6 +205,9 @@ export function normalizeState(raw) {
         lastClueWeek: Math.max(0, Math.floor(safeNum(r.lastClueWeek, 0))),
         lastInspectedWeek: Math.max(0, Math.floor(safeNum(r.lastInspectedWeek, 0))),
         wearScore: Math.max(0, safeNum(r.wearScore, 0)),
+        legacy: ['blessed', 'haunted'].includes(r.legacy) ? r.legacy : null,
+        blessedEvents: Math.max(0, Math.floor(safeNum(r.blessedEvents, 0))),
+        questRentBonus: Math.max(0, Math.round(safeNum(r.questRentBonus, 0))),
       };
     }
   }
@@ -233,6 +273,9 @@ export function normalizeState(raw) {
         status: ['active', 'waiting_room', 'alumni', 'passed'].includes(p.status) ? p.status : 'active',
         moveInWeek: Math.max(0, Math.floor(safeNum(p.moveInWeek, 0))),
         moveInProp: typeof p.moveInProp === 'string' ? p.moveInProp : null,
+        vipId: typeof p.vipId === 'string' ? p.vipId : null,
+        vipTag: typeof p.vipTag === 'string' ? p.vipTag : null,
+        vipRentBonus: Math.max(0, Math.round(safeNum(p.vipRentBonus, 0))),
       };
     }
   }
@@ -265,6 +308,9 @@ export function normalizeState(raw) {
         referredBy: a.referredBy && typeof a.referredBy === 'object'
           ? { personId: String(a.referredBy.personId || ''), name: String(a.referredBy.name || '') }
           : null,
+        vipId: typeof a.vipId === 'string' ? a.vipId : null,
+        vipTag: typeof a.vipTag === 'string' ? a.vipTag : null,
+        vipRentBonus: Math.max(0, Math.round(safeNum(a.vipRentBonus, 0))),
         patience: clamp(Math.floor(safeNum(a.patience, 3)), 1, 5),
         askedTopics: Array.isArray(a.askedTopics) ? a.askedTopics.filter((x) => typeof x === 'string') : [],
         interviewLog: Array.isArray(a.interviewLog) ? a.interviewLog.slice(0, 10) : [],

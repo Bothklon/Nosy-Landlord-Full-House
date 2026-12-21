@@ -265,10 +265,12 @@ export function buildStreetLayer(bounds, streetY, streetH, bX = 30) {
  * - Sidewalk foreground actor container (#street-actors-layer)
  * - Street lamp night cones (.lamp-cone)
  * - Animated steam wisps (.waft) for F1 laundry & noodle shops
+ * - Seasonal lightweight FX: slanted rain streaks (#fx-rain) & rooftop festival bunting (#fx-bunting)
  */
 export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTopY) {
   const fx = el('g', { id: 'layer-live-fx', 'pointer-events': 'none' });
   const bRight = bX + bounds.buildingW;
+  const bTop = 96; // DIM.roofH (86) + 10
 
   // 0. Sidewalk foreground actor container (in front of L5 facade so street walkers are never occluded)
   fx.appendChild(el('g', { id: 'street-actors-layer', 'pointer-events': 'none' }));
@@ -298,6 +300,57 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
       }
     });
   }
+
+  // 3. Seasonal Rain Streaks (#fx-rain, toggled via display without rebuilding #world)
+  const rainG = el('g', { id: 'fx-rain', class: 'fx-rain-layer', display: 'none', 'pointer-events': 'none' });
+  const rainSpan = bounds.buildingW + 260;
+  const rainStartX = bX - 120;
+  const rainTopY = Math.max(0, bTop - 80);
+  const rainHeight = Math.max(320, streetY - rainTopY + 70);
+  for (let i = 0; i < 20; i += 1) {
+    const rx = Math.round(rainStartX + ((i * 53) % rainSpan));
+    const ry = Math.round(rainTopY + ((i * 71) % Math.max(120, rainHeight - 60)));
+    const len = 18 + (i % 3) * 8;
+    const delay = (-0.15 * (i % 10)).toFixed(2);
+    const dur = (0.78 + (i % 4) * 0.14).toFixed(2);
+    rainG.appendChild(el('line', {
+      class: 'fx-rain-drop',
+      x1: rx,
+      y1: ry,
+      x2: rx - 7,
+      y2: ry + len,
+      stroke: '#CFEBF7',
+      'stroke-width': i % 3 === 0 ? 1.8 : 1.3,
+      'stroke-linecap': 'round',
+      opacity: i % 2 === 0 ? 0.65 : 0.45,
+      style: `--rain-d:${delay}s;--rain-t:${dur}s`,
+    }));
+  }
+  fx.appendChild(rainG);
+
+  // 4. Rooftop Festival Paper-Cut Bunting (#fx-bunting, toggled via display during festivals)
+  const buntG = el('g', { id: 'fx-bunting', class: 'fx-bunting-layer', display: 'none', 'pointer-events': 'none' });
+  const ropeY = bTop - 2;
+  const ropeSpan = bounds.buildingW;
+  const ropePath = `M${bX - 4} ${ropeY}Q${bX + ropeSpan * 0.25} ${ropeY + 12} ${bX + ropeSpan * 0.5} ${ropeY + 4}Q${bX + ropeSpan * 0.75} ${ropeY + 12} ${bRight + 4} ${ropeY}`;
+  buntG.appendChild(el('path', { d: ropePath, fill: 'none', stroke: P.creamCore, 'stroke-width': 1.4, opacity: 0.9 }));
+  const flagCols = [P.coral, P.mustard, P.tealSoft, P.paperWhite, '#F4A261'];
+  const flagCount = Math.max(10, Math.floor(ropeSpan / 34));
+  for (let i = 0; i < flagCount; i += 1) {
+    const t = (i + 0.5) / flagCount;
+    const fxPos = Math.round(bX + t * ropeSpan);
+    const sag = Math.sin(t * Math.PI * 2) > 0 ? Math.round(Math.sin(t * Math.PI * 2) * 5) : Math.round(Math.abs(Math.sin(t * Math.PI * 2)) * 5);
+    const fyPos = ropeY + 3 + sag;
+    const col = flagCols[i % flagCols.length];
+    const flag = el('polygon', {
+      class: 'fx-bunting-flag',
+      points: `${fxPos - 7},${fyPos} ${fxPos + 7},${fyPos} ${fxPos},${fyPos + 13}`,
+      fill: col,
+      style: `--bunt-d:${(-0.2 * (i % 5)).toFixed(2)}s`,
+    });
+    buntG.appendChild(flag);
+  }
+  fx.appendChild(buntG);
 
   return fx;
 }
@@ -562,11 +615,11 @@ export function buildStairwell(parent, sx, fy, coreW, floorH, floorNum, hasStair
       'data-sb-tod': 'cavity-warm',
       class: 'stair-wall',
     }));
-    // Centered 99/1 plaque
+    // Centered 99/1 plaque (raised 4px so resident heads walking through F1 door never overlap)
     const plaqueW = 32;
     const plaqueX = sx + Math.round((coreW - plaqueW) / 2);
-    parent.appendChild(paperShape(RR(plaqueX, fy + 16, plaqueW, 16, 3), P.paperWhite, { shadow: 1, thickness: 1 }));
-    parent.appendChild(thaiLabel(plaqueX + plaqueW / 2, fy + 28.5, '99/1', { size: 12, fill: P.coralDark, weight: 800 }));
+    parent.appendChild(paperShape(RR(plaqueX, fy + 12, plaqueW, 16, 3), P.paperWhite, { shadow: 1, thickness: 1 }));
+    parent.appendChild(thaiLabel(plaqueX + plaqueW / 2, fy + 24.5, '99/1', { size: 12, fill: P.coralDark, weight: 800 }));
 
     // Mini striped awning above door
     const doorX = sx + 10;
@@ -1096,27 +1149,40 @@ export function drawOccupiedRoomOverlayL5(parent, roomObj, rx, ry, rw, rh, membe
  * L2-L3: F1 Social Hub Back Scenes (148x96) for all 3 amenities (and empty F1 slot).
  * Front counters & signboards live in drawF1AmenityOverlayL5() so actors stand BEHIND counters!
  */
-export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH) {
+export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, level = 1) {
+  const lv = Math.max(1, Math.min(3, Number(level) || 1));
   const w = slotW;
   const h = floorH - 8;
-  const g = el('g', { class: `f1-scene f1-${amenityId}`, transform: `translate(${ax} ${fy})` });
+  const g = el('g', { class: `f1-scene f1-${amenityId}`, 'data-f1-level': String(lv), transform: `translate(${ax} ${fy})` });
 
   if (amenityId === 'coin_laundry') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-teal-day)', 'data-sb-tod': 'cavity-teal' }));
     g.appendChild(el('rect', { x: 0, y: 80, width: w, height: 16, fill: '#D5C7AE' }));
 
-    // Detergent shelf above washers
-    g.appendChild(paperShape(R(18, 38, 88, 3.5), P.woodWarm, { shadow: 1 }));
-    g.appendChild(paperShape(RR(26, 27, 10, 11, 2), P.coral, { shadow: 1 }));
-    g.appendChild(paperShape(RR(40, 29, 9, 9, 2), P.mustard, { shadow: 1 }));
-    g.appendChild(paperShape(RR(78, 26, 12, 12, 2), P.tealMid, { shadow: 1 }));
+    // Detergent shelf above washers (Lv.1) or stacked dryers (Lv.2+)
+    if (lv >= 2) {
+      [18, 66].forEach((mx) => {
+        g.appendChild(paperShape(RR(mx + 2, 24, 36, 20, 2.5), lv >= 3 ? '#FFF7E8' : '#E5EFF0', { shadow: 1, thickness: 1.2 }));
+        g.appendChild(el('circle', { cx: mx + 20, cy: 34, r: 7, fill: lv >= 3 ? P.mustard : P.tealSoft }));
+        g.appendChild(el('circle', { cx: mx + 20, cy: 34, r: 4.5, fill: '#FFFDF7', opacity: 0.7 }));
+      });
+      if (lv >= 3) {
+        // Warm overhead strip lamp for Lv.3 laundry center
+        g.appendChild(el('rect', { x: 24, y: 21, width: 88, height: 3, rx: 1.5, fill: '#FFF2B2' }));
+      }
+    } else {
+      g.appendChild(paperShape(R(18, 38, 88, 3.5), P.woodWarm, { shadow: 1 }));
+      g.appendChild(paperShape(RR(26, 27, 10, 11, 2), P.coral, { shadow: 1 }));
+      g.appendChild(paperShape(RR(40, 29, 9, 9, 2), P.mustard, { shadow: 1 }));
+      g.appendChild(paperShape(RR(78, 26, 12, 12, 2), P.tealMid, { shadow: 1 }));
+    }
 
     // Two front-loading washers with cutout drums & glowing cyan water
     [18, 66].forEach((mx) => {
       g.appendChild(paperShape(RR(mx, 46, 40, 42, 3), P.paperWhite, { shadow: 2, thickness: 1.6, thickColor: '#CFD8D8' }));
-      g.appendChild(el('rect', { x: mx + 2, y: 48, width: 36, height: 8, rx: 1, fill: '#DCEAE9' }));
+      g.appendChild(el('rect', { x: mx + 2, y: 48, width: 36, height: 8, rx: 1, fill: lv >= 3 ? '#FDE7BA' : '#DCEAE9' }));
       g.appendChild(circle(mx + 32, 52, 2, P.coral));
-      g.appendChild(circle(mx + 26, 52, 1.6, P.tealMid));
+      g.appendChild(circle(mx + 26, 52, 1.6, lv >= 2 ? '#3EF08B' : P.tealMid));
 
       const dcx = mx + 20;
       const dcy = 72;
@@ -1126,7 +1192,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH) {
       g.appendChild(circle(dcx + 3, dcy - 2, 1.5, P.paperWhite));
 
       const bezelD = `${C(dcx, dcy, 13.5)} ${C(dcx, dcy, 9.8)}`;
-      g.appendChild(paperShape(bezelD, '#527885', { shadow: 1, fillRule: 'evenodd', rim: true, rimOpacity: 0.6 }));
+      g.appendChild(paperShape(bezelD, lv >= 3 ? P.mustard : '#527885', { shadow: 1, fillRule: 'evenodd', rim: true, rimOpacity: 0.6 }));
     });
 
     appendCavityShading(g, 0, 0, w, h);
@@ -1134,8 +1200,8 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH) {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-glow-day)', 'data-sb-tod': 'cavity-warm' }));
     g.appendChild(el('rect', { x: 0, y: 78, width: w, height: 18, fill: 'url(#pat-diamond-floor)' }));
 
-    // 3D layered noodle vending kiosk on left-back
-    g.appendChild(paperShape(RR(12, 30, 52, 56, 3), P.coral, { shadow: 2, thickness: 2 }));
+    // 3D layered noodle vending kiosk / mini-mart cooler on left-back
+    g.appendChild(paperShape(RR(12, 30, 52, 56, 3), lv >= 3 ? P.tealDark : P.coral, { shadow: 2, thickness: 2 }));
     g.appendChild(paperShape(RR(16, 35, 32, 28, 2), P.paperWhite, { shadow: 1 }));
     [41, 49, 57].forEach((py, rowIdx) => {
       for (let c = 0; c < 4; c += 1) {
@@ -1146,13 +1212,25 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH) {
     g.appendChild(el('rect', { x: 51, y: 42, width: 8, height: 12, rx: 1.5, fill: P.mustard }));
     g.appendChild(el('rect', { x: 17, y: 68, width: 30, height: 10, rx: 1.5, fill: P.navyDeep }));
 
-    // Back shelves on right behind shop counter
+    // Back shelves on right behind shop counter (richer at Lv.2–3)
     g.appendChild(paperShape(R(74, 42, 62, 4), P.woodWarm, { shadow: 1 }));
     g.appendChild(paperShape(R(74, 58, 62, 4), P.woodWarm, { shadow: 1 }));
     [78, 92, 108, 122].forEach((bx, i) => {
       g.appendChild(paperShape(RR(bx, 32, 10, 10, 1.5), i % 2 ? P.mustard : P.tealMid, { shadow: 1 }));
       g.appendChild(paperShape(RR(bx + 1, 49, 9, 9, 1.5), i % 2 ? P.coral : P.peach, { shadow: 1 }));
     });
+    if (lv >= 2) {
+      // Extra mini-mart top snack rack & warm fairy bulbs
+      g.appendChild(paperShape(R(74, 28, 62, 3), P.woodDark, { shadow: 1 }));
+      [80, 96, 112, 126].forEach((bx) => {
+        g.appendChild(circle(bx, 25, 2.2, '#FFF0A8'));
+      });
+    }
+    if (lv >= 3) {
+      // Cafe espresso machine silhouette on back bar
+      g.appendChild(paperShape(RR(80, 44, 18, 14, 2), P.navyDeep, { shadow: 1, rim: true, rimColor: P.mustard }));
+      g.appendChild(circle(89, 50, 2.4, P.mustard));
+    }
 
     // Hanging shop pendant light + LED cone
     const lx = 106;
@@ -1160,28 +1238,50 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH) {
     g.appendChild(el('path', {
       d: `M${lx - 5} 33h10l22 52h-54z`,
       fill: 'url(#grad-lamp-cone)',
-      opacity: 0.14,
+      opacity: lv >= 3 ? 0.24 : 0.14,
       'data-sb-tod': 'lamp-cone',
     }));
-    g.appendChild(paperShape(`M${lx - 8} 33q8-9 16 0z`, P.coral, { shadow: 1 }));
+    g.appendChild(paperShape(`M${lx - 8} 33q8-9 16 0z`, lv >= 3 ? P.mustard : P.coral, { shadow: 1 }));
 
     appendCavityShading(g, 0, 0, w, h);
   } else if (amenityId === 'parcel_desk') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-glow-day)', 'data-sb-tod': 'cavity-warm' }));
     g.appendChild(el('rect', { x: 0, y: 78, width: w, height: 18, fill: '#D5C3A5' }));
 
-    // Back storage shelves full of taped cardboard boxes
-    [38, 54].forEach((sy) => {
-      g.appendChild(paperShape(R(14, sy, 120, 3.5), P.woodDark, { shadow: 1 }));
-    });
-    const shelfBoxes = [
-      [18, 28, 18, 10], [40, 27, 22, 11], [68, 28, 16, 10], [92, 27, 24, 11],
-      [22, 43, 20, 11], [48, 44, 16, 10], [72, 42, 22, 12], [100, 43, 18, 11],
-    ];
-    shelfBoxes.forEach(([bx, by, bw, bh], i) => {
-      g.appendChild(paperShape(RR(bx, by, bw, bh, 1), i % 2 ? '#D9B27C' : '#E6C590', { shadow: 1, rim: false }));
-      g.appendChild(l(`M${bx + bw / 2} ${by}v${bh}`, '#B57B3B', 1.4));
-    });
+    if (lv >= 2) {
+      // Smart Parcel Lockers bank on back wall (Lv.2–3)
+      g.appendChild(paperShape(RR(14, 26, 86, 36, 2), P.tealDark, { shadow: 2, rim: true, rimColor: P.tealSoft }));
+      for (let col = 0; col < 4; col += 1) {
+        for (let row = 0; row < 2; row += 1) {
+          const lx = 18 + col * 20;
+          const ly = 30 + row * 15;
+          g.appendChild(el('rect', { x: lx, y: ly, width: 17, height: 12, rx: 1.5, fill: (col + row) % 2 === 0 ? P.creamCore : '#E8D5B0' }));
+          g.appendChild(circle(lx + 13.5, ly + 6, 1.2, P.navyDeep));
+        }
+      }
+      if (lv >= 3) {
+        // Smart CCTV / scanner screen on right wall
+        g.appendChild(paperShape(RR(104, 28, 30, 22, 2), P.navyDeep, { shadow: 2, rim: true, rimColor: P.mustard }));
+        g.appendChild(el('rect', { x: 107, y: 31, width: 24, height: 14, rx: 1, fill: '#274B63' }));
+        g.appendChild(circle(113, 38, 2.2, '#3EF08B'));
+        g.appendChild(el('rect', { x: 118, y: 35, width: 10, height: 2.2, fill: '#9EE8F0' }));
+        g.appendChild(el('rect', { x: 118, y: 39, width: 7, height: 2.2, fill: P.mustard }));
+      }
+    } else {
+      // Back storage shelves full of taped cardboard boxes (Lv.1)
+      [38, 54].forEach((sy) => {
+        g.appendChild(paperShape(R(14, sy, 120, 3.5), P.woodDark, { shadow: 1 }));
+      });
+      const shelfBoxes = [
+        [18, 28, 18, 10], [40, 27, 22, 11], [68, 28, 16, 10], [92, 27, 24, 11],
+        [22, 43, 20, 11], [48, 44, 16, 10], [72, 42, 22, 12], [100, 43, 18, 11],
+      ];
+      shelfBoxes.forEach(([bx, by, bw, bh], i) => {
+        g.appendChild(paperShape(RR(bx, by, bw, bh, 1), i % 2 ? '#D9B27C' : '#E6C590', { shadow: 1, rim: false }));
+        g.appendChild(l(`M${bx + bw / 2} ${by}v${bh}`, '#B57B3B', 1.4));
+      });
+    }
+
     // Stacked parcel pile on right
     g.appendChild(paperShape(RR(106, 72, 26, 15, 1.5), '#D9B27C', { shadow: 2 }));
     g.appendChild(l('M119 72v15', '#B57B3B', 1.6));
@@ -1197,52 +1297,52 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH) {
 /**
  * L5 Foreground Overlay for F1 Social Hub Amenities:
  * - Front counters (actors visiting F1 stand BEHIND these counters!)
- * - Crisp Shadowbox signboards for vending_noodle, coin_laundry, parcel_desk
+ * - Crisp Shadowbox signboards for vending_noodle, coin_laundry, parcel_desk (Lv.1-3)
  */
-export function drawF1AmenityOverlayL5(parent, amenityId, ax, fy, slotW, floorH) {
+export function drawF1AmenityOverlayL5(parent, amenityId, ax, fy, slotW, floorH, level = 1) {
+  const lv = Math.max(1, Math.min(3, Number(level) || 1));
   const h = floorH - 8;
-  const g = el('g', { class: `l5-overlay-${amenityId}`, transform: `translate(${ax} ${fy})` });
+  const g = el('g', { class: `l5-overlay-${amenityId}`, 'data-f1-level': String(lv), transform: `translate(${ax} ${fy})` });
 
   if (amenityId === 'vending_noodle') {
-    // Front shop counter "สั่งเลย" + steaming cup on counter (L5 occluder!)
     const cx = 72;
     const cy = 62;
-    g.appendChild(paperShape(RR(cx, cy + 5, 68, 27, 2), P.tealDark, { shadow: 2, rim: true, rimColor: P.rimFrame }));
+    g.appendChild(paperShape(RR(cx, cy + 5, 68, 27, 2), lv >= 3 ? P.navyDeep : P.tealDark, { shadow: 2, rim: true, rimColor: lv >= 3 ? P.mustard : P.rimFrame }));
     g.appendChild(paperShape(RR(cx - 2, cy, 72, 7, 2), P.woodLight, { shadow: 2, thickness: 1.5, thickColor: P.woodDark }));
     g.appendChild(paperShape(RR(cx + 12, cy + 11, 44, 15, 2), P.creamCore, { shadow: 1 }));
-    g.appendChild(thaiLabel(cx + 34, cy + 23, 'สั่งเลย', { size: 12, fill: P.coralDark, weight: 800 }));
+    g.appendChild(thaiLabel(cx + 34, cy + 23, lv >= 3 ? 'คาเฟ่' : 'สั่งเลย', { size: 12, fill: P.coralDark, weight: 800 }));
     g.appendChild(paperShape(`M${cx + 8} ${cy - 8}h9l-1.5 8h-6z`, P.paperWhite, { shadow: 1 }));
     g.appendChild(el('rect', { x: cx + 8.5, y: cy - 5, width: 8, height: 2.5, fill: P.coral }));
-    // Signboard
-    g.appendChild(paperSign(20, 4, 108, 19, '24 ชม. · บะหมี่', {
-      frameFill: P.coralDark,
+    const signText = lv === 3 ? 'คาเฟ่ 24 ชม. ★3' : (lv === 2 ? 'มินิมาร์ท Lv.2' : '24 ชม. · บะหมี่');
+    g.appendChild(paperSign(14, 4, 120, 19, signText, {
+      frameFill: lv >= 3 ? P.navyDeep : P.coralDark,
       innerFill: P.creamCore,
+      accentStroke: lv >= 3 ? P.mustard : null,
       textFill: P.coralDark,
     }));
   } else if (amenityId === 'coin_laundry') {
-    // Front folding counter + woven laundry basket rim (L5 occluder!)
     g.appendChild(paperShape(`M112 ${h - 24}h26l-3 18h-20z`, P.woodLight, { shadow: 2, thickness: 1.4, thickColor: P.woodDark }));
     g.appendChild(paperShape(`M115 ${h - 24}q5-7 10-3 6-4 10 3z`, P.peach, { shadow: 1 }));
-    g.appendChild(paperShape(RR(14, h - 10, 92, 6, 2), P.tealDark, { shadow: 2, rim: true, rimColor: P.rimFrame }));
-    // Signboard
-    g.appendChild(paperSign(20, 4, 108, 19, 'ซักอบ 24 ชม.', {
-      frameFill: P.tealDark,
+    g.appendChild(paperShape(RR(14, h - 10, 92, 6, 2), lv >= 3 ? P.navyDeep : P.tealDark, { shadow: 2, rim: true, rimColor: lv >= 3 ? P.mustard : P.rimFrame }));
+    const signText = lv === 3 ? 'ศูนย์ซักอบ ★3' : (lv === 2 ? 'ซักอบด่วน Lv.2' : 'ซักอบ 24 ชม.');
+    g.appendChild(paperSign(14, 4, 120, 19, signText, {
+      frameFill: lv >= 3 ? P.navyDeep : P.tealDark,
       innerFill: P.paperWhite,
+      accentStroke: lv >= 3 ? P.mustard : null,
       textFill: P.tealDark,
     }));
   } else if (amenityId === 'parcel_desk') {
-    // Front reception counter "พัสดุ" (L5 occluder — actors stand behind counter!)
     const cx = 16;
     const cy = 62;
-    g.appendChild(paperShape(RR(cx, cy + 5, 84, 27, 2), P.woodWarm, { shadow: 2, rim: true, rimColor: P.woodLight }));
+    g.appendChild(paperShape(RR(cx, cy + 5, 84, 27, 2), lv >= 3 ? P.navyDeep : P.woodWarm, { shadow: 2, rim: true, rimColor: lv >= 3 ? P.mustard : P.woodLight }));
     g.appendChild(paperShape(RR(cx - 2, cy, 88, 7, 2), P.woodLight, { shadow: 2, thickness: 1.5, thickColor: P.woodDark }));
     g.appendChild(paperShape(RR(cx + 19, cy + 11, 46, 15, 2), P.creamCore, { shadow: 1 }));
-    g.appendChild(thaiLabel(cx + 42, cy + 23, 'พัสดุ', { size: 12, fill: P.coralDark, weight: 800 }));
-    // Signboard
-    g.appendChild(paperSign(20, 4, 108, 19, 'รับฝากพัสดุ', {
+    g.appendChild(thaiLabel(cx + 42, cy + 23, lv >= 2 ? 'ล็อกเกอร์' : 'พัสดุ', { size: 12, fill: P.coralDark, weight: 800 }));
+    const signText = lv === 3 ? 'นิติอัจฉริยะ ★3' : (lv === 2 ? 'นิติ·ล็อกเกอร์' : 'รับฝากพัสดุ');
+    g.appendChild(paperSign(14, 4, 120, 19, signText, {
       frameFill: P.navyDeep,
       innerFill: P.creamCore,
-      accentStroke: P.coral,
+      accentStroke: lv >= 3 ? P.mustard : P.coral,
       textFill: P.coralDark,
     }));
   }

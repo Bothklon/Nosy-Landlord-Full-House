@@ -5,6 +5,7 @@ import {
   buildFloor,
   buildStairs,
   buildF1Amenity,
+  upgradeF1Amenity,
   buildRoom,
   upgradeRoom,
   buyFurniture,
@@ -20,7 +21,11 @@ import {
   resolvePoliceRaid,
   resolvePageExpose,
   resolveDepositDrama,
+  resolveBuildingEvent,
+  resolveAnnualAward,
   resolveRentDeferChat,
+  acceptTenantQuest,
+  hostBigEvent,
   getMilestonesStatus,
   claimMilestone,
   pickRandomBubble,
@@ -68,6 +73,12 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
       } else if (s.pendingEvent?.type === 'deposit_drama') {
         const res = resolveDepositDrama(s, s.pendingEvent.hasEvidence ? 1 : (s.cash >= 2500 ? 0 : 1));
         if (res.ok) s = res.state;
+      } else if (s.pendingEvent?.type === 'building_event') {
+        const res = resolveBuildingEvent(s, s.cash >= 2500 ? 0 : 1);
+        if (res.ok) s = res.state;
+      } else if (s.pendingEvent?.type === 'annual_award') {
+        const res = resolveAnnualAward(s);
+        if (res.ok) s = res.state;
       } else if (s.pendingEvent?.type === 'arc') {
         const choices = s.pendingEvent.episode?.choices || [];
         const pickIdx = botRng.next() < shadyBias ? 0 : Math.min(1, choices.length - 1);
@@ -75,11 +86,16 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         if (res.ok) s = res.state;
       }
 
-      // Reply to pending rent_defer chats
+      // Reply to pending rent_defer & quest chats
       for (const chat of s.chats || []) {
         if (chat.kind === 'rent_defer' && chat.actionState === 'pending') {
           const rRes = resolveRentDeferChat(s, chat.id, botRng.chance(0.6) ? 'defer' : 'fine');
           if (rRes.ok) s = rRes.state;
+          break;
+        }
+        if (chat.kind === 'quest' && chat.actionState === 'pending') {
+          const qRes = acceptTenantQuest(s, chat.id);
+          if (qRes.ok) s = qRes.state;
           break;
         }
       }
@@ -141,13 +157,19 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         }
       }
 
-      // Build F1 amenities
+      // Build or upgrade F1 amenities (Lv.1 -> Lv.2 -> Lv.3)
       const f1 = s.floors[0];
       const emptyF1 = f1.amenities.findIndex((a) => !a);
-      if (emptyF1 !== -1 && s.cash >= 4500 && botRng.chance(0.3)) {
+      if (emptyF1 !== -1 && s.cash >= 4500 && botRng.chance(0.35)) {
         const am = data.catalog.F1_AMENITIES[emptyF1 % data.catalog.F1_AMENITIES.length];
         const res = buildF1Amenity(s, emptyF1, am.id);
         if (res.ok) s = res.state;
+      } else if (s.cash >= 7500 && botRng.chance(0.25)) {
+        const upSlot = f1.amenities.findIndex((a, idx) => a && (f1.amenityLevels?.[idx] || 1) < 3);
+        if (upSlot !== -1) {
+          const res = upgradeF1Amenity(s, upSlot);
+          if (res.ok) s = res.state;
+        }
       }
 
       // Build room on available floor
@@ -184,7 +206,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         }
       }
 
-      if (roomList.length > 0 && s.cash >= 6000 && botRng.chance(0.2)) {
+      if (roomList.length > 0 && s.cash >= 4500 && botRng.chance(0.35)) {
         const rm = botRng.pick(roomList);
         const upId = botRng.pick(['thick_wall', 'seal_door', 'sound_floor']);
         if (rm && upId && !rm.upgrades?.[upId]) {
@@ -193,12 +215,17 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         }
       }
 
-      if (s.cash >= 8000 && botRng.chance(0.1)) {
+      if (s.cash >= 6500 && botRng.chance(0.2)) {
         const fl = s.floors.find((f) => f.kind === 'residential' && !f.hasKeycard);
         if (fl) {
           const res = buyFloorKeycard(s, fl.floor);
           if (res.ok) s = res.state;
         }
+      }
+
+      if (s.cash >= 10000 && w > 0 && w % 48 === 24 && botRng.chance(0.3)) {
+        const evRes = hostBigEvent(s, botRng.pick(['merit', 'mookata', 'repaint']));
+        if (evRes.ok) s = evRes.state;
       }
 
       if (roomList.length > 0 && s.cash >= 8500 && botRng.chance(0.12)) {

@@ -6,6 +6,7 @@
 
 import {
   FURN_SLOTS,
+  BIG_EVENTS,
   getGameData,
   getBuildingWidth,
   getFloorUnlockCost,
@@ -18,6 +19,10 @@ import {
   hasBindingEvidence,
   evaluateMoveRequest,
   getMilestonesStatus,
+  getSeasonInfo,
+  getMarketTrendInfo,
+  getF1AmenityTier,
+  computeDormIdentity,
 } from './engine.js';
 import { createBustSvg } from './avatar.js';
 
@@ -98,9 +103,11 @@ export function renderHud(hudEl, state, timeSnap, uiState) {
 
   const row1 = h('div', { class: 'hud-row' });
   const brand = h('div', { class: 'hud-brand' });
+  const season = getSeasonInfo(state.week);
   brand.append(
     h('span', { class: 'hud-stamp' }, 'หอนี้มีเรื่อง'),
-    h('span', { class: 'hud-date' }, `ปี ${year} · ส.${weekInMonth}/4`)
+    h('span', { class: 'hud-date' }, `ปี ${year} · ส.${weekInMonth}/4`),
+    h('span', { class: `hud-season season-${season.id}`, title: season.desc }, `${season.icon} ${season.name}`)
   );
 
   const msStatus = getMilestonesStatus(state);
@@ -380,6 +387,8 @@ export function renderSheet(sheetEl, state, uiState) {
     const isRaid = ev.type === 'police_raid';
     const isExpose = ev.type === 'page_expose';
     const isDeposit = ev.type === 'deposit_drama';
+    const isBuildingEv = ev.type === 'building_event';
+    const isAward = ev.type === 'annual_award';
     titleEl.textContent = isArc ? `${ev.arcTitle} (${ev.epIndex + 1}/3)` : ev.title;
     const text = isArc ? ev.episode.text : ev.text;
     const subTitle = isArc ? ev.episode.title : null;
@@ -403,9 +412,17 @@ export function renderSheet(sheetEl, state, uiState) {
     const anyAffordable = choices.some((c) => getChoiceAvailability(state, c));
     const actName = isArc
       ? 'pickArcChoice'
-      : (isRaid ? 'pickRaidChoice' : (isExpose ? 'pickExposeChoice' : (isDeposit ? 'pickDepositChoice' : 'pickBubbleChoice')));
+      : (isRaid
+        ? 'pickRaidChoice'
+        : (isExpose
+          ? 'pickExposeChoice'
+          : (isDeposit
+            ? 'pickDepositChoice'
+            : (isBuildingEv
+              ? 'pickBuildingEventChoice'
+              : (isAward ? 'ackAnnualAward' : 'pickBubbleChoice')))));
     choices.forEach((ch, idx) => {
-      const canPick = isDeposit ? true : (anyAffordable ? getChoiceAvailability(state, ch) : idx === 0);
+      const canPick = (isDeposit || isAward || isBuildingEv) ? true : (anyAffordable ? getChoiceAvailability(state, ch) : idx === 0);
       const btn = h('button', {
         type: 'button',
         class: idx === 0 ? 'btn-primary' : (idx === 1 && isDeposit ? 'btn-sage' : 'btn-ghost'),
@@ -431,8 +448,10 @@ export function renderSheet(sheetEl, state, uiState) {
   } else if (activeKind === 'monthly') {
     const r = uiState.monthlyReport;
     titleEl.textContent = `สรุปบัญชีเดือนที่ ${r.month}`;
+    const trend = getMarketTrendInfo(state);
     const card = h('div', { class: 'card-item' });
     card.append(
+      h('span', { class: `trend-chip trend-${trend.kind}` }, `ข่าวซอย 9: ${trend.name} (${trend.effect})`),
       h('p', { class: 'card-desc' }, `ค่าเช่าที่เก็บได้: +${(r.rentTotal || 0).toLocaleString()} บาท`),
       h('p', { class: 'card-desc' }, `ส่วนกลางชั้น 1: +${(r.f1Monthly || 0).toLocaleString()} บาท`),
       h('p', { class: 'card-desc' }, `สินบนที่รับรอบนี้: +${(r.bribeMonthly || 0).toLocaleString()} บาท`),
@@ -444,12 +463,20 @@ export function renderSheet(sheetEl, state, uiState) {
     body.append(card, h('button', { type: 'button', class: 'btn-primary', 'data-act': 'closeMonthly' }, 'รับทราบ'));
   } else if (activeKind === 'account') {
     const pv = computeMonthlyPreview(state);
+    const trend = getMarketTrendInfo(state);
+    const season = getSeasonInfo(state.week);
     titleEl.textContent = 'บัญชีรายเดือน';
     if (pv.willShortfall) {
       const warn = h('div', { class: 'alert-banner' });
       warn.appendChild(h('span', {}, `เตือนเงินหอไม่พอจ่ายสิ้นเดือน! (คาดว่าจะขาด ${Math.abs(Math.round(state.cash + pv.netNormal)).toLocaleString()} บาท)`));
       body.appendChild(warn);
     }
+    const trendBanner = h('div', { class: 'card-item' });
+    trendBanner.append(
+      h('span', { class: `trend-chip trend-${trend.kind}` }, `ข่าวซอย 9: ${trend.name}`),
+      h('p', { class: 'card-desc' }, `${trend.effect} (เหลืออีก ${trend.remainWeeks} สัปดาห์) · ฤดูปัจจุบัน: ${season.icon} ${season.name}`)
+    );
+    body.appendChild(trendBanner);
     const card = h('div', { class: 'card-item' });
     const row = (lbl, val, cls = '') => {
       const rEl = h('div', { class: 'acct-row' });
@@ -492,9 +519,11 @@ export function renderSheet(sheetEl, state, uiState) {
         fine: 'ค่าปรับ',
         note: 'บันทึกคำให้การ',
         crisis: 'ด่วน',
+        quest: 'คำขอพิเศษ',
+        alumni_visit: 'ศิษย์เก่าแวะเยี่ยม',
       };
       for (const m of list) {
-        const extraCls = m.escalated ? ' escalated' : (m.kind === 'gossip' ? ' gossip' : (m.kind === 'praise' ? ' praise' : ''));
+        const extraCls = m.escalated ? ' escalated' : (m.kind === 'gossip' ? ' gossip' : (m.kind === 'praise' || m.kind === 'alumni_visit' ? ' praise' : (m.kind === 'quest' ? ' quest' : '')));
         const c = h('div', { class: `card-item chat-card${extraCls}` });
         const top = h('div', { class: 'card-top' });
         const sender = m.senderName ? `${m.senderName} · ส.${m.week}` : `สัปดาห์ที่ ${m.week}`;
@@ -561,6 +590,38 @@ export function renderSheet(sheetEl, state, uiState) {
               ultimatum: 'ตอบกลับแล้ว: ยื่นคำขาดเก็บค่าเช่าทันที',
             };
             c.appendChild(h('p', { class: 'card-desc note-line' }, stateLabels[m.actionState] || 'จัดการแล้ว'));
+          }
+        }
+
+        // Interactive Accept / Decline for Special Tenant Quests (4-week deadline)
+        if (m.kind === 'quest') {
+          const dl = m.meta?.deadlineWeek || (m.week + 4);
+          if (m.actionState === 'pending') {
+            c.appendChild(h('p', { class: 'card-desc cost-hint' }, `เดดไลน์: สัปดาห์ที่ ${dl} (เหลือ ${Math.max(0, dl - state.week)} สัปดาห์)`));
+            const qRow = h('div', { class: 'chat-actions' });
+            qRow.append(
+              h('button', {
+                type: 'button',
+                class: 'btn-sage',
+                'data-act': 'acceptQuest',
+                'data-chat-id': m.id,
+              }, 'รับคำขอ'),
+              h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                'data-act': 'declineQuest',
+                'data-chat-id': m.id,
+              }, 'ปฏิเสธ')
+            );
+            c.appendChild(qRow);
+          } else {
+            const qLabels = {
+              accepted: `กำลังดำเนินการ · ครบกำหนดสัปดาห์ที่ ${dl} (เหลือ ${Math.max(0, dl - state.week)} สัปดาห์)`,
+              completed: 'ทำคำขอสำเร็จแล้ว ✓ รับโบนัสเรียบร้อย',
+              expired: 'คำขอหมดเวลาแล้ว',
+              declined: 'ปฏิเสธคำขอนี้แล้ว',
+            };
+            c.appendChild(h('p', { class: 'card-desc note-line' }, qLabels[m.actionState] || 'ดำเนินการแล้ว'));
           }
         }
         body.appendChild(c);
@@ -794,22 +855,52 @@ export function renderSheet(sheetEl, state, uiState) {
   } else if (activeKind === 'f1Slot') {
     const f1 = state.floors[0];
     const currentId = f1?.amenities?.[modal.slot];
+    const currentLv = Math.max(1, Math.min(3, Number(f1?.amenityLevels?.[modal.slot]) || 1));
     titleEl.textContent = `ชั้น 1 ส่วนกลาง · ช่อง ${modal.slot + 1}`;
     if (currentId) {
-      const cur = data.catalog.F1_AMENITIES.find((a) => a.id === currentId);
-      const refund = Math.round((cur?.cost || 0) * 0.5);
+      const curTier = getF1AmenityTier(currentId, currentLv);
+      const nextTier = currentLv < 3 ? getF1AmenityTier(currentId, currentLv + 1) : null;
+      const totalInv = (curTier?.baseCost || 0) + (currentLv >= 2 ? 3500 : 0) + (currentLv >= 3 ? 6500 : 0);
+      const refund = Math.round(totalInv * 0.5);
       const card = h('div', { class: 'card-item' });
-      card.append(
-        h('span', { class: 'card-title' }, cur?.name || currentId),
-        h('p', { class: 'card-desc' }, cur?.desc || 'กำลังเปิดให้บริการรายสัปดาห์'),
-        h('button', {
-          type: 'button',
-          class: 'btn-ghost',
-          'data-act': 'demolishF1',
-          'data-slot': modal.slot,
-        }, `รื้อเพื่อเปลี่ยนร้าน (คืน 50% · +${refund.toLocaleString()})`)
+      const top = h('div', { class: 'card-top' });
+      top.append(
+        h('span', { class: 'card-title' }, `${curTier?.name || currentId}`),
+        h('span', { class: 'tag' }, `Lv.${currentLv}/3`)
       );
-      body.appendChild(card);
+      card.append(
+        top,
+        h('p', { class: 'card-desc' }, curTier?.desc || 'กำลังเปิดให้บริการรายสัปดาห์')
+      );
+      if (nextTier) {
+        const upBox = h('div', { class: 'card-item' });
+        const upTop = h('div', { class: 'card-top' });
+        upTop.append(
+          h('span', { class: 'card-title' }, `อัปเกรดเป็น Lv.${currentLv + 1}: ${nextTier.name}`),
+          h('span', { class: 'card-cost' }, `${nextTier.upgradeCost.toLocaleString()} บาท`)
+        );
+        upBox.append(
+          upTop,
+          h('p', { class: 'card-desc' }, nextTier.desc),
+          h('button', {
+            type: 'button',
+            class: 'btn-primary',
+            'data-act': 'confirmUpgradeF1',
+            'data-slot': modal.slot,
+          }, `อัปเกรดเป็น Lv.${currentLv + 1} (${nextTier.upgradeCost.toLocaleString()})`)
+        );
+        body.appendChild(card);
+        body.appendChild(upBox);
+      } else {
+        card.appendChild(h('p', { class: 'card-desc note-line' }, 'อัปเกรดถึงระดับสูงสุด (Lv.3) แล้ว ★'));
+        body.appendChild(card);
+      }
+      body.appendChild(h('button', {
+        type: 'button',
+        class: 'btn-ghost',
+        'data-act': 'demolishF1',
+        'data-slot': modal.slot,
+      }, `รื้อเพื่อเปลี่ยนร้าน (คืน 50% · +${refund.toLocaleString()})`));
     } else {
       for (const item of data.catalog.F1_AMENITIES) {
         const card = h('div', { class: 'card-item' });
@@ -842,6 +933,11 @@ export function renderSheet(sheetEl, state, uiState) {
         h('span', { class: 'tag' }, tier.label),
         h('span', { class: 'tag', 'data-role': 'room-rent' }, `ค่าเช่า ${getRoomRent(state, room.id).toLocaleString()}/ด.`)
       );
+      if (room.legacy === 'blessed') {
+        rentBar.appendChild(h('span', { class: 'tag legacy-blessed' }, '✨ ห้องมงคล (+8%)'));
+      } else if (room.legacy === 'haunted') {
+        rentBar.appendChild(h('span', { class: 'tag legacy-haunted' }, '🕯 ห้องประวัติเสีย (ติดยันต์/ทำบุญล้างได้)'));
+      }
       body.appendChild(rentBar);
 
       if (hh) {
@@ -856,7 +952,7 @@ export function renderSheet(sheetEl, state, uiState) {
           const info = h('div', {});
           const job = data.catalog.JOBS.find((j) => j.id === p.jobId);
           info.append(
-            h('div', { class: 'card-title' }, `${p.name} (${p.age} ปี)`),
+            h('div', { class: 'card-title' }, `${p.name} (${p.age} ปี)${p.vipTag ? ` · ${p.vipTag}` : ''}`),
             h('p', { class: 'card-desc' }, `${job ? `${job.name} (กะ${TOD_LABELS[job.shift]})` : 'วัยเรียน'} · อารมณ์ ${Math.round(p.mood)}%`)
           );
           const tags = h('div', { class: 'tag-row' });
@@ -1079,6 +1175,43 @@ export function renderSheet(sheetEl, state, uiState) {
 
     titleEl.textContent = `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`;
 
+    // Dorm Identity + Soi 9 Market Trend + Current Season Banner
+    const identity = computeDormIdentity(state);
+    const trend = getMarketTrendInfo(state);
+    const season = getSeasonInfo(state.week);
+    const idCard = h('div', { class: 'card-item identity-banner' });
+    idCard.append(
+      h('span', { class: 'card-title' }, `${identity.icon} ฉายาหอ: ${identity.name}`),
+      h('p', { class: 'card-desc' }, identity.desc),
+      h('span', { class: `trend-chip trend-${trend.kind}` }, `ข่าวซอย 9: ${trend.name} — ${trend.effect}`),
+      h('p', { class: 'card-desc' }, `ฤดูปัจจุบัน: ${season.icon} ${season.name} (${season.desc})`)
+    );
+
+    // Big Building-Wide Events (1x per 48 weeks)
+    const bigCard = h('div', { class: 'card-item' });
+    bigCard.appendChild(h('span', { class: 'card-title' }, 'กิจกรรมใหญ่ประจำตึก (จัดได้ปีละครั้ง)'));
+    for (const bev of BIG_EVENTS) {
+      const lastW = Number(state.bigEventLastWeek?.[bev.id] || 0);
+      const remain = lastW > 0 ? Math.max(0, 48 - (state.week - lastW)) : 0;
+      const bRow = h('div', { class: 'rule-row' });
+      const bInfo = h('div', {});
+      bInfo.append(
+        h('div', { class: 'card-title' }, `${bev.name}`),
+        h('p', { class: 'card-desc' }, bev.desc)
+      );
+      bRow.append(
+        bInfo,
+        h('button', {
+          type: 'button',
+          class: remain > 0 ? 'btn-ghost rule-toggle-btn' : 'btn-primary rule-toggle-btn',
+          'data-act': 'hostBigEvent',
+          'data-big-event': bev.id,
+          disabled: remain > 0,
+        }, remain > 0 ? `รออีก ${remain} ส.` : `จัด ${bev.cost.toLocaleString()}`)
+      );
+      bigCard.appendChild(bRow);
+    }
+
     const floorCard = h('div', { class: 'card-item' });
     const floorTop = h('div', { class: 'card-top' });
     floorTop.append(
@@ -1154,7 +1287,7 @@ export function renderSheet(sheetEl, state, uiState) {
       keycardCard.appendChild(kRow);
     }
 
-    body.append(floorCard, sideCard, keycardCard, rulesCard);
+    body.append(idCard, bigCard, floorCard, sideCard, keycardCard, rulesCard);
   } else if (activeKind === 'applicants') {
     const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)
@@ -1211,6 +1344,9 @@ export function renderSheet(sheetEl, state, uiState) {
           info.appendChild(h('p', { class: 'card-desc' }, `รอห้องว่างอีก ${weeksLeft} สัปดาห์`));
         }
         const tags = h('div', { class: 'tag-row' });
+        if (app.vipTag) {
+          tags.appendChild(h('span', { class: 'tag vip-tag' }, `★ ${app.vipTag}`));
+        }
         if (app.isLocalChild) {
           tags.appendChild(h('span', { class: 'tag local-child' }, 'ลูกหลานในหอ'));
         }
@@ -1387,13 +1523,38 @@ export function renderSheet(sheetEl, state, uiState) {
     titleEl.textContent = 'ทะเบียนหอ & ศิษย์เก่า';
     const activePop = Object.values(state.persons || {}).filter((p) => p.status === 'active').length;
     const normalOut = (state.alumni || []).filter((a) => a.reason === 'move_out').length;
+    const identity = computeDormIdentity(state);
     const statCard = h('div', { class: 'card-item' });
     statCard.append(
-      h('span', { class: 'card-title' }, 'สรุปสถิติหอพัก'),
+      h('span', { class: 'card-title' }, `${identity.icon} ${identity.name}`),
+      h('p', { class: 'card-desc' }, identity.desc),
       h('p', { class: 'card-desc' }, `อยู่ปัจจุบัน ${activePop} · ย้ายออกปกติ ${normalOut} · ออกก่อนกำหนด ${state.stats.earlyMoveOuts}`),
       h('p', { class: 'card-desc' }, `ลูกหลานแยกห้อง ${state.stats.age20RentedLocal} · คู่แต่งงาน ${state.stats.marriages} · เกิดใหม่ ${state.stats.births} · ล่วงลับ ${state.stats.passedAway}`)
     );
     body.appendChild(statCard);
+
+    // Annual Awards Trophy Case
+    const awards = Array.isArray(state.annualAwards) ? state.annualAwards : [];
+    const trophyCard = h('div', { class: 'card-item' });
+    trophyCard.appendChild(h('span', { class: 'card-title' }, `ตู้ถ้วยรางวัลประจำปี (${awards.length} ถ้วย)`));
+    if (awards.length === 0) {
+      trophyCard.appendChild(h('p', { class: 'card-desc' }, 'บริหารหอครบทุก 48 สัปดาห์ (1 ปี) เพื่อรับถ้วยรางวัลหอพักประจำปี'));
+    } else {
+      for (const aw of awards) {
+        const awRow = h('div', { class: 'award-row' });
+        const awInfo = h('div', {});
+        awInfo.append(
+          h('div', { class: 'card-title' }, `ปีที่ ${aw.year}: ${aw.title}`),
+          h('p', { class: 'card-desc' }, aw.summary || '')
+        );
+        awRow.append(
+          h('span', { class: 'award-icon' }, aw.icon || '🏆'),
+          awInfo
+        );
+        trophyCard.appendChild(awRow);
+      }
+    }
+    body.appendChild(trophyCard);
 
     if (state.alumni.length > 0) {
       const aCard = h('div', { class: 'card-item' });

@@ -126,6 +126,25 @@ export function applyWorldTimeOfDay(worldEl, timeOfDay = 'morning') {
   applyShadowboxTod(worldEl, tod);
 }
 
+/**
+ * Toggles lightweight seasonal FX (#fx-rain & #fx-bunting) inside #layer-live-fx
+ * WITHOUT clearing <g id="world"> or invalidating Baked Canvas @2x!
+ */
+export function applyWorldSeason(worldEl, seasonInfo = null) {
+  if (!worldEl || !seasonInfo) return;
+  const seasonId = seasonInfo.id || 'summer';
+  worldEl.setAttribute('data-season', seasonId);
+  if (typeof worldEl.querySelector !== 'function') return;
+  const rainEl = worldEl.querySelector('#fx-rain');
+  if (rainEl) {
+    rainEl.setAttribute('display', seasonInfo.isRainy ? 'inline' : 'none');
+  }
+  const buntEl = worldEl.querySelector('#fx-bunting');
+  if (buntEl) {
+    buntEl.setAttribute('display', seasonInfo.isFestival ? 'inline' : 'none');
+  }
+}
+
 export function ensureShadowboxDefs(svgRoot) {
   if (!svgRoot || typeof svgRoot.querySelector !== 'function') return null;
   let defs = svgRoot.querySelector('#shadowbox-defs');
@@ -653,9 +672,10 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       for (let i = 0; i < f1Slots; i += 1) {
         const ax = slotLeftX(i);
         const aId = fl.amenities?.[i] || null;
+        const aLv = Math.max(1, Math.min(3, Number(fl.amenityLevels?.[i]) || 1));
         if (aId) {
-          drawF1AmenityScene(layerL2L3, aId, ax, fy, DIM.slotW, DIM.floorH);
-          drawF1AmenityOverlayL5(layerL5, aId, ax, fy, DIM.slotW, DIM.floorH);
+          drawF1AmenityScene(layerL2L3, aId, ax, fy, DIM.slotW, DIM.floorH, aLv);
+          drawF1AmenityOverlayL5(layerL5, aId, ax, fy, DIM.slotW, DIM.floorH, aLv);
         } else {
           drawEmptyF1Slot(layerL2L3, ax, fy, DIM.slotW, DIM.floorH, i);
         }
