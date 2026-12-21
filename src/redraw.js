@@ -42,25 +42,29 @@ function getRoomClueText(state, roomObj) {
   return 'น่าสงสัยดึก!';
 }
 
+export function computeStructureKey(state, tutorialTarget) {
+  const floorSig = (state.floors || [])
+    .map((f) => `${f.floor}:${f.slots || 0}:${f.hasStairs ? 1 : 0}:${f.hasKeycard ? 1 : 0}:${(f.amenities || []).join(',')}`)
+    .join('|');
+  const roomSig = Object.values(state.rooms || {})
+    .map((r) => {
+      const up = r.upgrades || {};
+      const upSig = `${up.thick_wall ? 1 : 0}${up.seal_door ? 1 : 0}${up.sound_floor ? 1 : 0}`;
+      return `${r.id}:${r.level}:${r.householdId || ''}:${Object.values(r.furniture || {}).join(',')}:${upSig}`;
+    })
+    .join('|');
+  const activeIds = Object.values(state.persons || {})
+    .filter((p) => p.status === 'active')
+    .map((p) => p.id)
+    .sort()
+    .join(',');
+  return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${activeIds}#${tutorialTarget || ''}`;
+}
+
 export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null } = {}) {
   let lastStructureKey = '';
   let lastTimeOfDay = '';
   let lastBakePromise = null;
-
-  function computeStructureKey(state, tutorialTarget) {
-    const floorSig = (state.floors || [])
-      .map((f) => `${f.floor}:${f.slots || 0}:${f.hasStairs ? 1 : 0}:${(f.amenities || []).join(',')}`)
-      .join('|');
-    const roomSig = Object.values(state.rooms || {})
-      .map((r) => `${r.id}:${r.level}:${r.householdId || ''}:${Object.values(r.furniture || {}).join(',')}`)
-      .join('|');
-    const activeIds = Object.values(state.persons || {})
-      .filter((p) => p.status === 'active')
-      .map((p) => p.id)
-      .sort()
-      .join(',');
-    return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${activeIds}#${tutorialTarget || ''}`;
-  }
 
   function patchDynamicVisuals(state, timeOfDay) {
     if (!worldEl || typeof worldEl.querySelector !== 'function') return;

@@ -25,6 +25,7 @@ import {
   buildShadowboxFacadeL5,
   buildStairwell,
   drawStairHandrailL5,
+  drawFloorKeycardL5,
   drawUnbuiltRoomSlot,
   drawVacantRoomScene,
   drawVacantRoomOverlayL5,
@@ -606,9 +607,12 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     // Stairwell L2-L3
     buildStairwell(layerL2L3, bX, fy, DIM.stairW, DIM.floorH, fl.floor, Boolean(fl.hasStairs));
 
-    // Stairwell L5 handrail occluder (F2..Fn when stairs exist)
+    // Stairwell L5 handrail occluder (F2..Fn when stairs exist) + Floor Keycard scanner
     if (fl.hasStairs && fl.floor > 1) {
       drawStairHandrailL5(layerL5, bX, fy, DIM.floorH);
+    }
+    if (fl.hasKeycard && fl.floor > 1) {
+      drawFloorKeycardL5(layerL5, bX, fy, fl.floor);
     }
 
     // Floor badge measurement rect in #layer-hits (matches L5 pillar badge exact bounds for Baked QA)

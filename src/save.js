@@ -124,6 +124,7 @@ export function normalizeState(raw) {
         kind,
         hasStairs: floorNum === 1 ? true : Boolean(f?.hasStairs),
         hasElevator: Boolean(f?.hasElevator),
+        hasKeycard: floorNum === 1 ? false : Boolean(f?.hasKeycard),
         slots: detectedWidth,
       };
       if (kind === 'hub') {
@@ -154,6 +155,16 @@ export function normalizeState(raw) {
         level,
         householdId: typeof r.householdId === 'string' ? r.householdId : null,
         furniture: furn,
+        upgrades: {
+          thick_wall: Boolean(r.upgrades?.thick_wall),
+          seal_door: Boolean(r.upgrades?.seal_door),
+          sound_floor: Boolean(r.upgrades?.sound_floor),
+        },
+        complaintStreak: r.complaintStreak && typeof r.complaintStreak === 'object'
+          ? Object.fromEntries(
+            Object.entries(r.complaintStreak).map(([k, v]) => [String(k), Math.max(0, Math.floor(safeNum(v, 0)))])
+          )
+          : {},
         lastClueWeek: Math.max(0, Math.floor(safeNum(r.lastClueWeek, 0))),
         lastInspectedWeek: Math.max(0, Math.floor(safeNum(r.lastInspectedWeek, 0))),
         wearScore: Math.max(0, safeNum(r.wearScore, 0)),
@@ -174,6 +185,13 @@ export function normalizeState(raw) {
         shadyDealActive: Boolean(h.shadyDealActive),
         shadyDecision: typeof h.shadyDecision === 'string' ? h.shadyDecision : null,
         shadyDealCooldownUntil: Math.max(0, Math.floor(safeNum(h.shadyDealCooldownUntil, 0))),
+        moveLockUntil: Math.max(0, Math.floor(safeNum(h.moveLockUntil, 0))),
+        pendingRentDefer: h.pendingRentDefer && typeof h.pendingRentDefer === 'object'
+          ? {
+            amount: Math.max(0, Math.round(safeNum(h.pendingRentDefer.amount, 0))),
+            dueWeek: Math.max(1, Math.floor(safeNum(h.pendingRentDefer.dueWeek, out.week + 1))),
+          }
+          : null,
         createdWeek: Math.max(1, Math.floor(safeNum(h.createdWeek, 1))),
       };
     }
@@ -271,15 +289,31 @@ export function normalizeState(raw) {
   out.recentBubbles = Array.isArray(raw.recentBubbles) ? raw.recentBubbles.filter((x) => typeof x === 'string') : [];
   out.pendingEvent = raw.pendingEvent && typeof raw.pendingEvent === 'object' ? structuredClone(raw.pendingEvent) : null;
   out.lastMonthlyReport = raw.lastMonthlyReport && typeof raw.lastMonthlyReport === 'object' ? { ...raw.lastMonthlyReport } : null;
-  out.chatNotices = Array.isArray(raw.chatNotices)
-    ? raw.chatNotices.slice(0, 30).map((m) => ({
-      id: String(m?.id || ''),
-      week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
-      kind: String(m?.kind || 'info'),
-      text: String(m?.text || ''),
-      read: Boolean(m?.read),
-    }))
+  out.discoveredChemistries = Array.isArray(raw.discoveredChemistries)
+    ? Array.from(new Set(raw.discoveredChemistries.filter((x) => typeof x === 'string')))
     : [];
+  const rawChats = Array.isArray(raw.chats) ? raw.chats : (Array.isArray(raw.chatNotices) ? raw.chatNotices : []);
+  out.chats = rawChats.slice(0, 30).map((m) => ({
+    id: String(m?.id || `msg_${out.seq += 1}`),
+    week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
+    kind: String(m?.kind || 'info'),
+    senderName: typeof m?.senderName === 'string' ? m.senderName : '',
+    roomId: typeof m?.roomId === 'string' ? m.roomId : null,
+    sourceRoomId: typeof m?.sourceRoomId === 'string' ? m.sourceRoomId : null,
+    chemId: typeof m?.chemId === 'string' ? m.chemId : null,
+    text: String(m?.text || ''),
+    read: Boolean(m?.read),
+    escalated: Boolean(m?.escalated),
+    actionState: typeof m?.actionState === 'string' ? m.actionState : null,
+    meta: m?.meta && typeof m.meta === 'object' ? { ...m.meta } : null,
+  }));
+  out.chatNotices = out.chats;
+  out.milestones = {
+    claimed: Array.isArray(raw.milestones?.claimed)
+      ? Array.from(new Set(raw.milestones.claimed.filter((x) => typeof x === 'string')))
+      : [],
+    hasTycoonBadge: Boolean(raw.milestones?.hasTycoonBadge),
+  };
   out.logs = Array.isArray(raw.logs) ? raw.logs.slice(0, 40) : [];
 
   out.stats = { ...base.stats };

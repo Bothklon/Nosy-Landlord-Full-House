@@ -22,6 +22,16 @@ import {
   buildRoom,
   upgradeRoom,
   buyFurniture,
+  buyRoomUpgrade,
+  buyFloorKeycard,
+  evaluateBuildingChemistry,
+  evaluateMoveRequest,
+  executeRoomMove,
+  resolveRentDeferChat,
+  resolveDepositDrama,
+  evictHousehold,
+  getMilestonesStatus,
+  claimMilestone,
   inspectRoom,
   decideShadyResident,
   cancelShadyDeal,
@@ -101,7 +111,7 @@ import {
   renderBuildingWorld,
 } from '../src/art.js';
 import { createActorMotion } from '../src/core/actor-motion.js';
-import { createRedrawController } from '../src/redraw.js';
+import { createRedrawController, computeStructureKey } from '../src/redraw.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const data = await loadDataInNode();
@@ -112,7 +122,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.2');
+  assert.equal(GAME_VERSION, '0.2.3');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -1717,6 +1727,7 @@ test('v0.2.2: 100% forbidden vocabulary guard across src/ui.js, src/engine.js, d
     'data/traits.json',
     'data/arcs.json',
     'data/interviews.json',
+    'data/chats.json',
     'data/whatsNew.json',
   ];
   const allowedCodeTokens = new Set([
@@ -1937,4 +1948,229 @@ test('v0.2.2: actor-motion resets actor coordinates immediately when household r
   const after = motion.getActorSnapshot(pid);
   assert.equal(after.roomId, r2.roomId);
   assert.ok(after.x > before.x + 200, `actor x must jump immediately to new room (before=${before.x}, after=${after.x})`);
+});
+
+test('v0.2.3: 4-way building chemistry (L-R, Up-Down, F1->F2, 4-way) and 100% upgrade cancellations', () => {
+  let s = createInitialState(2023);
+  s.cash = 150000;
+  s = buildStairs(s, 2).state;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  s = buildF1Amenity(s, 0, 'coin_laundry').state;
+  s = buildF1Amenity(s, 1, 'parcel_desk').state;
+
+  const r20 = buildRoom(s, 2, 0, 1); s = r20.state;
+  const r21 = buildRoom(s, 2, 1, 1); s = r21.state;
+  const r30 = buildRoom(s, 3, 0, 1); s = r30.state;
+
+  const acc20 = acceptApplicant(s, s.applicants[0].id, r20.roomId); s = acc20.state;
+  const acc21 = acceptApplicant(s, s.applicants[0].id, r21.roomId); s = acc21.state;
+  const acc30 = acceptApplicant(s, s.applicants[0].id, r30.roomId); s = acc30.state;
+
+  // Set traits to trigger wall_noise, thin_wall_spy, smell_leak, heavy_footsteps, laundry_vibe, parcel_perk
+  s.persons[acc20.personId].traits = ['quiet', 'tidy'];
+  s.persons[acc20.personId].secretTrait = null;
+  s.persons[acc21.personId].traits = ['noisy', 'messy'];
+  s.persons[acc21.personId].secretTrait = 'powder_dealer';
+  s.persons[acc30.personId].traits = ['noisy'];
+  s.persons[acc30.personId].secretTrait = null;
+
+  const chem1 = evaluateBuildingChemistry(s);
+  assert.ok(chem1.discoveredIds.includes('wall_noise'), 'must detect wall_noise L-R');
+  assert.ok(chem1.discoveredIds.includes('thin_wall_spy'), 'must detect thin_wall_spy L-R');
+  assert.ok(chem1.discoveredIds.includes('smell_leak'), 'must detect smell_leak L-R');
+  assert.ok(chem1.discoveredIds.includes('heavy_footsteps'), 'must detect heavy_footsteps Up-Down');
+  assert.ok(chem1.discoveredIds.includes('laundry_vibe'), 'must detect laundry_vibe F1->F2');
+  assert.ok(chem1.discoveredIds.includes('parcel_perk'), 'must detect parcel_perk F1->F2');
+
+  // Install thick_wall on r20 -> blocks wall_noise & thin_wall_spy 100%
+  s = buyRoomUpgrade(s, r20.roomId, 'thick_wall').state;
+  const chem2 = evaluateBuildingChemistry(s);
+  assert.equal(chem2.discoveredIds.includes('wall_noise'), false, 'thick_wall must cancel wall_noise 100%');
+  assert.equal(chem2.discoveredIds.includes('thin_wall_spy'), false, 'thick_wall must cancel thin_wall_spy 100%');
+
+  // Install seal_door on r20 -> blocks smell_leak 100%
+  s = buyRoomUpgrade(s, r20.roomId, 'seal_door').state;
+  const chem3 = evaluateBuildingChemistry(s);
+  assert.equal(chem3.discoveredIds.includes('smell_leak'), false, 'seal_door must cancel smell_leak 100%');
+
+  // Install sound_floor on r20 -> blocks heavy_footsteps & laundry_vibe 100%
+  s = buyRoomUpgrade(s, r20.roomId, 'sound_floor').state;
+  const chem4 = evaluateBuildingChemistry(s);
+  assert.equal(chem4.discoveredIds.includes('heavy_footsteps'), false, 'sound_floor must cancel heavy_footsteps 100%');
+  assert.equal(chem4.discoveredIds.includes('laundry_vibe'), false, 'sound_floor must cancel laundry_vibe 100%');
+
+  // amulet_aura (4-way) & cctv_watch (L-R)
+  s = buyFurniture(s, r20.roomId, 'decor_amulet').state;
+  s = buyFurniture(s, r20.roomId, 'sec_cctv').state;
+  const chem5 = evaluateBuildingChemistry(s);
+  assert.ok(chem5.discoveredIds.includes('amulet_aura'), 'decor_amulet must trigger amulet_aura');
+  assert.ok(chem5.discoveredIds.includes('cctv_watch'), 'sec_cctv must trigger cctv_watch');
+  assert.ok(chem5.roomModifiers[r21.roomId].clueBoost >= 0.25, 'cctv_watch must boost neighbor clue chance +25%');
+
+  // floor_keycard adds +5% rent on that floor and sets floor.hasKeycard = true
+  const rentBefore = getRoomRent(s, r21.roomId);
+  const kc = buyFloorKeycard(s, 2);
+  assert.equal(kc.ok, true);
+  assert.equal(kc.state.floors.find((f) => f.floor === 2).hasKeycard, true);
+  assert.ok(getRoomRent(kc.state, r21.roomId) > rentBefore, 'floor_keycard must raise floor rent by +5%');
+});
+
+test('v0.2.3: Juristic Chat complaints reveal traits, rent_defer 3 interactive replies, and gossip whisper', () => {
+  let s = createInitialState(2024);
+  s.cash = 100000;
+  s = buildStairs(s, 2).state;
+  const r0 = buildRoom(s, 2, 0, 1); s = r0.state;
+  const r1 = buildRoom(s, 2, 1, 1); s = r1.state;
+  const a0 = acceptApplicant(s, s.applicants[0].id, r0.roomId); s = a0.state;
+  const a1 = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = a1.state;
+
+  s.persons[a0.personId].traits = ['quiet'];
+  s.persons[a1.personId].traits = ['noisy'];
+  s.persons[a1.personId].revealedTraits = [];
+
+  // Tick 1 week -> wall_noise complaint chat appears & unlocks 'noisy' in revealedTraits of r1
+  s = tickWeek(s).state;
+  const compChat = s.chats.find((m) => m.kind === 'complaint' && m.chemId === 'wall_noise');
+  assert.ok(compChat, 'complaint chat must be generated for wall_noise');
+  assert.equal(compChat.roomId, r0.roomId);
+  assert.equal(compChat.sourceRoomId, r1.roomId);
+  assert.ok(s.persons[a1.personId].revealedTraits.includes('noisy'), 'complaint must auto-reveal offending trait');
+
+  // Test all 3 rent_defer interactive replies
+  const makeDeferState = () => {
+    const c = structuredClone(s);
+    c.chats.unshift({
+      id: 'msg_defer_test',
+      week: c.week,
+      kind: 'rent_defer',
+      senderName: c.persons[a0.personId].name,
+      roomId: r0.roomId,
+      text: 'ขอผัดค่าเช่า 1 อาทิตย์',
+      read: false,
+      actionState: 'pending',
+      meta: { roomId: r0.roomId, householdId: a0.householdId, amount: 1850 },
+    });
+    return c;
+  };
+  const d1 = resolveRentDeferChat(makeDeferState(), 'msg_defer_test', 'defer');
+  assert.equal(d1.ok, true);
+  assert.ok(d1.state.households[a0.householdId].pendingRentDefer);
+
+  const sFine = makeDeferState();
+  const d2 = resolveRentDeferChat(sFine, 'msg_defer_test', 'fine');
+  assert.equal(d2.ok, true);
+  assert.equal(d2.state.cash, sFine.cash + 1850 + 250);
+
+  const sUlt = makeDeferState();
+  const d3 = resolveRentDeferChat(sUlt, 'msg_defer_test', 'ultimatum');
+  assert.equal(d3.ok, true);
+  assert.equal(d3.state.cash, sUlt.cash + 1850);
+  assert.equal(d3.state.pageRisk, sUlt.pageRisk + 4);
+});
+
+test('v0.2.3: Stubborn move negotiation (3 choices), actor-motion instant coordinate update, and structureKey re-bake trigger', () => {
+  let s = createInitialState(2025);
+  s.cash = 100000;
+  s = buildStairs(s, 2).state;
+  const r0 = buildRoom(s, 2, 0, 1); s = r0.state;
+  const r3 = buildRoom(s, 2, 3, 1); s = r3.state;
+  const a0 = acceptApplicant(s, s.applicants[0].id, r0.roomId); s = a0.state;
+  const pid = a0.personId;
+  s.persons[pid].traits = ['stubborn'];
+  s.persons[pid].shift = 'night';
+  s.persons[pid].moveInWeek = 0;
+
+  // Stubborn tenant moving to same-size room refuses!
+  const ev = evaluateMoveRequest(s, r0.roomId, r3.roomId);
+  assert.equal(ev.ok, true);
+  assert.equal(ev.willing, false);
+  assert.equal(ev.reason, 'stubborn');
+  assert.equal(ev.helpCost, 600);
+  assert.equal(ev.forcePageRisk, 9);
+
+  // Mode 1: pay_help (-600, no pageRisk penalty)
+  const mPay = executeRoomMove(s, r0.roomId, r3.roomId, 'pay_help');
+  assert.equal(mPay.ok, true);
+  assert.equal(mPay.state.cash, s.cash - 600);
+  assert.equal(mPay.state.rooms[r3.roomId].householdId, a0.householdId);
+  assert.equal(mPay.state.rooms[r0.roomId].householdId, null);
+
+  // Verify actor-motion updates coordinates immediately after move
+  const motion = createActorMotion(null, createDormMotionAdapter(), { visRng: createVisualRng(2025) });
+  motion.syncActors(s, 'morning');
+  const beforeX = motion.getActorSnapshot(pid).x;
+  motion.syncActors(mPay.state, 'morning');
+  const afterX = motion.getActorSnapshot(pid).x;
+  assert.ok(afterX > beforeX + 250, 'actor-motion must update coordinates immediately after executeRoomMove');
+
+  // Mode 2: force (free, mood -18, pageRisk +9, sends threat chat)
+  const mForce = executeRoomMove(s, r0.roomId, r3.roomId, 'force');
+  assert.equal(mForce.ok, true);
+  assert.equal(mForce.state.pageRisk, s.pageRisk + 9);
+  assert.ok(mForce.state.chats.some((c) => c.kind === 'move_threat'), 'forcing stubborn tenant must send threat chat');
+
+  // structureKey MUST change on all 4 structural upgrades (triggering Baked Canvas re-bake)
+  const k0 = computeStructureKey(s, null);
+  const sTw = buyRoomUpgrade(s, r0.roomId, 'thick_wall').state;
+  const k1 = computeStructureKey(sTw, null);
+  const sSd = buyRoomUpgrade(sTw, r0.roomId, 'seal_door').state;
+  const k2 = computeStructureKey(sSd, null);
+  const sSf = buyRoomUpgrade(sSd, r0.roomId, 'sound_floor').state;
+  const k3 = computeStructureKey(sSf, null);
+  const sKc = buyFloorKeycard(sSf, 2).state;
+  const k4 = computeStructureKey(sKc, null);
+  assert.equal(new Set([k0, k1, k2, k3, k4]).size, 5, 'Every structural upgrade must change structureKey for Baked Canvas sync');
+});
+
+test('v0.2.3: Deposit drama on move-out (3 choices) & 10 Milestones manual claim with retroactive scan', () => {
+  let s = createInitialState(2026);
+  s.cash = 100000;
+  s = buildStairs(s, 2).state;
+  const r0 = buildRoom(s, 2, 0, 1); s = r0.state;
+  const a0 = acceptApplicant(s, s.applicants[0].id, r0.roomId); s = a0.state;
+  s.persons[a0.personId].traits = ['stubborn'];
+  s.rooms[r0.roomId].wearScore = 6.5;
+
+  // Evict worn room -> triggers pendingEvent type='deposit_drama'
+  const evictRes = evictHousehold(s, r0.roomId);
+  assert.equal(evictRes.ok, true);
+  assert.equal(evictRes.state.pendingEvent?.type, 'deposit_drama');
+  assert.ok(evictRes.state.pendingEvent.repairBill >= 300);
+
+  // Choice 2: overcharge +400 -> cash +400, pageRisk +14 (stubborn), wearScore reset to 0
+  const dOver = resolveDepositDrama(evictRes.state, 2);
+  assert.equal(dOver.ok, true);
+  assert.equal(dOver.state.cash, evictRes.state.cash + 400);
+  assert.equal(dOver.state.pageRisk, evictRes.state.pageRisk + 14);
+  assert.equal(dOver.state.rooms[r0.roomId].wearScore, 0);
+  assert.equal(dOver.state.pendingEvent, null);
+
+  // 10 Milestones retroactive scan + Manual Claim
+  let msState = createInitialState(2027);
+  msState.cash = 100000;
+  msState.week = 14;
+  msState.heat = 10;
+  msState.pageRisk = 10;
+  msState.stats.shadyReveals = 1;
+  msState.stats.marriages = 1;
+  msState.stats.age20RentedLocal = 1;
+  msState.discoveredChemistries = ['couple_spark', 'neat_zone'];
+  msState = buildStairs(msState, 2).state;
+  msState = buildF1Amenity(msState, 0, 'coin_laundry').state;
+  msState = buildF1Amenity(msState, 1, 'vending_noodle').state;
+  msState = buildF1Amenity(msState, 2, 'parcel_desk').state;
+  msState = buildFloor(msState).state;
+  msState = buildFloor(msState).state;
+
+  const status = getMilestonesStatus(msState);
+  assert.equal(status.totalCount, 10);
+  assert.ok(status.claimableCount >= 6, 'retroactive scan must detect completed milestones from state');
+
+  const claimRes = claimMilestone(msState, 'year3_clean');
+  assert.equal(claimRes.ok, true);
+  assert.equal(claimRes.state.cash, msState.cash + 5000);
+  assert.equal(claimRes.state.milestones.hasTycoonBadge, true);
+  assert.equal(claimMilestone(claimRes.state, 'year3_clean').error, 'ALREADY_CLAIMED');
+  assert.equal(hasAnyNaN(normalizeState(claimRes.state)), false);
 });

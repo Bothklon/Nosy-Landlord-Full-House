@@ -676,6 +676,25 @@ export function drawStairHandrailL5(parent, sx, fy, floorH) {
 }
 
 /**
+ * L5 Foreground Upgrade: Floor Keycard Scanner on right landing wall (x: sx+50..sx+62, y: fy+10..fy+28)
+ */
+export function drawFloorKeycardL5(parent, sx, fy, floorNum) {
+  const kx = sx + 50;
+  const ky = fy + 10;
+  const kg = el('g', { class: 'l5-floor-keycard', 'data-upgrade': 'floor_keycard', 'data-floor': floorNum });
+  kg.appendChild(paperShape(RR(kx, ky, 12, 18, 2), P.navyDeep, {
+    shadow: 2,
+    rim: true,
+    rimColor: P.rimFrame,
+    rimOpacity: 0.75,
+  }));
+  kg.appendChild(el('rect', { x: kx + 2.2, y: ky + 6.5, width: 7.6, height: 8.5, rx: 1, fill: '#274563' }));
+  kg.appendChild(circle(kx + 6, ky + 3.8, 1.8, '#3EF08B'));
+  kg.appendChild(el('rect', { x: kx + 4, y: ky + 9, width: 4, height: 3, rx: 0.5, fill: '#D9EEF4', opacity: 0.7 }));
+  parent.appendChild(kg);
+}
+
+/**
  * L2-L3: Unbuilt residential slot (dims to deep navy at night so occupied LED rooms pop!)
  */
 export function drawUnbuiltRoomSlot(parent, sxSlot, fy, slotW, floorH, canBuild) {
@@ -842,6 +861,23 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
   g.appendChild(el('path', { d: `M0 78h${rw}l4 18h-${rw + 8}z`, fill: 'url(#pat-diamond-floor)' }));
   g.appendChild(el('path', { d: `M0 78h${rw}`, stroke: '#A87648', 'stroke-width': 1.2, opacity: 0.55 }));
 
+  // 3b. Structural Upgrades (permanent in room.upgrades): thick_wall & sound_floor
+  const upgrades = roomObj.upgrades || {};
+  if (upgrades.thick_wall) {
+    const tw = el('g', { class: 'room-upgrade', 'data-upgrade': 'thick_wall' });
+    tw.appendChild(paperShape(R(0, 0, 10, 78), '#9EA8AD', { shadow: 2, rim: true, rimColor: '#CFD8DC', rimOpacity: 0.7 }));
+    tw.appendChild(paperShape(R(rw - 10, 0, 10, 78), '#9EA8AD', { shadow: 2, rim: true, rimColor: '#CFD8DC', rimOpacity: 0.7 }));
+    tw.appendChild(el('rect', { x: 2, y: 8, width: 2.5, height: 62, fill: '#7B878D', opacity: 0.45 }));
+    tw.appendChild(el('rect', { x: rw - 4.5, y: 8, width: 2.5, height: 62, fill: '#7B878D', opacity: 0.45 }));
+    g.appendChild(tw);
+  }
+  if (upgrades.sound_floor) {
+    const sf = el('g', { class: 'room-upgrade', 'data-upgrade': 'sound_floor' });
+    sf.appendChild(paperShape(RR(8, 80, rw - 16, 14, 2), '#B98C62', { shadow: 1, rim: true, rimColor: '#E8CFA6', rimOpacity: 0.65 }));
+    sf.appendChild(el('rect', { x: 11, y: 83, width: rw - 22, height: 8, rx: 1, fill: '#C99F76', opacity: 0.75 }));
+    g.appendChild(sf);
+  }
+
   // 4. Slanted sunlight window(s): 1 for Lv.1, 2 for Lv.2, 3 for Lv.3
   const winCount = Math.max(1, Math.min(3, roomObj.width || 1));
   const winXs = winCount === 1
@@ -905,8 +941,18 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     g.appendChild(circle(lx, 20.5, 2.4, '#FFF8D6'));
   }
 
-  // 7. Right room door (x: rw-24..rw-5, y: 40..90)
+  // 7. Right room door (x: rw-24..rw-5, y: 40..90) + optional seal_door rubber frame (clear of sec_deadbolt at rw-21..rw-12, y 59..72)
   const doorX = rw - 24;
+  if (upgrades.seal_door) {
+    const sd = el('g', { class: 'room-upgrade', 'data-upgrade': 'seal_door' });
+    // Deep navy rubber gasket around door perimeter (top, left outer strip, right outer strip, bottom sweep)
+    sd.appendChild(paperShape(
+      `M${doorX - 2} 38h23v53h-23z M${doorX + 0.5} 40.5v48h18v-48z`,
+      P.navyDeep,
+      { shadow: 1, fillRule: 'evenodd', rim: true, rimColor: P.tealSoft, rimOpacity: 0.55 }
+    ));
+    g.appendChild(sd);
+  }
   g.appendChild(paperShape(RR(doorX, 40, 19, 50, 1.5), P.woodWarm, { shadow: 2 }));
   g.appendChild(el('rect', { x: doorX + 3, y: 44, width: 13, height: 18, rx: 1, fill: P.woodDark, opacity: 0.45 }));
   g.appendChild(el('rect', { x: doorX + 3, y: 66, width: 13, height: 20, rx: 1, fill: P.woodDark, opacity: 0.45 }));

@@ -8,6 +8,8 @@ import {
   buildRoom,
   upgradeRoom,
   buyFurniture,
+  buyRoomUpgrade,
+  buyFloorKeycard,
   inspectRoom,
   decideShadyResident,
   cancelShadyDeal,
@@ -17,6 +19,10 @@ import {
   resolveArcChoice,
   resolvePoliceRaid,
   resolvePageExpose,
+  resolveDepositDrama,
+  resolveRentDeferChat,
+  getMilestonesStatus,
+  claimMilestone,
   pickRandomBubble,
   tickWeek,
   hasAnyNaN,
@@ -52,18 +58,41 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     let peakHeat = 0;
 
     for (let w = 0; w < weeksPerRun; w += 1) {
-      // Resolve pending events (police_raid, page_expose, arc)
+      // Resolve pending events (police_raid, page_expose, deposit_drama, arc)
       if (s.pendingEvent?.type === 'police_raid') {
         const res = resolvePoliceRaid(s, s.cash >= 4000 ? 0 : 1);
         if (res.ok) s = res.state;
       } else if (s.pendingEvent?.type === 'page_expose') {
         const res = resolvePageExpose(s, s.cash >= 2500 ? 0 : 1);
         if (res.ok) s = res.state;
+      } else if (s.pendingEvent?.type === 'deposit_drama') {
+        const res = resolveDepositDrama(s, s.pendingEvent.hasEvidence ? 1 : (s.cash >= 2500 ? 0 : 1));
+        if (res.ok) s = res.state;
       } else if (s.pendingEvent?.type === 'arc') {
         const choices = s.pendingEvent.episode?.choices || [];
         const pickIdx = botRng.next() < shadyBias ? 0 : Math.min(1, choices.length - 1);
         const res = resolveArcChoice(s, pickIdx);
         if (res.ok) s = res.state;
+      }
+
+      // Reply to pending rent_defer chats
+      for (const chat of s.chats || []) {
+        if (chat.kind === 'rent_defer' && chat.actionState === 'pending') {
+          const rRes = resolveRentDeferChat(s, chat.id, botRng.chance(0.6) ? 'defer' : 'fine');
+          if (rRes.ok) s = rRes.state;
+          break;
+        }
+      }
+
+      // Claim completed milestones monthly
+      if (w % 4 === 0) {
+        const ms = getMilestonesStatus(s);
+        for (const item of ms.items) {
+          if (item.claimable) {
+            const cRes = claimMilestone(s, item.id);
+            if (cRes.ok) s = cRes.state;
+          }
+        }
       }
 
       // Occasionally trigger & resolve a room bubble
@@ -151,6 +180,23 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         const furn = botRng.pick(data.catalog.FURNITURE);
         if (rm && furn) {
           const res = buyFurniture(s, rm.id, furn.id);
+          if (res.ok) s = res.state;
+        }
+      }
+
+      if (roomList.length > 0 && s.cash >= 6000 && botRng.chance(0.2)) {
+        const rm = botRng.pick(roomList);
+        const upId = botRng.pick(['thick_wall', 'seal_door', 'sound_floor']);
+        if (rm && upId && !rm.upgrades?.[upId]) {
+          const res = buyRoomUpgrade(s, rm.id, upId);
+          if (res.ok) s = res.state;
+        }
+      }
+
+      if (s.cash >= 8000 && botRng.chance(0.1)) {
+        const fl = s.floors.find((f) => f.kind === 'residential' && !f.hasKeycard);
+        if (fl) {
+          const res = buyFloorKeycard(s, fl.floor);
           if (res.ok) s = res.state;
         }
       }

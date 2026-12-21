@@ -16,6 +16,8 @@ import {
   buildRoom,
   upgradeRoom,
   buyFurniture,
+  buyRoomUpgrade,
+  buyFloorKeycard,
   inspectRoom,
   decideShadyResident,
   cancelShadyDeal,
@@ -23,6 +25,10 @@ import {
   askInterviewQuestion,
   negotiateApplicantDeposit,
   markChatNoticesRead,
+  resolveRentDeferChat,
+  executeRoomMove,
+  resolveDepositDrama,
+  claimMilestone,
   acceptApplicant,
   rejectApplicant,
   refreshApplicants,
@@ -284,6 +290,56 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'openMilestones') {
+    uiState.modal = { kind: 'milestones', tab: target.dataset.tab || 'missions' };
+    renderAll();
+    return;
+  }
+  if (act === 'claimMilestone') {
+    const res = claimMilestone(state, target.dataset.milestoneId);
+    if (!res.ok) return showToast('ยังรับรางวัลภารกิจนี้ไม่ได้');
+    commit(res.state, `รับรางวัลภารกิจ "${res.milestone.title}" แล้ว!`);
+    return;
+  }
+  if (act === 'replyRentDefer') {
+    const res = resolveRentDeferChat(state, target.dataset.chatId, target.dataset.rentAct);
+    if (!res.ok) return showToast('ตอบกลับข้อความนี้ไปแล้ว');
+    commit(res.state, 'ตอบกลับลูกบ้านในแชทนิติแล้ว');
+    return;
+  }
+  if (act === 'openMoveSelect') {
+    uiState.modal = { kind: 'moveSelect', roomId: target.dataset.roomId };
+    renderAll();
+    return;
+  }
+  if (act === 'openMoveNegotiate') {
+    uiState.modal = {
+      kind: 'moveNegotiate',
+      fromRoomId: target.dataset.fromRoom,
+      toRoomId: target.dataset.toRoom,
+    };
+    renderAll();
+    return;
+  }
+  if (act === 'confirmMove') {
+    const res = executeRoomMove(state, target.dataset.fromRoom, target.dataset.toRoom, target.dataset.moveMode);
+    if (!res.ok) return showToast(res.error === 'INSUFFICIENT_CASH' ? 'เงินหอไม่พอจ่ายค่าย้ายห้อง' : 'ย้ายห้องไม่สำเร็จ');
+    uiState.modal = null;
+    commit(res.state, 'ย้าย / สลับห้องเรียบร้อย!');
+    return;
+  }
+  if (act === 'confirmBuyUpgrade') {
+    const res = buyRoomUpgrade(state, target.dataset.roomId, target.dataset.upgradeId);
+    if (!res.ok) return showToast(res.error === 'INSUFFICIENT_CASH' ? 'เงินหอไม่พอติดงานช่าง' : 'ติดงานช่างนี้ไปแล้ว');
+    commit(res.state, `ติดตั้ง ${res.item.name} เรียบร้อย!`);
+    return;
+  }
+  if (act === 'confirmBuyKeycard') {
+    const res = buyFloorKeycard(state, Number(target.dataset.floor));
+    if (!res.ok) return showToast(res.error === 'INSUFFICIENT_CASH' ? 'เงินหอไม่พอติดคีย์การ์ด' : 'ชั้นนี้ติดคีย์การ์ดแล้ว');
+    commit(res.state, `ติดตั้งคีย์การ์ดชั้น ${target.dataset.floor} เรียบร้อย!`);
+    return;
+  }
   if (act === 'openInterview') {
     uiState.modal = { kind: 'interview', appId: target.dataset.appId, roomId: target.dataset.roomId || null };
     renderAll();
@@ -533,6 +589,11 @@ function handleAction(target) {
   if (act === 'pickExposeChoice' && state.pendingEvent?.type === 'page_expose') {
     const res = resolvePageExpose(state, Number(target.dataset.idx));
     if (res.ok) commit(res.state, 'รับมือดราม่าเพจแฉแล้ว');
+    return;
+  }
+  if (act === 'pickDepositChoice' && state.pendingEvent?.type === 'deposit_drama') {
+    const res = resolveDepositDrama(state, Number(target.dataset.idx));
+    if (res.ok) commit(res.state, 'เคลียร์เรื่องคืนมัดจำเรียบร้อย');
     return;
   }
   if (act === 'copySaveCode') {

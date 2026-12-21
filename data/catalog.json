@@ -60,6 +60,39 @@
     { "id": "sec_deadbolt", "slot": "security", "name": "กลอนดิจิทัล", "cost": 1500, "rentBonus": 220, "moodBonus": 4, "heatReduce": 1, "desc": "ค่าเช่า +220/ด. · ปลอดภัยขึ้น" },
     { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2400, "rentBonus": 320, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +320/ด. · จับโป๊ะสายเทาอัตโนมัติ" }
   ],
+  "ROOM_UPGRADES": [
+    {
+      "id": "thick_wall",
+      "name": "ผนังปูนหนา",
+      "cost": 1800,
+      "rentBonus": 150,
+      "desc": "ตัดเสียงดังและกำแพงมีหูซ้าย-ขวา 100% · ค่าเช่า +150/ด."
+    },
+    {
+      "id": "seal_door",
+      "name": "ประตูซีลกันเสียง-กลิ่น",
+      "cost": 1500,
+      "rentBonus": 0,
+      "desc": "ตัดกลิ่นลอยข้ามห้อง 100% · ลดเพจแฉจากดราม่าห้องนี้ -50%"
+    },
+    {
+      "id": "sound_floor",
+      "name": "พื้นซับเสียง",
+      "cost": 1400,
+      "rentBonus": 0,
+      "desc": "ตัดเสียงตีนหนักบน-ล่างและแรงสั่นเครื่องซักผ้า 100%"
+    }
+  ],
+  "FLOOR_UPGRADES": [
+    {
+      "id": "floor_keycard",
+      "name": "คีย์การ์ดประจำชั้น",
+      "cost": 3200,
+      "rentPct": 0.05,
+      "clueBoost": 0.2,
+      "desc": "กันเหตุของหายทั้งชั้น 100% · ค่าเช่าทั้งชั้น +5% · โอกาสเจอเบาะแสดึก +20%"
+    }
+  ],
   "JOBS": [
     { "id": "office_clerk", "name": "พนักงานบัญชี", "shift": "morning", "income": 1600, "reliability": 0.95 },
     { "id": "barista", "name": "บาริสต้าคาเฟ่", "shift": "morning", "income": 1400, "reliability": 0.90 },

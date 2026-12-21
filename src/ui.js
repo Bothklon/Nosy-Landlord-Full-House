@@ -16,7 +16,8 @@ import {
   computeMonthlyPreview,
   getSecretTraitMeta,
   hasBindingEvidence,
-  hasLandlordSense,
+  evaluateMoveRequest,
+  getMilestonesStatus,
 } from './engine.js';
 import { createBustSvg } from './avatar.js';
 
@@ -102,15 +103,28 @@ export function renderHud(hudEl, state, timeSnap, uiState) {
     h('span', { class: 'hud-date' }, `ปี ${year} · ส.${weekInMonth}/4`)
   );
 
+  const msStatus = getMilestonesStatus(state);
   const actions = h('div', { class: 'hud-actions' });
+  const msBtn = h('button', {
+    type: 'button',
+    class: 'hud-milestone-btn',
+    'data-act': 'openMilestones',
+    'aria-label': 'ภารกิจและสมุดเรื่องในหอ',
+  });
+  if (msStatus.claimableCount > 0) {
+    msBtn.appendChild(h('span', { class: 'gold-dot', 'aria-hidden': 'true' }));
+  }
+  msBtn.appendChild(document.createTextNode(`ภารกิจ ${msStatus.claimedCount}/${msStatus.totalCount}`));
   actions.append(
+    msBtn,
     h('button', { type: 'button', class: 'hud-icon-btn', 'data-act': 'openDonate', 'aria-label': 'สนับสนุน' }, '♥'),
     h('button', { type: 'button', class: 'hud-icon-btn', 'data-act': 'openSettings', 'aria-label': 'ตั้งค่า' }, '⚙')
   );
   row1.append(brand, actions);
 
   const preview = computeMonthlyPreview(state);
-  const unreadChat = (state.chatNotices || []).filter((m) => !m.read).length;
+  const chatList = Array.isArray(state.chats) ? state.chats : (state.chatNotices || []);
+  const unreadChat = chatList.filter((m) => !m.read).length;
 
   const stats = h('div', {
     class: uiState.tutorialStep === 'explain_hud' ? 'hud-stats tutorial-spotlight' : 'hud-stats',
@@ -365,22 +379,36 @@ export function renderSheet(sheetEl, state, uiState) {
     const isArc = ev.type === 'arc';
     const isRaid = ev.type === 'police_raid';
     const isExpose = ev.type === 'page_expose';
+    const isDeposit = ev.type === 'deposit_drama';
     titleEl.textContent = isArc ? `${ev.arcTitle} (${ev.epIndex + 1}/3)` : ev.title;
     const text = isArc ? ev.episode.text : ev.text;
     const subTitle = isArc ? ev.episode.title : null;
     if (subTitle) body.appendChild(h('h3', {}, subTitle));
-    body.appendChild(h('p', { class: 'card-desc' }, text));
+    if (isDeposit) {
+      const infoCard = h('div', { class: 'card-item' });
+      infoCard.append(
+        h('span', { class: 'card-title' }, `สภาพห้องหลัง ${ev.tenantName} ย้ายออก`),
+        h('p', { class: 'card-desc' }, `ระดับความโทรม: ${ev.wearScore} · ค่าซ่อมล้างจริง: ${(ev.repairBill || 0).toLocaleString()} บาท`),
+        h('p', { class: 'card-desc' }, `เงินมัดจำที่ถือไว้: ${(ev.depositHeld || 0).toLocaleString()} บาท`),
+        ev.hasEvidence
+          ? h('p', { class: 'card-desc note-line' }, 'มีหลักฐานหรือคำให้การมัดตัว หักตามจริงได้ปลอดภัย')
+          : h('p', { class: 'card-desc' }, ev.isStubborn ? 'ผู้เช่าสายหัวแข็ง ไม่มีหลักฐานมัดตัว เสี่ยงโวยลงเพจแฉ' : 'เลือกวิธีจัดการมัดจำตามเหมาะสม')
+      );
+      body.appendChild(infoCard);
+    } else {
+      body.appendChild(h('p', { class: 'card-desc' }, text));
+    }
 
     const choices = isArc ? ev.episode.choices : ev.choices;
     const anyAffordable = choices.some((c) => getChoiceAvailability(state, c));
     const actName = isArc
       ? 'pickArcChoice'
-      : (isRaid ? 'pickRaidChoice' : (isExpose ? 'pickExposeChoice' : 'pickBubbleChoice'));
+      : (isRaid ? 'pickRaidChoice' : (isExpose ? 'pickExposeChoice' : (isDeposit ? 'pickDepositChoice' : 'pickBubbleChoice')));
     choices.forEach((ch, idx) => {
-      const canPick = anyAffordable ? getChoiceAvailability(state, ch) : idx === 0;
+      const canPick = isDeposit ? true : (anyAffordable ? getChoiceAvailability(state, ch) : idx === 0);
       const btn = h('button', {
         type: 'button',
-        class: idx === 0 ? 'btn-primary' : 'btn-ghost',
+        class: idx === 0 ? 'btn-primary' : (idx === 1 && isDeposit ? 'btn-sage' : 'btn-ghost'),
         'data-act': actName,
         'data-idx': idx,
         disabled: !canPick,
@@ -447,20 +475,272 @@ export function renderSheet(sheetEl, state, uiState) {
     );
     body.appendChild(riskCard);
   } else if (activeKind === 'chat') {
-    titleEl.textContent = 'แชทนิติ (แจ้งเตือนหอพัก)';
-    const list = state.chatNotices || [];
+    titleEl.textContent = 'แชทนิติ (ข้อความลูกบ้าน)';
+    const list = Array.isArray(state.chats) ? state.chats : (state.chatNotices || []);
     if (list.length === 0) {
       const empty = h('div', { class: 'card-item' });
-      empty.appendChild(h('p', { class: 'card-desc' }, 'ยังไม่มีข้อความแจ้งเตือนจากลูกบ้านหรือบันทึกคำให้การในรอบนี้'));
+      empty.appendChild(h('p', { class: 'card-desc' }, 'ยังไม่มีลูกบ้านทักแชทเข้ามา ทุกชั้นสงบเรียบร้อยดี'));
       body.appendChild(empty);
     } else {
+      const kindBadges = {
+        complaint: 'แจ้งปัญหา',
+        gossip: 'สายข่าวกระซิบ',
+        praise: 'ลูกบ้านชม',
+        rent_defer: 'ขอผัดค่าเช่า',
+        move_threat: 'โวยย้ายห้อง',
+        reveal: 'จับโป๊ะ',
+        fine: 'ค่าปรับ',
+        note: 'บันทึกคำให้การ',
+        crisis: 'ด่วน',
+      };
       for (const m of list) {
+        const extraCls = m.escalated ? ' escalated' : (m.kind === 'gossip' ? ' gossip' : (m.kind === 'praise' ? ' praise' : ''));
+        const c = h('div', { class: `card-item chat-card${extraCls}` });
+        const top = h('div', { class: 'card-top' });
+        const sender = m.senderName ? `${m.senderName} · ส.${m.week}` : `สัปดาห์ที่ ${m.week}`;
+        top.append(
+          h('span', { class: 'card-title' }, sender),
+          h('span', { class: `tag${m.escalated ? ' shady' : ''}` }, m.escalated ? 'เหวี่ยงรอบสอง!' : (kindBadges[m.kind] || 'แจ้งเตือน'))
+        );
+        c.append(top, h('p', { class: 'card-desc' }, m.text));
+
+        // Quick jump buttons for complaints & gossip
+        if ((m.kind === 'complaint' || m.kind === 'gossip') && (m.sourceRoomId || m.roomId)) {
+          const jumpRow = h('div', { class: 'chat-actions' });
+          if (m.sourceRoomId && state.rooms?.[m.sourceRoomId]) {
+            jumpRow.appendChild(h('button', {
+              type: 'button',
+              class: 'btn-primary',
+              'data-act': 'openRoom',
+              'data-room-id': m.sourceRoomId,
+            }, 'ไปดูห้องต้นเรื่อง'));
+          }
+          if (m.roomId && state.rooms?.[m.roomId] && m.roomId !== m.sourceRoomId) {
+            jumpRow.appendChild(h('button', {
+              type: 'button',
+              class: 'btn-ghost',
+              'data-act': 'openRoom',
+              'data-room-id': m.roomId,
+            }, m.kind === 'gossip' ? 'ไปดูห้องสายข่าว' : 'ไปดูห้องคนฟ้อง'));
+          }
+          if (jumpRow.childNodes.length > 0) c.appendChild(jumpRow);
+        }
+
+        // Interactive 3-button reply for monthly rent deferral
+        if (m.kind === 'rent_defer') {
+          if (m.actionState === 'pending') {
+            const rentRow = h('div', { class: 'chat-actions' });
+            rentRow.append(
+              h('button', {
+                type: 'button',
+                class: 'btn-sage',
+                'data-act': 'replyRentDefer',
+                'data-chat-id': m.id,
+                'data-rent-act': 'defer',
+              }, 'ยอมให้ผัด 1 สัปดาห์'),
+              h('button', {
+                type: 'button',
+                class: 'btn-primary',
+                'data-act': 'replyRentDefer',
+                'data-chat-id': m.id,
+                'data-rent-act': 'fine',
+              }, 'คิดค่าปรับล่าช้า (+250)'),
+              h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                'data-act': 'replyRentDefer',
+                'data-chat-id': m.id,
+                'data-rent-act': 'ultimatum',
+              }, 'ยื่นคำขาดให้จ่ายเดี๋ยวนี้')
+            );
+            c.appendChild(rentRow);
+          } else {
+            const stateLabels = {
+              deferred: 'ตอบกลับแล้ว: ยอมให้ผัด 1 สัปดาห์',
+              fined: 'ตอบกลับแล้ว: เก็บค่าเช่าพร้อมปรับ +250',
+              ultimatum: 'ตอบกลับแล้ว: ยื่นคำขาดเก็บค่าเช่าทันที',
+            };
+            c.appendChild(h('p', { class: 'card-desc note-line' }, stateLabels[m.actionState] || 'จัดการแล้ว'));
+          }
+        }
+        body.appendChild(c);
+      }
+    }
+  } else if (activeKind === 'milestones') {
+    const activeTab = modal.tab === 'book' ? 'book' : 'missions';
+    const msStatus = getMilestonesStatus(state);
+    const chemMeta = data.chats?.chemistryMeta || [];
+    const discovered = new Set(Array.isArray(state.discoveredChemistries) ? state.discoveredChemistries : []);
+    titleEl.textContent = activeTab === 'book'
+      ? `สมุดเรื่องในหอ (${discovered.size}/${chemMeta.length || 10})`
+      : `ภารกิจเจ้าของหอ (${msStatus.claimedCount}/${msStatus.totalCount})`;
+
+    const tabBar = h('div', { class: 'tab-bar' });
+    tabBar.append(
+      h('button', {
+        type: 'button',
+        class: activeTab === 'missions' ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'openMilestones',
+        'data-tab': 'missions',
+      }, `ภารกิจ (${msStatus.claimedCount}/${msStatus.totalCount})`),
+      h('button', {
+        type: 'button',
+        class: activeTab === 'book' ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'openMilestones',
+        'data-tab': 'book',
+      }, `สมุดเรื่องในหอ (${discovered.size}/${chemMeta.length || 10})`)
+    );
+    body.appendChild(tabBar);
+
+    if (activeTab === 'missions') {
+      if (msStatus.hasTycoonBadge) {
+        body.appendChild(h('div', { class: 'tycoon-banner' }, '★ ตราเจ้าสัวหอพัก — ปลดล็อกเกียรติยศครบ 3 ปีใสสะอาด ★'));
+      }
+      for (const item of msStatus.items) {
         const c = h('div', { class: 'card-item' });
+        const top = h('div', { class: 'card-top' });
+        top.append(
+          h('span', { class: 'card-title' }, item.title),
+          h('span', { class: 'tag' }, `${item.progress}/${item.target}`)
+        );
         c.append(
-          h('span', { class: 'card-title' }, `สัปดาห์ที่ ${m.week}`),
-          h('p', { class: 'card-desc' }, m.text)
+          top,
+          h('p', { class: 'card-desc' }, `รางวัล: ${item.rewardText}`),
+          h('button', {
+            type: 'button',
+            class: item.claimable ? 'milestone-claim-btn' : 'btn-ghost',
+            'data-act': 'claimMilestone',
+            'data-milestone-id': item.id,
+            disabled: !item.claimable,
+          }, item.claimed ? 'รับรางวัลแล้ว ✓' : (item.claimable ? 'กดรับรางวัล' : 'ยังไม่ครบเงื่อนไข'))
         );
         body.appendChild(c);
+      }
+    } else {
+      for (const cm of chemMeta) {
+        const found = discovered.has(cm.id);
+        const c = h('div', { class: 'card-item' });
+        const top = h('div', { class: 'card-top' });
+        top.append(
+          h('span', { class: 'card-title' }, found ? cm.name : '???'),
+          h('span', { class: `tag${found ? '' : ' unknown-trait'}` }, found ? cm.direction : 'ยังไม่พบ')
+        );
+        c.append(
+          top,
+          h('p', { class: 'card-desc' }, found ? cm.effect : 'ยังไม่เคยเกิดเหตุการณ์นี้ในหอพัก ลองจัดห้องและอ่านแชทนิติเพื่อค้นพบ')
+        );
+        body.appendChild(c);
+      }
+    }
+  } else if (activeKind === 'moveSelect') {
+    const fromRoom = state.rooms?.[modal.roomId];
+    const fromHh = fromRoom?.householdId ? state.households?.[fromRoom.householdId] : null;
+    titleEl.textContent = fromRoom
+      ? `ย้าย/สลับห้อง จาก F${fromRoom.floor}-ช่อง ${fromRoom.slot + 1}`
+      : 'ย้าย / สลับห้อง';
+    if (!fromRoom || !fromHh) {
+      body.appendChild(h('p', { class: 'card-desc' }, 'ไม่พบผู้เช่าในห้องต้นทาง'));
+    } else {
+      const otherRooms = Object.values(state.rooms || {}).filter((r) => r.id !== fromRoom.id);
+      if (otherRooms.length === 0) {
+        body.appendChild(h('p', { class: 'card-desc' }, 'ยังไม่มีห้องอื่นในตึกให้ย้ายไป สร้างห้องเพิ่มก่อนนะ'));
+      } else {
+        body.appendChild(h('p', { class: 'card-desc' }, 'เลือกห้องปลายทางที่ต้องการย้ายไปหรือสลับห้องด้วย'));
+        for (const r of otherRooms) {
+          const evalRes = evaluateMoveRequest(state, fromRoom.id, r.id);
+          const toHh = r.householdId ? state.households?.[r.householdId] : null;
+          const toHead = toHh ? state.persons?.[toHh.memberIds[0]] : null;
+          const c = h('div', { class: 'card-item' });
+          const top = h('div', { class: 'card-top' });
+          top.append(
+            h('span', { class: 'card-title' }, `ชั้น ${r.floor} ช่อง ${r.slot + 1} (Lv.${r.level})`),
+            h('span', { class: 'tag' }, toHead ? `สลับกับ ${toHead.name}` : 'ห้องว่าง')
+          );
+          const disabled = !evalRes.ok;
+          const reasonLabel = evalRes.ok
+            ? (toHead ? 'ขอสลับห้องนี้' : 'ขอย้ายไปห้องนี้')
+            : (evalRes.error === 'TARGET_TOO_SMALL' || evalRes.error === 'ORIGIN_TOO_SMALL'
+              ? 'ความจุห้องไม่พอ'
+              : 'ติดระยะพักย้ายห้อง');
+          c.append(
+            top,
+            h('button', {
+              type: 'button',
+              class: disabled ? 'btn-ghost' : 'btn-primary',
+              'data-act': 'openMoveNegotiate',
+              'data-from-room': fromRoom.id,
+              'data-to-room': r.id,
+              disabled,
+            }, reasonLabel)
+          );
+          body.appendChild(c);
+        }
+      }
+      body.appendChild(h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openRoom', 'data-room-id': fromRoom.id }, 'กลับหน้าห้อง'));
+    }
+  } else if (activeKind === 'moveNegotiate') {
+    const fromRoom = state.rooms?.[modal.fromRoomId];
+    const toRoom = state.rooms?.[modal.toRoomId];
+    const evalRes = evaluateMoveRequest(state, modal.fromRoomId, modal.toRoomId);
+    titleEl.textContent = 'เจรจาขอย้าย / สลับห้อง';
+    if (!fromRoom || !toRoom || !evalRes.ok) {
+      body.append(
+        h('p', { class: 'card-desc' }, 'ไม่สามารถดำเนินการย้ายห้องนี้ได้ในตอนนี้'),
+        h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'closeModal' }, 'ปิด')
+      );
+    } else {
+      const fromHh = state.households?.[fromRoom.householdId];
+      const head = fromHh ? state.persons?.[fromHh.memberIds[0]] : null;
+      const topCard = h('div', { class: 'card-item' });
+      const row = h('div', { class: 'card-row' });
+      const bust = h('div', { class: 'bust-frame bust-lg' });
+      bust.appendChild(createBustSvg(head?.look || null, evalRes.willing ? 'happy' : 'angry', false));
+      const info = h('div', {});
+      info.append(
+        h('div', { class: 'card-title' }, `${evalRes.tenantName} (F${fromRoom.floor}-ช่อง ${fromRoom.slot + 1} → F${toRoom.floor}-ช่อง ${toRoom.slot + 1})`),
+        h('p', { class: 'interview-quote' }, `“${evalRes.dialogue}”`)
+      );
+      row.append(bust, info);
+      topCard.appendChild(row);
+      body.appendChild(topCard);
+
+      if (evalRes.willing) {
+        body.append(
+          h('button', {
+            type: 'button',
+            class: 'btn-sage',
+            'data-act': 'confirmMove',
+            'data-from-room': fromRoom.id,
+            'data-to-room': toRoom.id,
+            'data-move-mode': 'willing',
+          }, evalRes.cost > 0 ? `ตกลงย้ายห้อง (ช่วยขน ${evalRes.cost} · อารมณ์ +${evalRes.moodDelta}%)` : `ตกลงย้ายฟรีทันที (อารมณ์ +${evalRes.moodDelta}%)`),
+          h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openRoom', 'data-room-id': fromRoom.id }, 'ยกเลิก')
+        );
+      } else {
+        body.append(
+          h('button', {
+            type: 'button',
+            class: 'btn-sage',
+            'data-act': 'confirmMove',
+            'data-from-room': fromRoom.id,
+            'data-to-room': toRoom.id,
+            'data-move-mode': 'pay_help',
+          }, 'จ่ายค่าช่วยขน/ทำขวัญ (600 บาท · อารมณ์ไม่ตก)'),
+          buildButtonWithNoWrap({
+            type: 'button',
+            class: 'btn-primary',
+            'data-act': 'confirmMove',
+            'data-from-room': fromRoom.id,
+            'data-to-room': toRoom.id,
+            'data-move-mode': 'force',
+          }, ['บังคับย้ายตามระเบียบหอ (อารมณ์ -18%, ', { nowrap: `เพจแฉ +${evalRes.forcePageRisk}%` }, ')']),
+          h('button', {
+            type: 'button',
+            class: 'btn-ghost',
+            'data-act': 'openRoom',
+            'data-room-id': fromRoom.id,
+          }, 'ถอยก่อน')
+        );
       }
     }
   } else if (activeKind === 'buildStairs') {
@@ -699,7 +979,17 @@ export function renderSheet(sheetEl, state, uiState) {
           }, alreadyInspected ? 'ตรวจสัปดาห์นี้แล้ว' : 'เคาะตรวจ/สืบห้อง'),
           h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'evictRoom', 'data-room-id': room.id }, 'เชิญย้ายออก')
         );
-        occCard.appendChild(actRow);
+        const moveWait = Math.max(0, (hh.moveLockUntil || 0) - state.week);
+        occCard.append(
+          actRow,
+          h('button', {
+            type: 'button',
+            class: 'btn-ghost',
+            'data-act': 'openMoveSelect',
+            'data-room-id': room.id,
+            disabled: moveWait > 0,
+          }, moveWait > 0 ? `ขอให้ย้าย / สลับห้อง (รออีก ${moveWait} สัปดาห์)` : 'ขอให้ย้าย / สลับห้อง')
+        );
         body.appendChild(occCard);
       } else {
         const vacCard = h('div', { class: 'card-item' });
@@ -723,6 +1013,32 @@ export function renderSheet(sheetEl, state, uiState) {
           h('button', { type: 'button', class: 'btn-sage', 'data-act': 'confirmUpgradeRoom', 'data-room-id': room.id }, 'ขยายห้อง')
         );
         body.appendChild(upCard);
+      }
+
+      // Structural Room Upgrades (thick_wall, seal_door, sound_floor — permanent)
+      const roomUpgrades = data.catalog.ROOM_UPGRADES || [];
+      if (roomUpgrades.length > 0) {
+        const upgCard = h('div', { class: 'card-item' });
+        upgCard.appendChild(h('span', { class: 'card-title' }, 'งานช่างโครงสร้างห้อง (ถาวร)'));
+        for (const u of roomUpgrades) {
+          const isDone = Boolean(room.upgrades?.[u.id]);
+          const row = h('div', { class: 'card-top' });
+          const uInfo = h('div', {});
+          uInfo.append(h('div', { class: 'card-title' }, u.name), h('p', { class: 'card-desc' }, u.desc));
+          row.append(
+            uInfo,
+            h('button', {
+              type: 'button',
+              class: isDone ? 'btn-ghost' : 'btn-sage',
+              'data-act': 'confirmBuyUpgrade',
+              'data-room-id': room.id,
+              'data-upgrade-id': u.id,
+              disabled: isDone,
+            }, isDone ? 'ติดแล้ว' : `${u.cost.toLocaleString()}`)
+          );
+          upgCard.appendChild(row);
+        }
+        body.appendChild(upgCard);
       }
 
       // Furniture by FURN_SLOTS
@@ -816,7 +1132,29 @@ export function renderSheet(sheetEl, state, uiState) {
       rulesCard.appendChild(rRow);
     }
 
-    body.append(floorCard, sideCard, rulesCard);
+    // Floor Keycard Security Upgrades (F2..Fn)
+    const keycardCard = h('div', { class: 'card-item' });
+    const kcMeta = (data.catalog.FLOOR_UPGRADES || [])[0] || { cost: 3200, desc: 'กันเหตุของหายทั้งชั้น 100% · ค่าเช่าทั้งชั้น +5% · โอกาสเจอเบาะแสดึก +20%' };
+    keycardCard.append(
+      h('span', { class: 'card-title' }, 'คีย์การ์ดประจำชั้น (3,200 บาท/ชั้น)'),
+      h('p', { class: 'card-desc' }, kcMeta.desc)
+    );
+    for (const fl of (state.floors || []).filter((f) => f.kind === 'residential')) {
+      const kRow = h('div', { class: 'rule-row' });
+      kRow.append(
+        h('span', { class: 'card-title' }, `ชั้น F${fl.floor}`),
+        h('button', {
+          type: 'button',
+          class: fl.hasKeycard ? 'btn-ghost rule-toggle-btn' : 'btn-sage rule-toggle-btn',
+          'data-act': 'confirmBuyKeycard',
+          'data-floor': fl.floor,
+          disabled: Boolean(fl.hasKeycard),
+        }, fl.hasKeycard ? 'ติดแล้ว ✓' : 'ติด 3,200')
+      );
+      keycardCard.appendChild(kRow);
+    }
+
+    body.append(floorCard, sideCard, keycardCard, rulesCard);
   } else if (activeKind === 'applicants') {
     const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)
@@ -957,9 +1295,6 @@ export function renderSheet(sheetEl, state, uiState) {
           tags.appendChild(h('span', { class: 'tag unknown-trait' }, '???'));
         }
       }
-      if (hasLandlordSense(state)) {
-        tags.appendChild(h('span', { class: 'tag local-child' }, 'เซนส์นิติตาถึง'));
-      }
       info.appendChild(tags);
       row.append(bust, info);
       const askedCount = (app.askedTopics || []).length;
@@ -974,6 +1309,9 @@ export function renderSheet(sheetEl, state, uiState) {
       const latest = (app.interviewLog || [])[(app.interviewLog || []).length - 1];
       if (latest) {
         const ansCard = h('div', { class: `card-item interview-reply${latest.highlighted ? ' sense-highlight' : ''}` });
+        if (latest.highlighted) {
+          ansCard.appendChild(h('p', { class: 'sense-header' }, '✨ เซนส์นิติจับพิรุธได้'));
+        }
         ansCard.appendChild(h('p', { class: 'interview-quote' }, `“${latest.text}”`));
         if (latest.note) {
           ansCard.appendChild(h('p', { class: 'card-desc note-line' }, `บันทึกคำให้การ: ${latest.note}`));
