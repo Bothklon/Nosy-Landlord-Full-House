@@ -7,11 +7,11 @@
  * - Preserves live actor-motion.js positions across modal open/close and structural updates.
  */
 
-import { el, rect, thaiLabel } from './scene-kit.js';
 import {
   DIM,
   floorTopY,
   slotLeftX,
+  createNightClueBadge,
   renderBuildingWorld,
   applyWorldTimeOfDay,
   getActorMoodClass,
@@ -92,12 +92,7 @@ export function createRedrawController(worldEl, { actorMotion = null } = {}) {
         const ry = floorTopY(state, roomObj.floor);
         const rx = slotLeftX(roomObj.slot);
         const rw = (roomObj.width || 1) * DIM.slotW;
-        const pillW = Math.min(rw - 12, 102);
-        const pillX = rx + rw - pillW - 6;
-        const clueG = el('g', { class: 'night-clue-badge' });
-        clueG.appendChild(rect(pillX, ry - 8, pillW, 18, '#5c3b6f', '#fffdf7', 1.5, 4));
-        clueG.appendChild(thaiLabel(pillX + pillW / 2, ry + 5, expectedText, { size: 12, fill: '#fffdf7', weight: 800 }));
-        roomNode.appendChild(clueG);
+        roomNode.appendChild(createNightClueBadge(rx, ry, rw, expectedText));
       }
     }
   }

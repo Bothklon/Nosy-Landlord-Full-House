@@ -64,9 +64,9 @@
     { "id": "office_clerk", "name": "พนักงานบัญชี", "shift": "morning", "income": 1600, "reliability": 0.95 },
     { "id": "barista", "name": "บาริสต้าคาเฟ่", "shift": "morning", "income": 1400, "reliability": 0.90 },
     { "id": "delivery_rider", "name": "ไรเดอร์ส่งอาหาร", "shift": "evening", "income": 1550, "reliability": 0.86 },
-    { "id": "street_chef", "name": "พ่อครัวร้านโต้รุ่ง", "shift": "evening", "income": 1700, "reliability": 0.88 },
+    { "id": "street_chef", "name": "เชฟร้านโต้รุ่ง", "shift": "evening", "income": 1700, "reliability": 0.88 },
     { "id": "night_guard", "name": "รปภ. กะดึก", "shift": "night", "income": 1500, "reliability": 0.92 },
-    { "id": "live_seller", "name": "แม่ค้าไลฟ์สดดึก", "shift": "night", "income": 1850, "reliability": 0.82 },
+    { "id": "live_seller", "name": "สายไลฟ์สดดึก", "shift": "night", "income": 1850, "reliability": 0.82 },
     { "id": "freelance_dev", "name": "โปรแกรมเมอร์ฟรีแลนซ์", "shift": "morning", "income": 2100, "reliability": 0.91 },
     { "id": "fortune_teller", "name": "หมอดูไพ่ยิปซี", "shift": "evening", "income": 1650, "reliability": 0.85 }
   ],

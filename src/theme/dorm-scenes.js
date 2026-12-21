@@ -488,10 +488,10 @@ export function drawUnbuiltRoomSlot(hit, sxSlot, fy, slotW, floorH, canBuild) {
 export function drawVacantRoomScene(rg, rx, ry, rw, rh, roomLevel) {
   const g = el('g', { class: 'room-vacant', transform: `translate(${rx} ${ry})` });
   g.appendChild(k(R(2, 2, rw - 4, rh - 4), '#d2d8d4', 1.8));
-  // Rolling shutter box + slats
+  // Rolling shutter box + slats (start below top label tab)
   g.appendChild(k(R(8, 12, rw - 16, rh - 22), '#b8c3be', 1.4));
   let slats = '';
-  for (let sy = 22; sy < rh - 14; sy += 10) {
+  for (let sy = 26; sy < rh - 14; sy += 10) {
     slats += `M8 ${sy}h${rw - 16}`;
   }
   g.appendChild(l(slats, '#8f9e98', 1.4));
@@ -509,12 +509,17 @@ export function drawVacantRoomScene(rg, rx, ry, rw, rh, roomLevel) {
   signG.appendChild(thaiLabel(cx, cy + 4, 'ว่างให้เช่า', { size: 15, fill: '#843023', weight: 800 }));
   g.appendChild(signG);
 
-  // Room level badge at top (y: 4..20)
-  g.appendChild(thaiLabel(cx, 17, `Lv.${roomLevel} · ว่าง`, {
+  // Solid cream paper tab behind "Lv.x · ว่าง" above rolling shutter slats & tilted sign
+  const tabW = Math.min(rw - 16, 88);
+  const tabH = 19;
+  const tabX = cx - tabW / 2;
+  const tabY = 4;
+  g.appendChild(rect(tabX, tabY, tabW, tabH, '#fffdf7', '#5c4a3d', 1.4, 4));
+  g.appendChild(thaiLabel(cx, tabY + 14, `Lv.${roomLevel} · ว่าง`, {
     size: 12,
     fill: '#5c4a3d',
     weight: 800,
-    stroke: CREAM,
+    className: 'room-header-label',
   }));
 
   rg.appendChild(g);
@@ -561,13 +566,13 @@ export function drawOccupiedRoomScene(rg, roomObj, rx, ry, rw, rh, memberCount) 
   // 4. Non-overlapping furniture (8 types)
   const furn = roomObj.furniture || {};
 
-  // 4a. sec_cctv: top-left ceiling (x: 6..26, y: 19..29)
+  // 4a. sec_cctv: top-left ceiling (x: 6..26, y: 22..32, clear of top header band)
   if (furn.security === 'sec_cctv') {
     const cctv = el('g', { class: 'furn-item', 'data-furn': 'sec_cctv' });
-    cctv.appendChild(l('M6 20h6v5', '#384659', 2));
-    cctv.appendChild(k('M10 21l14 3-2 6-13-3z', '#eef3f5', 1.2));
-    cctv.appendChild(k('M22 24l4 1-1 4-4-1z', '#2c3640', 1));
-    cctv.appendChild(circle(15, 24.5, 1.4, '#d93829'));
+    cctv.appendChild(l('M6 22h6v5', '#384659', 2));
+    cctv.appendChild(k('M10 23l14 3-2 6-13-3z', '#eef3f5', 1.2));
+    cctv.appendChild(k('M22 26l4 1-1 4-4-1z', '#2c3640', 1));
+    cctv.appendChild(circle(15, 26.5, 1.4, '#d93829'));
     g.appendChild(cctv);
   }
 
@@ -628,14 +633,14 @@ export function drawOccupiedRoomScene(rg, roomObj, rx, ry, rw, rh, memberCount) 
     g.appendChild(am);
   }
 
-  // 4f. cool_ac: upper right (x: rw-50..rw-8, y: 19..31)
+  // 4f. cool_ac: upper right (x: rw-50..rw-8, y: 22..32, clear of top .night-clue-badge & decor_amulet)
   if (furn.cooling === 'cool_ac') {
     const ac = el('g', { class: 'furn-item', 'data-furn': 'cool_ac' });
     const acX = rw - 50;
-    ac.appendChild(hardShadow(acX + 2, 21, 42, 12, 0.16, 2));
-    ac.appendChild(rect(acX, 19, 42, 12, CREAM, INK, 1.4, 2));
-    ac.appendChild(l(`M${acX + 4} 27h34`, '#2f6b57', 2));
-    ac.appendChild(circle(acX + 37, 23, 1.3, '#5fd08a'));
+    ac.appendChild(hardShadow(acX + 2, 24, 42, 10, 0.16, 2));
+    ac.appendChild(rect(acX, 22, 42, 10, CREAM, INK, 1.4, 2));
+    ac.appendChild(l(`M${acX + 4} 28.5h34`, '#2f6b57', 2));
+    ac.appendChild(circle(acX + 37, 25.2, 1.2, '#5fd08a'));
     g.appendChild(ac);
   }
 
@@ -657,12 +662,14 @@ export function drawOccupiedRoomScene(rg, roomObj, rx, ry, rw, rh, memberCount) 
   // Crisp outer room frame
   g.appendChild(rect(2, 2, rw - 4, rh - 4, 'none', INK, 2, 2));
 
-  // Header badge (y: 4..20, clear of heads)
-  g.appendChild(thaiLabel(rw / 2, 16, `Lv.${roomObj.level} · ${memberCount} คน`, {
+  // Header label left-aligned inside top band (y: 4..19, clear of right-side .night-clue-badge & heads)
+  g.appendChild(thaiLabel(7, 15, `Lv.${roomObj.level} · ${memberCount} คน`, {
     size: 12,
     fill: INK,
+    anchor: 'start',
     weight: 800,
     stroke: CREAM,
+    className: 'room-header-label',
   }));
 
   rg.appendChild(g);

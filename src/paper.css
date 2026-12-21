@@ -534,6 +534,22 @@ dialog#sheet[open] {
   background: var(--cream);
 }
 
+.sheet-head #sheet-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sheet-head button {
+  flex-shrink: 0;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
 .sheet-body {
   padding: 12px;
   overflow-y: auto;
@@ -585,6 +601,11 @@ dialog#sheet[open] {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.card-row > :not(.bust-frame) {
+  min-width: 0;
+  flex: 1;
 }
 
 .bust-frame {

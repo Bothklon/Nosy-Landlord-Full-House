@@ -458,6 +458,21 @@ export function getActorMoodClass(person, timeOfDay, isWorking = false) {
   return { mood, motionCls };
 }
 
+export function createNightClueBadge(rx, ry, rw, clueText) {
+  const pillW = Math.min(rw - 76, 72);
+  const pillH = 18;
+  const pillX = rx + rw - pillW - 4;
+  const pillY = ry + 2;
+  const clueG = el('g', { class: 'night-clue-badge' });
+  clueG.appendChild(rect(pillX, pillY, pillW, pillH, '#5c3b6f', '#fffdf7', 1.4, 4));
+  clueG.appendChild(thaiLabel(pillX + pillW / 2, pillY + 13.5, clueText, {
+    size: 12,
+    fill: '#fffdf7',
+    weight: 800,
+  }));
+  return clueG;
+}
+
 export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tutorialTarget = null } = {}) {
   while (worldEl.firstChild) worldEl.removeChild(worldEl.firstChild);
   applyWorldTimeOfDay(worldEl, timeOfDay);
@@ -588,7 +603,7 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       drawVacantRoomScene(rg, rx, ry, rw, rh, roomObj.level);
     }
 
-    // Late-night clue badge placed on top lintel (y: -8..10, never blocks heads or furniture)
+    // Late-night clue badge placed inside top-right band (y: ry+2..ry+20, clear of F3 slab, header & cool_ac)
     if (hh && roomObj.lastClueWeek > 0) {
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
       const shadyP = members.find((p) => p.secretTrait);
@@ -596,12 +611,7 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         const clueText = shadyP.hiddenRevealed
           ? (shadyP.secretTrait === 'powder_dealer' ? 'สายขายแป้ง!' : 'โต๊ะบอลดึก!')
           : 'น่าสงสัยดึก!';
-        const pillW = Math.min(rw - 12, 102);
-        const pillX = rx + rw - pillW - 6;
-        const clueG = el('g', { class: 'night-clue-badge' });
-        clueG.appendChild(rect(pillX, ry - 8, pillW, 18, '#5c3b6f', '#fffdf7', 1.5, 4));
-        clueG.appendChild(thaiLabel(pillX + pillW / 2, ry + 5, clueText, { size: 12, fill: '#fffdf7', weight: 800 }));
-        rg.appendChild(clueG);
+        rg.appendChild(createNightClueBadge(rx, ry, rw, clueText));
       }
     }
 

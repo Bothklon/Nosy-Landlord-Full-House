@@ -621,8 +621,8 @@ export function renderSheet(sheetEl, state, uiState) {
       : (vacantRooms[0]?.id || null);
     const localChildCount = (state.applicants || []).filter((a) => a.isLocalChild).length;
     titleEl.textContent = localChildCount > 0
-      ? `ใบสมัครผู้เช่า (${state.applicants.length} · ลูกหลาน ${localChildCount})`
-      : `ใบสมัครผู้เช่า (${state.applicants.length})`;
+      ? `ใบสมัคร (${state.applicants.length} · ลูก ${localChildCount})`
+      : `ใบสมัคร (${state.applicants.length})`;
 
     if (vacantRooms.length === 0 && state.applicants.length === 0) {
       body.appendChild(h('p', { class: 'card-desc' }, 'ตอนนี้ยังไม่มีห้องว่าง สร้างห้องพักก่อนเพื่อรับผู้เช่า'));
@@ -654,9 +654,14 @@ export function renderSheet(sheetEl, state, uiState) {
         const info = h('div', {});
         const job = data.catalog.JOBS.find((j) => j.id === app.jobId);
         const weeksLeft = Math.max(0, (app.expiresWeek || state.week) - state.week);
+        const metaLine = h('p', { class: 'card-desc' });
+        metaLine.append(
+          document.createTextNode(`${job?.name || ''} · กะ${TOD_LABELS[app.shift]} · `),
+          h('span', { class: 'nowrap', 'data-role': 'deposit' }, `มัดจำ\u00A0+${(app.depositOffer || 0).toLocaleString()}`)
+        );
         info.append(
           h('div', { class: 'card-title' }, `${app.name} (${app.age} ปี)`),
-          h('p', { class: 'card-desc' }, `${job?.name || ''} · กะ${TOD_LABELS[app.shift]} · มัดจำ +${(app.depositOffer || 0).toLocaleString()}`)
+          metaLine
         );
         if (app.isLocalChild) {
           info.appendChild(h('p', { class: 'card-desc' }, `รอห้องว่างอีก ${weeksLeft} สัปดาห์`));
