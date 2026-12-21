@@ -45,8 +45,28 @@ import {
   saveLocal,
   loadLocal,
 } from '../src/save.js';
-import { inheritLook, inheritTraits } from '../src/genetics.js';
+import {
+  SKIN_PALETTES,
+  HEAD_SHAPES,
+  HAIR_FRONT,
+  HAIR_BACK,
+  HEAD_ACCS,
+  PROPS,
+  inheritLook,
+  inheritTraits,
+} from '../src/genetics.js';
 import { createPersonGroup, createBustSvg } from '../src/avatar.js';
+import {
+  SHADOWBOX_PALETTE,
+  paperShape,
+  createShadowboxDefs,
+} from '../src/core/shadowbox-kit.js';
+import {
+  MAX_CANVAS_SIDE,
+  MAX_CANVAS_AREA,
+  clampBakeScale,
+  createLayerBaker,
+} from '../src/core/layer-baker.js';
 import {
   DIM,
   floorTopY,
@@ -75,7 +95,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.1.3');
+  assert.equal(GAME_VERSION, '0.2.0');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -502,6 +522,8 @@ test('static safety check: zero <filter>, blur(), backdrop-filter, or innerHTML 
     ...collectFiles(srcDir),
   ];
   assert.ok(files.some((f) => f.endsWith('scene-kit.js') && f.includes('core')), 'must scan src/core/scene-kit.js');
+  assert.ok(files.some((f) => f.endsWith('shadowbox-kit.js') && f.includes('core')), 'must scan src/core/shadowbox-kit.js');
+  assert.ok(files.some((f) => f.endsWith('layer-baker.js') && f.includes('core')), 'must scan src/core/layer-baker.js');
   assert.ok(files.some((f) => f.endsWith('avatar-base.js') && f.includes('core')), 'must scan src/core/avatar-base.js');
   assert.ok(files.some((f) => f.endsWith('dorm-scenes.js') && f.includes('theme')), 'must scan src/theme/dorm-scenes.js');
   for (const filePath of files) {
@@ -1169,4 +1191,169 @@ test('v0.1.3: local-child queue (rent_local with no vacant room) preserves exist
   assert.ok(sExp.alumni.some((a) => a.personId === 'child_expire' && a.reason === 'move_out'));
   assert.equal(sExp.stats.age20MovedOut, movedOutBefore + 1);
   assert.equal(sExp.applicants.some((a) => a.existingPersonId === 'child_expire'), false);
+});
+
+test('v0.2.0: shadowbox-kit paperShape & createShadowboxDefs render cleanly with zero <filter>', () => {
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+    };
+  }
+  function findAll(node, pred, acc = []) {
+    if (pred(node)) acc.push(node);
+    for (const c of node.children || []) findAll(c, pred, acc);
+    return acc;
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    assert.equal(SHADOWBOX_PALETTE.navyDeep, '#14233C');
+    const shape = paperShape('M0 0h40v20h-40z', SHADOWBOX_PALETTE.coral, { shadow: 3, thickness: 2, rim: true });
+    // 3 shadow paths + 1 thickness + 1 main + 1 rim = 6 paths
+    assert.equal(shape.children.length, 6);
+
+    const defs = createShadowboxDefs();
+    assert.equal(defs.tag, 'defs');
+    assert.equal(defs.attrs.id, 'shadowbox-defs');
+    const filters = findAll(defs, (n) => n.tag.toLowerCase() === 'filter');
+    assert.equal(filters.length, 0, 'createShadowboxDefs must contain zero <filter>');
+    const ids = defs.children.map((c) => c.attrs.id);
+    assert.ok(ids.includes('grad-cavity-glow-day'));
+    assert.ok(ids.includes('grad-cavity-glow-night'));
+    assert.ok(ids.includes('grad-cavity-dim-night'));
+    assert.ok(ids.includes('pat-diamond-floor'));
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v0.2.0: layer-baker clampBakeScale enforces iOS limits (<=3200px side, <=8M area) & falls back gracefully in Node', async () => {
+  // Small building -> stays at @2x
+  assert.equal(clampBakeScale(900, 420, 2), 2);
+
+  // Giant 2000x2000 endless building -> clamped below 3200 side & 8M area
+  const dprGiant = clampBakeScale(2000, 2000, 2);
+  assert.ok(dprGiant <= 2 && dprGiant > 0);
+  assert.ok(2000 * dprGiant <= MAX_CANVAS_SIDE + 0.5, 'side must stay <= 3200px');
+  assert.ok((2000 * dprGiant) * (2000 * dprGiant) <= MAX_CANVAS_AREA + 100, 'area must stay <= 8,000,000 px');
+
+  // Very wide 5000x600 building -> side clamp kicks in
+  const dprWide = clampBakeScale(5000, 600, 2);
+  assert.ok(5000 * dprWide <= MAX_CANVAS_SIDE + 0.5);
+
+  // Graceful Node fallback (no Canvas/Blob/window) must not throw
+  const baker = createLayerBaker(null, { targetDpr: 2 });
+  const stats = await baker.bake({ querySelector: () => null }, 'k1', 'morning', { x: 0, y: 0, w: 800, h: 400 });
+  assert.equal(stats.active, false);
+  baker.dispose();
+});
+
+test('v0.2.0: <g id="world"> preserves strict 5-Layer Sandwich DOM order', () => {
+  let s = createInitialState(990);
+  s.cleanCash = 80000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  s = acceptApplicant(s, s.applicants[0].id, r1.roomId).state;
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+      insertBefore(child, ref) {
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+      },
+      querySelectorAll() { return []; },
+    };
+  }
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const world = makeMockNode('g');
+    renderBuildingWorld(world, s, { timeOfDay: 'morning' });
+    const ids = world.children.map((c) => c.attrs.id);
+    assert.deepEqual(ids, [
+      'layer-l1-sky',
+      'layer-l2-l3',
+      'actors-layer',
+      'layer-l5',
+      'layer-live-fx',
+      'layer-hits',
+    ]);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v0.2.0: every genetics.js trait renders cleanly in lineless createPersonGroup & createBustSvg with child feet at y=170', () => {
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+    };
+  }
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const uniqueAccs = Array.from(new Set(HEAD_ACCS));
+    const uniqueProps = Array.from(new Set(PROPS));
+    for (let skin = 0; skin < SKIN_PALETTES.length; skin += 1) {
+      const look = {
+        skin,
+        head: HEAD_SHAPES[skin % HEAD_SHAPES.length],
+        hair: HAIR_FRONT[skin % HAIR_FRONT.length],
+        back: HAIR_BACK[skin % HAIR_BACK.length],
+        acc: uniqueAccs[skin % uniqueAccs.length],
+        prop: uniqueProps[skin % uniqueProps.length],
+        glasses: skin % 2,
+        skirt: skin % 2,
+      };
+      const g = createPersonGroup(look, 'main', false);
+      assert.equal(g.attrs.transform, 'translate(-50 -170)');
+      const bust = createBustSvg(look, 'happy', false);
+      assert.equal(bust.tag, 'svg');
+    }
+    for (const hair of HAIR_FRONT) {
+      for (const back of HAIR_BACK) {
+        assert.ok(createPersonGroup({ hair, back }, 'angry', false));
+      }
+    }
+    for (const acc of uniqueAccs) {
+      for (const prop of uniqueProps) {
+        const child = createPersonGroup({ acc, prop }, 'sleepy', true);
+        assert.equal(child.children[0].attrs.transform, 'translate(10 34) scale(0.8)');
+        assert.ok(createBustSvg({ acc, prop }, 'main', true));
+      }
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

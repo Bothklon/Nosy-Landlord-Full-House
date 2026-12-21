@@ -1,25 +1,40 @@
 /**
- * Building Diorama SVG+ Renderer (Papercut Thai Shophouse Apartment)
+ * Building Diorama SVG+ Renderer (Shadowbox 5-Layer Sandwich Engine)
  * - Zero <filter> / blur / .innerHTML
- * - Renders .far skyline, full-bleed street, rooftop props, 8-step stairwell + F1 entrance,
- *   F1 Social Hub scenes (all slots 0..f.slots-1), Rooms Lv.1-3 with non-overlapping furniture,
- *   V4 9-layer residents wrapped in .who mood motion (compatible with Phase C .paper-actor),
- *   and Night Clues toggled cleanly via data-tod CSS.
+ * - Strict 5-Layer Sandwich DOM order inside <g id="world">:
+ *   1. #layer-l1-sky (Live SVG: .far skyline, clouds/moon/stars, width="6000" street)
+ *   2. #layer-l2-l3  (Bakeable -> #baked-l2-l3: cavities, 8-step stairs, rooms Lv.1-3, 8 furniture items)
+ *   3. #actors-layer (L4 LIVE Animated Actors: .paper-actor -> .actor-flip -> .who)
+ *   4. #layer-l5     (Bakeable -> #baked-l5: transparent Deep Navy facade, F1..Fn pillar badges,
+ *                     handrails, F1 front counters, low room tables, roof & edge props)
+ *   5. #layer-live-fx (Live SVG, pointer-events="none": steam .waft, lamp cones, left-hand traffic vehicles)
+ *   6. #layer-hits    (Live SVG on top: transparent click targets, .svg-spotlight-ring, .night-clue-badge)
  */
 
-import { el, rect, hardShadow, thaiLabel, INK } from './scene-kit.js';
+import { el, rect, thaiLabel, createShadowboxDefs } from './scene-kit.js';
 import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
 import {
+  applyShadowboxTod,
   buildBackdropLayer,
   buildStreetLayer,
+  buildLiveFxLayer,
   buildRoofLayer,
+  buildOuterEdgeProps,
+  buildShadowboxFacadeL5,
   buildStairwell,
+  drawStairHandrailL5,
   drawUnbuiltRoomSlot,
   drawVacantRoomScene,
+  drawVacantRoomOverlayL5,
   drawOccupiedRoomScene,
+  drawOccupiedRoomOverlayL5,
   drawF1AmenityScene,
+  drawF1AmenityOverlayL5,
+  drawEmptyF1Slot,
 } from './theme/dorm-scenes.js';
+
+export { applyShadowboxTod };
 
 export const DIM = Object.freeze({
   core: 64,
@@ -46,6 +61,22 @@ export function getWorldBounds(state) {
   const width = buildingW + DIM.padX * 2;
   const height = DIM.roof + floorsCount * DIM.floor + DIM.street + 24;
   return { width, height, buildingW, floorsCount, maxSlots };
+}
+
+/**
+ * Computes the tight building bounding box for Baked Canvas (excludes 6000px sky/street).
+ */
+export function getBuildingBakeBox(state) {
+  const bounds = getWorldBounds(state);
+  const bX = DIM.padX;
+  const bTop = DIM.roofH + 10;
+  const buildingH = bounds.floorsCount * DIM.floorH;
+  return {
+    x: bX - 66,
+    y: bTop - DIM.roofH - 12,
+    w: bounds.buildingW + 104,
+    h: DIM.roofH + buildingH + DIM.streetH + 24,
+  };
 }
 
 export function floorTopY(state, floorNum) {
@@ -86,7 +117,23 @@ export function getOutputAnchor(state, outputKey) {
 
 export function applyWorldTimeOfDay(worldEl, timeOfDay = 'morning') {
   if (!worldEl) return;
-  worldEl.setAttribute('data-tod', timeOfDay || 'morning');
+  const tod = timeOfDay || 'morning';
+  worldEl.setAttribute('data-tod', tod);
+  applyShadowboxTod(worldEl, tod);
+}
+
+export function ensureShadowboxDefs(svgRoot) {
+  if (!svgRoot || typeof svgRoot.querySelector !== 'function') return null;
+  let defs = svgRoot.querySelector('#shadowbox-defs');
+  if (!defs) {
+    defs = createShadowboxDefs();
+    if (svgRoot.firstChild && typeof svgRoot.insertBefore === 'function') {
+      svgRoot.insertBefore(defs, svgRoot.firstChild);
+    } else if (typeof svgRoot.appendChild === 'function') {
+      svgRoot.appendChild(defs);
+    }
+  }
+  return defs;
 }
 
 export function clampCamera(cam, viewportW, viewportH, bounds) {
@@ -199,9 +246,6 @@ export function computeStreetStandingPosition(state, personId, workerIndex = 0, 
   };
 }
 
-/**
- * Computes Paper Glide target (x, y) for each active resident based on shift & timeOfDay.
- */
 export function computeActorPosition(state, person, room, memberIndex, timeOfDay, opts = {}) {
   const working = isPersonWorkingAt(person, timeOfDay);
   if (working) {
@@ -222,10 +266,6 @@ export function computeActorPosition(state, person, room, memberIndex, timeOfDay
   return { x: roomPos.x, y: roomPos.y, working: false };
 }
 
-/**
- * Computes axis-aligned Paper Glide waypoints between a resident's room and the street:
- * Room -> Floor Hallway -> Stairwell (DIM.stairW) -> F1 -> Front Door -> Street (and reverse).
- */
 export function computeActorWaypoints(state, person, room, memberIndex, toWorking, opts = {}) {
   const hh = room.householdId ? state.households?.[room.householdId] : null;
   const memberCount = opts.memberCount ?? (hh?.memberIds?.length || 1);
@@ -269,19 +309,12 @@ export function computeActorWaypoints(state, person, room, memberIndex, toWorkin
   return toWorking ? pathOut : pathOut.slice().reverse();
 }
 
-/**
- * Diagonal 8-step Stair Glide route for Phase C actor-motion.js:
- * Room -> Hallway -> Floor Landing -> Diagonal along 8 real stairs inside DIM.core (64px)
- * -> F1 Entrance Door (99/1) -> Sidewalk (streetY + 34), or to/from F1 amenities.
- * Never clips diagonally through room walls or floor slabs.
- */
 export function computeStairGlideRoute(state, from, to) {
   const fromFloor = Number.isFinite(from.floor) ? from.floor : 1;
   const toFloor = Number.isFinite(to.floor) ? to.floor : 1;
   const fromZone = from.zone || (fromFloor === 0 ? 'street' : 'room');
   const toZone = to.zone || (toFloor === 0 ? 'street' : 'room');
 
-  // Same floor & same zone (e.g. room stroll or sidewalk patrol) -> pure horizontal glide
   if (fromFloor === toFloor && fromZone === toZone) {
     return [
       { x: from.x, y: from.y, kind: fromZone, floor: fromFloor, zone: fromZone },
@@ -289,10 +322,10 @@ export function computeStairGlideRoute(state, from, to) {
     ];
   }
 
-  const stairLeftX = DIM.padX + 12;          // bottom-left of 8-step stair run
-  const stairRightX = DIM.padX + 52;         // top-right landing of 8-step stair run
-  const doorX = DIM.padX + DIM.core / 2;     // F1 double-glass entrance (99/1)
-  const hallX = DIM.padX + DIM.core + 8;     // hallway just outside stairwell
+  const stairLeftX = DIM.padX + 12;
+  const stairRightX = DIM.padX + 52;
+  const doorX = DIM.padX + DIM.core / 2;
+  const hallX = DIM.padX + DIM.core + 8;
   const f1BaseY = floorBaseY(state, 1);
   const streetBaseY = floorTopY(state, 1) + DIM.floor + 26;
 
@@ -305,7 +338,6 @@ export function computeStairGlideRoute(state, from, to) {
 
   let curFloor = fromFloor;
 
-  // Step 1: Enter stairwell from starting zone
   if (fromZone === 'street' || curFloor === 0) {
     push(doorX, streetBaseY, 'street_entry', 0, 'street');
     push(doorX, f1BaseY, 'front_door', 1, 'f1');
@@ -324,10 +356,8 @@ export function computeStairGlideRoute(state, from, to) {
     push(stairRightX, fy, 'landing', curFloor, 'stairwell');
   }
 
-  // Step 2: Traverse floors diagonally along the 8-step staircase inside DIM.core
   const targetBuildingFloor = toFloor === 0 ? 1 : toFloor;
   if (curFloor > targetBuildingFloor) {
-    // Going DOWN: right landing -> diagonal down to left landing of floor below
     while (curFloor > targetBuildingFloor) {
       push(stairRightX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
       const nextFloor = curFloor - 1;
@@ -335,7 +365,6 @@ export function computeStairGlideRoute(state, from, to) {
       curFloor = nextFloor;
     }
   } else if (curFloor < targetBuildingFloor) {
-    // Going UP: left landing -> diagonal up to right landing of floor above
     while (curFloor < targetBuildingFloor) {
       push(stairLeftX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
       const nextFloor = curFloor + 1;
@@ -344,7 +373,6 @@ export function computeStairGlideRoute(state, from, to) {
     }
   }
 
-  // Step 3: Exit stairwell to destination zone
   if (toZone === 'street' || toFloor === 0) {
     push(doorX, f1BaseY, 'front_door', 1, 'f1');
     push(doorX, streetBaseY, 'street_entry', 0, 'street');
@@ -361,9 +389,6 @@ export function computeStairGlideRoute(state, from, to) {
   return pts;
 }
 
-/**
- * Theme adapter connecting Dorm state & geometry to generic src/core/actor-motion.js.
- */
 export function createDormMotionAdapter() {
   return {
     listActors(state, timeOfDay) {
@@ -377,16 +402,17 @@ export function createDormMotionAdapter() {
         y: streetBaseY,
       };
 
-      // Installed F1 amenities as ambient visit targets
       const f1Floor = (state.floors || []).find((f) => f.floor === 1);
       const f1Y = floorBaseY(state, 1);
       const ambientTargets = [];
       if (f1Floor && Array.isArray(f1Floor.amenities)) {
         f1Floor.amenities.forEach((aId, slotIdx) => {
           if (!aId) return;
+          // Position behind L5 front counter for noodle/parcel
+          const offsetX = aId === 'vending_noodle' ? 106 : aId === 'parcel_desk' ? 58 : DIM.slotW / 2;
           ambientTargets.push({
             id: `F1_${slotIdx}`,
-            x: slotLeftX(slotIdx) + DIM.slotW / 2,
+            x: slotLeftX(slotIdx) + offsetX,
             y: f1Y,
             floor: 1,
           });
@@ -402,7 +428,6 @@ export function createDormMotionAdapter() {
         const rx = slotLeftX(roomObj.slot);
         const rw = (roomObj.width || 1) * DIM.slotW;
         const roomY = floorBaseY(state, roomObj.floor);
-        // Keep room stroll clear of left bed (8..56) and right door (rw-24..rw)
         const hasBed = Boolean(roomObj.furniture?.bed);
         const minRoomX = rx + (hasBed && roomObj.width === 1 ? 58 : 24);
         const maxRoomX = rx + rw - 28;
@@ -459,7 +484,7 @@ export function getActorMoodClass(person, timeOfDay, isWorking = false) {
 }
 
 export function createNightClueBadge(rx, ry, rw, clueText) {
-  const pillW = Math.min(rw - 76, 72);
+  const pillW = Math.min(rw - 74, 70);
   const pillH = 18;
   const pillX = rx + rw - pillW - 4;
   const pillY = ry + 2;
@@ -475,62 +500,97 @@ export function createNightClueBadge(rx, ry, rw, clueText) {
 
 export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tutorialTarget = null } = {}) {
   while (worldEl.firstChild) worldEl.removeChild(worldEl.firstChild);
-  applyWorldTimeOfDay(worldEl, timeOfDay);
+  if (worldEl.ownerSVGElement) {
+    ensureShadowboxDefs(worldEl.ownerSVGElement);
+  }
 
   const bounds = getWorldBounds(state);
   const visRng = createVisualRng(state.seed || 777);
-  const streetY = floorTopY(state, 1) + DIM.floor;
-
-  // 1. Background skyline (.far) + drifting clouds + night moon & stars
-  worldEl.appendChild(buildBackdropLayer(bounds, streetY, visRng));
-
-  // 2. Full-bleed street & ground layer (width="6000", behind building foreground shadow)
-  worldEl.appendChild(buildStreetLayer(bounds, streetY, DIM.street));
-
-  // 3. Building main cardstock shell + hard offset shadow
   const bX = DIM.padX;
   const bTop = DIM.roofH + 10;
   const bH = bounds.floorsCount * DIM.floorH;
-  worldEl.appendChild(hardShadow(bX + 8, bTop + 8, bounds.buildingW, bH, 0.22, 4));
-  worldEl.appendChild(rect(bX, bTop, bounds.buildingW, bH, '#f5ead6', INK, 2.6, 3));
+  const streetY = floorTopY(state, 1) + DIM.floor;
 
-  // 4. Roof, signboard & rooftop props (water tank, clothesline, satellite dish)
-  worldEl.appendChild(buildRoofLayer(bX, bTop, bounds.buildingW));
+  // --- LAYER 1: #layer-l1-sky (Live SVG: .far skyline, clouds/moon, width="6000" street) ---
+  const layerL1Sky = el('g', { id: 'layer-l1-sky', 'pointer-events': 'none' });
+  layerL1Sky.appendChild(buildBackdropLayer(bounds, streetY, visRng));
+  layerL1Sky.appendChild(buildStreetLayer(bounds, streetY, DIM.street, bX));
 
-  // 5. Floors (F1..Fn)
-  const floorsLayer = el('g', { class: 'layer-floors' });
+  // --- LAYER 2-3: #layer-l2-l3 (Bakeable back cavities + 8-step stairs + rooms + 8 furniture items) ---
+  const layerL2L3 = el('g', { id: 'layer-l2-l3', 'pointer-events': 'none' });
+
+  // --- LAYER 4: #actors-layer (LIVE animated actors: .paper-actor -> .actor-flip -> .who) ---
+  const actorsLayer = el('g', { id: 'actors-layer', 'pointer-events': 'none' });
+
+  // --- LAYER 5: #layer-l5 (Bakeable transparent foreground: Navy facade, F1..Fn badges, handrails, counters, tables, roof) ---
+  const layerL5 = el('g', { id: 'layer-l5', 'pointer-events': 'none' });
+
+  // --- LAYER 6: #layer-hits (Live SVG on top: transparent click targets, spotlights, night clue badges) ---
+  const layerHits = el('g', { id: 'layer-hits' });
+
   const occupiedByFloor = {};
   for (const roomObj of Object.values(state.rooms || {})) {
     if (!occupiedByFloor[roomObj.floor]) occupiedByFloor[roomObj.floor] = new Set();
     for (let i = 0; i < roomObj.width; i += 1) occupiedByFloor[roomObj.floor].add(roomObj.slot + i);
   }
 
-  for (const f of state.floors || []) {
-    const fy = floorTopY(state, f.floor);
-    const fg = el('g', { class: 'floor-group', 'data-floor': f.floor });
+  // Build Floors (Stairwells, F1 Social Hub, Unbuilt Residential Slots)
+  for (const fl of state.floors || []) {
+    const fy = floorTopY(state, fl.floor);
+    const cavityH = DIM.floorH - 8;
 
-    // Floor divider slab
-    fg.appendChild(rect(bX, fy + DIM.floorH - 8, bounds.buildingW, 8, '#cbb796', INK, 1.8));
+    // Stairwell L2-L3
+    buildStairwell(layerL2L3, bX, fy, DIM.stairW, DIM.floorH, fl.floor, Boolean(fl.hasStairs));
 
-    // Stairwell shaft (8 steps + handrail + F1 entrance door)
-    buildStairwell(
-      fg,
-      bX,
-      fy,
-      DIM.stairW,
-      DIM.floorH,
-      f.floor,
-      Boolean(f.hasStairs),
-      tutorialTarget === `stairs_${f.floor}`,
-      createSvgSpotlightRect
-    );
+    // Stairwell L5 handrail occluder (F2..Fn when stairs exist)
+    if (fl.hasStairs && fl.floor > 1) {
+      drawStairHandrailL5(layerL5, bX, fy, DIM.floorH);
+    }
 
-    if (f.kind === 'hub') {
-      // F1 Social Hub (all slots 0..f.slots-1)
-      const f1Slots = Math.max(f.slots || 0, f.amenities?.length || 0, bounds.maxSlots);
+    // Floor badge measurement rect in #layer-hits (matches L5 pillar badge exact bounds for Baked QA)
+    layerHits.appendChild(el('rect', {
+      x: bX - 18,
+      y: fy + 4,
+      width: 24,
+      height: 18,
+      fill: 'none',
+      'pointer-events': 'none',
+      'data-floor-badge': `F${fl.floor}`,
+    }));
+
+    // Unbuilt stairs hit area in #layer-hits
+    if (!fl.hasStairs) {
+      const isSpot = tutorialTarget === `stairs_${fl.floor}`;
+      const stairHit = el('g', {
+        class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
+        'data-act': 'openBuildStairs',
+        'data-floor': fl.floor,
+        style: 'cursor:pointer',
+      });
+      stairHit.appendChild(el('rect', {
+        x: bX + 2,
+        y: fy + 2,
+        width: DIM.stairW - 4,
+        height: cavityH - 4,
+        fill: 'transparent',
+      }));
+      if (isSpot) {
+        stairHit.appendChild(createSvgSpotlightRect(bX + 3, fy + 21, DIM.stairW - 6, 54, 7));
+      }
+      layerHits.appendChild(stairHit);
+    }
+
+    if (fl.kind === 'hub') {
+      const f1Slots = Math.max(fl.slots || 0, fl.amenities?.length || 0, bounds.maxSlots);
       for (let i = 0; i < f1Slots; i += 1) {
         const ax = slotLeftX(i);
-        const aId = f.amenities?.[i] || null;
+        const aId = fl.amenities?.[i] || null;
+        if (aId) {
+          drawF1AmenityScene(layerL2L3, aId, ax, fy, DIM.slotW, DIM.floorH);
+          drawF1AmenityOverlayL5(layerL5, aId, ax, fy, DIM.slotW, DIM.floorH);
+        } else {
+          drawEmptyF1Slot(layerL2L3, ax, fy, DIM.slotW, DIM.floorH, i);
+        }
         const isSpot = tutorialTarget === `f1_${i}` || (tutorialTarget === 'f1_any' && !aId);
         const hit = el('g', {
           class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
@@ -538,49 +598,50 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
           'data-slot': i,
           style: 'cursor:pointer',
         });
-        if (aId) {
-          drawF1AmenityScene(hit, aId, ax, fy, DIM.slotW, DIM.floorH);
-        } else {
-          const emptyBox = rect(ax + 3, fy + 4, DIM.slotW - 6, DIM.floorH - 14, '#efe7d6', '#2f6b57', 1.8, 4);
-          emptyBox.setAttribute('stroke-dasharray', '6 4');
-          hit.appendChild(emptyBox);
-          hit.appendChild(thaiLabel(ax + DIM.slotW / 2, fy + 48, '+ ส่วนกลาง', { size: 13, fill: '#2f6b57', weight: 800 }));
-          hit.appendChild(thaiLabel(ax + DIM.slotW / 2, fy + 66, `F1 ช่อง ${i + 1}`, { size: 12, fill: '#5c4a3d', weight: 600 }));
-        }
+        hit.appendChild(el('rect', {
+          x: ax + 1,
+          y: fy + 2,
+          width: DIM.slotW - 2,
+          height: cavityH - 2,
+          fill: 'transparent',
+        }));
         if (isSpot) {
           hit.appendChild(createSvgSpotlightRect(ax + 1, fy + 2, DIM.slotW - 2, DIM.floorH - 10, 5));
         }
-        fg.appendChild(hit);
+        layerHits.appendChild(hit);
       }
     } else {
-      // Residential floor unbuilt slots
-      const occ = occupiedByFloor[f.floor] || new Set();
-      for (let i = 0; i < f.slots; i += 1) {
+      const occ = occupiedByFloor[fl.floor] || new Set();
+      for (let i = 0; i < fl.slots; i += 1) {
         if (occ.has(i)) continue;
         const sxSlot = slotLeftX(i);
-        const canBuild = Boolean(f.hasStairs);
-        const isSpot = tutorialTarget === `slot_${f.floor}_${i}`;
+        const canBuild = Boolean(fl.hasStairs);
+        drawUnbuiltRoomSlot(layerL2L3, sxSlot, fy, DIM.slotW, DIM.floorH, canBuild);
+
+        const isSpot = tutorialTarget === `slot_${fl.floor}_${i}`;
         const hit = el('g', {
           class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
           'data-act': canBuild ? 'openBuildRoom' : 'openBuildStairs',
-          'data-floor': f.floor,
+          'data-floor': fl.floor,
           'data-slot': i,
           style: 'cursor:pointer',
         });
-        drawUnbuiltRoomSlot(hit, sxSlot, fy, DIM.slotW, DIM.floorH, canBuild);
+        hit.appendChild(el('rect', {
+          x: sxSlot + 1,
+          y: fy + 2,
+          width: DIM.slotW - 2,
+          height: cavityH - 2,
+          fill: 'transparent',
+        }));
         if (isSpot) {
           hit.appendChild(createSvgSpotlightRect(sxSlot + 1, fy + 3, DIM.slotW - 2, DIM.floorH - 12, 6));
         }
-        fg.appendChild(hit);
+        layerHits.appendChild(hit);
       }
     }
-
-    floorsLayer.appendChild(fg);
   }
-  worldEl.appendChild(floorsLayer);
 
-  // 6. Built Rooms (Lv.1-3)
-  const roomsLayer = el('g', { class: 'layer-rooms' });
+  // Build Rooms (Lv.1-3)
   for (const roomObj of Object.values(state.rooms || {})) {
     const ry = floorTopY(state, roomObj.floor);
     const rx = slotLeftX(roomObj.slot);
@@ -589,21 +650,29 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     const hh = roomObj.householdId ? state.households[roomObj.householdId] : null;
     const isOccupied = Boolean(hh && hh.memberIds.length > 0);
 
+    if (isOccupied) {
+      drawOccupiedRoomScene(layerL2L3, roomObj, rx, ry, rw, rh);
+      drawOccupiedRoomOverlayL5(layerL5, roomObj, rx, ry, rw, rh, hh.memberIds.length);
+    } else {
+      drawVacantRoomScene(layerL2L3, rx, ry, rw, rh);
+      drawVacantRoomOverlayL5(layerL5, rx, ry, rw, roomObj.level);
+    }
+
     const isSpot = tutorialTarget === `room_${roomObj.id}`;
-    const rg = el('g', {
+    const roomHit = el('g', {
       class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
       'data-act': 'openRoom',
       'data-room-id': roomObj.id,
       style: 'cursor:pointer',
     });
+    roomHit.appendChild(el('rect', {
+      x: rx + 1,
+      y: ry + 1,
+      width: rw - 2,
+      height: rh - 2,
+      fill: 'transparent',
+    }));
 
-    if (isOccupied) {
-      drawOccupiedRoomScene(rg, roomObj, rx, ry, rw, rh, hh.memberIds.length);
-    } else {
-      drawVacantRoomScene(rg, rx, ry, rw, rh, roomObj.level);
-    }
-
-    // Late-night clue badge placed inside top-right band (y: ry+2..ry+20, clear of F3 slab, header & cool_ac)
     if (hh && roomObj.lastClueWeek > 0) {
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
       const shadyP = members.find((p) => p.secretTrait);
@@ -611,21 +680,28 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         const clueText = shadyP.hiddenRevealed
           ? (shadyP.secretTrait === 'powder_dealer' ? 'สายขายแป้ง!' : 'โต๊ะบอลดึก!')
           : 'น่าสงสัยดึก!';
-        rg.appendChild(createNightClueBadge(rx, ry, rw, clueText));
+        roomHit.appendChild(createNightClueBadge(rx, ry, rw, clueText));
       }
     }
 
     if (isSpot) {
-      rg.appendChild(createSvgSpotlightRect(rx, ry + 1, rw, rh - 1, 5));
+      roomHit.appendChild(createSvgSpotlightRect(rx, ry + 1, rw, rh - 1, 5));
     }
-
-    roomsLayer.appendChild(rg);
+    layerHits.appendChild(roomHit);
   }
-  worldEl.appendChild(roomsLayer);
 
-  // 7. Residents Layer (3-Layer SVG: .paper-actor > .actor-flip > .who)
-  // Initial DOM spawns every actor inside their home room so morning workers walk down stairs smoothly
-  const actorsLayer = el('g', { id: 'actors-layer' });
+  // L5 Structural Shadowbox Facade Frame (perforated with evenodd cutouts) + Roof + Edge Props
+  // Insert facade BEFORE room/F1 L5 overlays so tables/counters/handrails/badges render cleanly on top of the frame edges
+  const facadeL5 = buildShadowboxFacadeL5(bX, bTop, bounds.buildingW, bH, state.floors, state.rooms, floorTopY, slotLeftX, DIM);
+  if (layerL5.firstChild && typeof layerL5.insertBefore === 'function') {
+    layerL5.insertBefore(facadeL5, layerL5.firstChild);
+  } else {
+    layerL5.appendChild(facadeL5);
+  }
+  layerL5.appendChild(buildRoofLayer(bX, bTop, bounds.buildingW));
+  layerL5.appendChild(buildOuterEdgeProps(bX, bX + bounds.buildingW, streetY));
+
+  // L4 Residents (3-Layer SVG: .paper-actor > .actor-flip > .who)
   const actorScale = 0.36;
   for (const roomObj of Object.values(state.rooms || {})) {
     if (!roomObj.householdId) continue;
@@ -642,21 +718,16 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       const vary = ((((seed >> 4) % 60) - 30) / 100).toFixed(2);
       const unitPx = (1.3 / actorScale).toFixed(2);
 
-      // Layer 1: .paper-actor (x, y position & scale — owned by actor-motion.js)
       const actorG = el('g', {
         class: 'paper-actor',
         'data-person-id': p.id,
         'data-working': '0',
         transform: `translate(${homePos.x.toFixed(1)} ${homePos.y.toFixed(1)}) scale(${actorScale})`,
       });
-
-      // Layer 2: .actor-flip (horizontal facing scaleX(±1) + gentle walk bob — owned by actor-motion.js)
       const flipG = el('g', {
         class: 'actor-flip',
         transform: 'translate(0 0) scale(1 1)',
       });
-
-      // Layer 3: .who (CSS keyframe mood animation pivoted at feet 0,0 — owned by paper-base.css)
       const whoG = el('g', {
         class: `who ${motionCls}`,
         style: `--delay:${delay}s;--vary:${vary}s;--u:${unitPx}px`,
@@ -668,5 +739,18 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       actorsLayer.appendChild(actorG);
     });
   }
+
+  // Live FX Layer (#layer-live-fx)
+  const layerLiveFx = buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTopY);
+
+  // Append in exact 5-Layer Sandwich order!
+  worldEl.appendChild(layerL1Sky);
+  worldEl.appendChild(layerL2L3);
   worldEl.appendChild(actorsLayer);
+  worldEl.appendChild(layerL5);
+  worldEl.appendChild(layerLiveFx);
+  worldEl.appendChild(layerHits);
+
+  // Apply initial timeOfDay attributes onto worldEl and all [data-sb-tod] elements
+  applyWorldTimeOfDay(worldEl, timeOfDay);
 }

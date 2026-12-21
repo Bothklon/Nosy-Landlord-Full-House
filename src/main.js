@@ -40,8 +40,17 @@ import {
   loadMeta,
   saveMeta,
 } from './save.js';
-import { DIM, getWorldBounds, getOutputAnchor, clampCamera, zoomAroundPoint, createDormMotionAdapter } from './art.js';
+import {
+  DIM,
+  getWorldBounds,
+  getOutputAnchor,
+  clampCamera,
+  zoomAroundPoint,
+  createDormMotionAdapter,
+  ensureShadowboxDefs,
+} from './art.js';
 import { createActorMotion } from './core/actor-motion.js';
+import { createLayerBaker } from './core/layer-baker.js';
 import { createRedrawController } from './redraw.js';
 import { initNotices } from './notices.js';
 import {
@@ -70,8 +79,16 @@ const appEl = document.getElementById('app');
 let state = null;
 const timeCtrl = createTimeController({ speed: 1 });
 const visRng = createVisualRng(Date.now());
+ensureShadowboxDefs(sceneEl);
+const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
 const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), { visRng });
-const redrawCtrl = createRedrawController(worldEl, { actorMotion });
+const redrawCtrl = createRedrawController(worldEl, { actorMotion, layerBaker });
+if (typeof window !== 'undefined') {
+  window.__nlfhBake = Object.freeze({
+    getStats: () => layerBaker.getStats(),
+    waitForBake: () => redrawCtrl.waitForBake(),
+  });
+}
 
 const uiState = {
   modal: null,

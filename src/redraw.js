@@ -1,19 +1,21 @@
 /**
- * Partial & Smooth SVG Redraw Controller
+ * Partial & Smooth SVG Redraw Controller (Shadowbox 5-Layer + Baked Canvas @2x)
  * - Rebuilds <g id="world"> ONLY on genuine structural changes:
  *   floors count, buildingWidth, stairs, F1 amenities, rooms, room level, furniture, active resident IDs, tutorialTarget.
  * - NEVER rebuilds DOM when only timeOfDay, mood, lastClueWeek, or hiddenRevealed change;
- *   applies targeted partial patches directly on existing .who and .night-clue-badge nodes instead.
- * - Preserves live actor-motion.js positions across modal open/close and structural updates.
+ *   applies targeted partial patches directly on existing .who and .night-clue-badge nodes in #layer-hits.
+ * - Triggers Dual-Plate Baked Canvas asynchronously via optional layerBaker (zero hitch, 3-entry LRU cache).
  */
 
 import {
   DIM,
   floorTopY,
   slotLeftX,
+  getBuildingBakeBox,
   createNightClueBadge,
   renderBuildingWorld,
   applyWorldTimeOfDay,
+  applyShadowboxTod,
   getActorMoodClass,
   isPersonWorkingAt,
 } from './art.js';
@@ -32,9 +34,10 @@ function getRoomClueText(state, roomObj) {
   return 'น่าสงสัยดึก!';
 }
 
-export function createRedrawController(worldEl, { actorMotion = null } = {}) {
+export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null } = {}) {
   let lastStructureKey = '';
   let lastTimeOfDay = '';
+  let lastBakePromise = null;
 
   function computeStructureKey(state, tutorialTarget) {
     const floorSig = (state.floors || [])
@@ -69,7 +72,7 @@ export function createRedrawController(worldEl, { actorMotion = null } = {}) {
       }
     }
 
-    // 2. Patch .night-clue-badge on each built room in place
+    // 2. Patch .night-clue-badge on each built room in #layer-hits (never invalidates Baked plates!)
     for (const roomObj of Object.values(state.rooms || {})) {
       const roomNode = worldEl.querySelector(`[data-room-id="${roomObj.id}"]`);
       if (!roomNode || typeof roomNode.querySelector !== 'function') continue;
@@ -97,6 +100,17 @@ export function createRedrawController(worldEl, { actorMotion = null } = {}) {
     }
   }
 
+  function triggerBake(state, key, timeOfDay) {
+    if (!layerBaker) return;
+    const bakeBox = getBuildingBakeBox(state);
+    lastBakePromise = layerBaker.bake(worldEl, key, timeOfDay, bakeBox, {
+      onBeforeRasterize(srcL2L3, srcL5, tod) {
+        applyShadowboxTod(srcL2L3, tod);
+        applyShadowboxTod(srcL5, tod);
+      },
+    });
+  }
+
   function redraw(state, { timeOfDay = 'morning', tutorialTarget = null, force = false } = {}) {
     const key = computeStructureKey(state, tutorialTarget);
     if (force || key !== lastStructureKey) {
@@ -107,6 +121,7 @@ export function createRedrawController(worldEl, { actorMotion = null } = {}) {
         actorMotion.bindWorld(worldEl);
         actorMotion.syncActors(state, timeOfDay);
       }
+      triggerBake(state, key, timeOfDay);
       return { rebuilt: true };
     }
 
@@ -116,15 +131,24 @@ export function createRedrawController(worldEl, { actorMotion = null } = {}) {
       if (actorMotion) {
         actorMotion.syncActors(state, timeOfDay);
       }
+      triggerBake(state, key, timeOfDay);
     }
 
     patchDynamicVisuals(state, timeOfDay);
     return { rebuilt: false };
   }
 
-  function clearAllTimers() {
-    // Kept for backward compatibility; motion is now driven cleanly in rAF by actor-motion.js
+  function getBakeStats() {
+    return layerBaker ? layerBaker.getStats() : null;
   }
 
-  return { redraw, patchDynamicVisuals, clearAllTimers };
+  function waitForBake() {
+    return lastBakePromise || Promise.resolve(getBakeStats());
+  }
+
+  function clearAllTimers() {
+    // Kept for backward compatibility; motion is driven in rAF by actor-motion.js
+  }
+
+  return { redraw, patchDynamicVisuals, getBakeStats, waitForBake, clearAllTimers };
 }

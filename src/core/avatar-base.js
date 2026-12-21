@@ -1,12 +1,14 @@
 /**
- * Core Modular SVG+ Papercut Avatar Renderer (V4 9-Layer Standard, 100x170 frame + bust() crop)
- * - Generic core module (no domain-specific references)
- * - Zero <filter>, Zero blur, Zero .innerHTML
- * - Preserves Paper Glide identity: static standing lower-body standee (no walking leg animation)
- * - Child foot alignment: translate(10 34) scale(0.8) => 170 * 0.8 + 34 = 170 (exact ground baseline)
+ * Core Modular SVG+ Shadowbox Lineless Avatar Renderer (V4 100x170 frame + bust() crop)
+ * - Generic core module (zero domain-specific references, zero <filter>, zero blur, zero .innerHTML)
+ * - Lineless layered cardstock style: 2-step cast shadow behind silhouette + inner cardstock shadows
+ *   (bangs, chin, sleeves, skirt) + subtle sunlit paper rims (0.8px)
+ * - Supports 100% of genetics.js look traits (SKIN_PALETTES, head, hair, back, acc, prop: cup/bag/phone/broom)
+ * - Preserves Paper Glide standing baseline & child foot alignment: translate(10 34) scale(0.8) => y = 170
  */
 
-import { el, f, l, circle, INK, CREAM } from './scene-kit.js';
+import { el, f, l, circle, CREAM } from './scene-kit.js';
+import { SHADOWBOX_PALETTE, shadeHex } from './shadowbox-kit.js';
 
 export const AVATAR_SKIN_PALETTES = Object.freeze([
   ['#f7d9c4', '#e3b89c'],
@@ -21,8 +23,8 @@ const DEFAULT_LOOK = Object.freeze({
   hair: 'short',
   back: 'none',
   hc: '#2c221e',
-  top: '#356b6e',
-  bottom: '#384659',
+  top: '#2A727E',
+  bottom: '#1D3C52',
   skirt: 0,
   glasses: 0,
   acc: 'none',
@@ -30,34 +32,36 @@ const DEFAULT_LOOK = Object.freeze({
 });
 
 // V4 base geometry (100x170)
-const HEAD_PATHS = {
+const HEAD_PATHS = Object.freeze({
   oval: 'M28 34Q28 12 50 12t22 22l2 12q-3 24-24 25T26 46z',
   round: 'M26 37Q26 13 50 13t24 24l1 10q-3 23-25 24T25 47z',
   softSquare: 'M28 33Q28 13 50 13t22 20l1 22q-1 15-23 16T27 55z',
-};
+});
 
 const BODY = 'M33 81Q50 74 67 81L71 133H29z';
 const ARM_L = 'M33 81C24 85 19 98 18 115l13 3q3-20 8-28z';
 const ARM_R = 'M67 81C76 85 81 98 82 115l-13 3q-3-20-8-28z';
 
-const FRONT_HAIR = {
+const FRONT_HAIR = Object.freeze({
   short: 'M27 42L25.8 28L31 15.5L40 8L53 6.2L64 9.5L71.5 18L74 30L73 42L69 30Q60 20 46 24L31 31Z',
   side: 'M26 46Q22 8 50 6Q78 8 74 46L70 31Q62 26 58 17Q48 29 31 30Z',
   fringe: 'M26 44Q22 7 50 6Q78 7 74 44L71 32L60 33L57 27L52 33L42 33L38 27L30 34Z',
   spiky: 'M26 42L20 26L30 22L29 10L41 13L47 2L55 11L66 5L67 16L79 20L73 42L69 29L58 25L50 30L40 25L31 31Z',
   parted: 'M26 45Q22 8 50 7Q78 8 74 45L70 31Q60 23 50 32Q40 23 30 31Z',
   thin: 'M27 44L26 30L32 20L34 29ZM73 44L74 30L68 20L66 29ZM36 13Q50 4 64 13L58 14Q50 10 42 14Z',
-};
+});
 
-const BACK_HAIR = {
+const BACK_HAIR = Object.freeze({
   long: 'M24 38Q14 86 27 100L73 100Q86 86 76 38L72 24Q50 0 28 24z',
   bob: 'M24 34Q16 66 28 74L72 74Q84 66 76 34L72 22Q50 0 28 22z',
   bun: 'M36 8Q36-9 50-9T64 8Q58 14 50 13T36 8z',
   pony: 'M38 10Q16 0 11 20Q7 42 17 60Q27 50 26 36Q28 26 42 22z',
   tails: 'M26 30Q6 34 12 72Q20 70 28 48zM74 30Q94 34 88 72Q80 70 72 48z',
-};
+});
 
 const HEAD_ACC_NAMES = new Set(['cap', 'headband', 'bow', 'clipin']);
+const SHADOW_INK = SHADOWBOX_PALETTE.shadowSoft;
+const FACE_INK = SHADOWBOX_PALETTE.navyDeep;
 
 function normalizeAccList(acc) {
   if (!acc || acc === 'none') return [];
@@ -67,36 +71,45 @@ function normalizeAccList(acc) {
 
 function appendWearAcc(parent, accId) {
   if (accId === 'apron') {
-    parent.appendChild(f('M38 92h24l5 38H33z', CREAM, { opacity: 0.92 }));
-    parent.appendChild(l('M40 92L37 80M60 92l3-12', CREAM, 3));
+    parent.appendChild(f('M38 92h24l5 38H33z', SHADOW_INK, { opacity: 0.14, transform: 'translate(1.5 2)' }));
+    parent.appendChild(f('M38 92h24l5 38H33z', '#FFF5DC', { opacity: 0.96 }));
+    parent.appendChild(l('M40 92L37 80M60 92l3-12', '#FFF5DC', 3));
+    parent.appendChild(el('rect', { x: 43, y: 108, width: 14, height: 11, rx: 1.5, fill: '#EBD9B8' }));
   } else if (accId === 'tie') {
-    parent.appendChild(f('M47 80h6l-1.5 5L55 106l-5 6-5-6 3.5-21z', '#b23c36'));
+    parent.appendChild(f('M47 80h6l-1.5 5L55 106l-5 6-5-6 3.5-21z', SHADOW_INK, { opacity: 0.15, transform: 'translate(1 1.5)' }));
+    parent.appendChild(f('M47 80h6l-1.5 5L55 106l-5 6-5-6 3.5-21z', SHADOWBOX_PALETTE.coral));
   } else if (accId === 'vest') {
-    parent.appendChild(f('M33 81l11-3 3 55H29zM67 81l-11-3-3 55h18z', INK, { opacity: 0.55 }));
+    parent.appendChild(f('M33 81l11-3 3 55H29zM67 81l-11-3-3 55h18z', SHADOWBOX_PALETTE.navyDeep, { opacity: 0.58 }));
   } else if (accId === 'cardigan') {
-    parent.appendChild(l('M50 80v53', CREAM, 7));
+    parent.appendChild(l('M50 80v53', '#FFF5DC', 7));
   } else if (accId === 'towel') {
     parent.appendChild(f('M36 78q14 9 28 0l3 26h-7l-2-17q-8 3-16 0l-2 17h-7z', '#f4ecd8'));
   } else if (accId === 'hood') {
-    parent.appendChild(f('M35 81q15 13 30 0l-3-6H38z', INK, { opacity: 0.3 }));
+    parent.appendChild(f('M35 81q15 13 30 0l-3-6H38z', SHADOW_INK, { opacity: 0.25 }));
     parent.appendChild(l('M45 87v13M55 87v13', '#f4ecd8', 2));
   } else if (accId === 'plaid') {
-    parent.appendChild(l('M40 79v54M50 77v56M60 79v54M31 96h38M30 112h40', CREAM, 1.8, { opacity: 0.55 }));
+    parent.appendChild(l('M40 79v54M50 77v56M60 79v54M31 96h38M30 112h40', CREAM, 1.8, { opacity: 0.45 }));
   }
 }
 
 function appendHeadAcc(parent, accId) {
   if (accId === 'cap') {
-    parent.appendChild(f('M26 30Q26 5 50 5t24 25z', '#c2463c', { stroke: INK, 'stroke-width': 1.4 }));
-    parent.appendChild(f('M24 28h40q16 0 18 5H24z', '#9c342c', { stroke: INK, 'stroke-width': 1.3 }));
+    parent.appendChild(f('M26 30Q26 5 50 5t24 25z', SHADOW_INK, { opacity: 0.16, transform: 'translate(1.5 2)' }));
+    parent.appendChild(f('M26 30Q26 5 50 5t24 25z', SHADOWBOX_PALETTE.coral));
+    parent.appendChild(f('M24 28h40q16 0 18 5H24z', SHADOWBOX_PALETTE.coralDark));
+    parent.appendChild(l('M32 16q18-7 36 0', '#FFF8EB', 1.1, { opacity: 0.45 }));
   } else if (accId === 'headband') {
-    parent.appendChild(l('M26 31Q50 18 74 31', '#e6a930', 4.6));
-    parent.appendChild(l('M27 30Q50 18 73 30', '#fff3c4', 1.4));
+    parent.appendChild(l('M26 32Q50 19 74 32', SHADOW_INK, 5, { opacity: 0.14 }));
+    parent.appendChild(l('M26 31Q50 18 74 31', SHADOWBOX_PALETTE.mustard, 4.6));
+    parent.appendChild(l('M27 30Q50 18 73 30', '#FFF8EB', 1.3, { opacity: 0.65 }));
   } else if (accId === 'bow') {
-    parent.appendChild(f('M50 9L33-1v18zM50 9L67-1v18z', '#df5d7d', { stroke: INK, 'stroke-width': 1.2 }));
-    parent.appendChild(circle(50, 9, 4, '#b63c5d', INK, 1.1));
+    parent.appendChild(f('M50 9L33-1v18zM50 9L67-1v18z', SHADOW_INK, { opacity: 0.16, transform: 'translate(1.5 2)' }));
+    parent.appendChild(f('M50 9L33-1v18zM50 9L67-1v18z', '#df5d7d'));
+    parent.appendChild(circle(50, 9, 4.2, '#b63c5d'));
+    parent.appendChild(circle(49.2, 8, 1.3, '#FFF8EB', null, 0));
   } else if (accId === 'clipin') {
-    parent.appendChild(f('M62 16l10 5-4 6-9-6z', '#f0c04c', { stroke: INK, 'stroke-width': 1.1 }));
+    parent.appendChild(f('M62 16l10 5-4 6-9-6z', SHADOW_INK, { opacity: 0.16, transform: 'translate(1 1.5)' }));
+    parent.appendChild(f('M62 16l10 5-4 6-9-6z', SHADOWBOX_PALETTE.mustard));
   }
 }
 
@@ -104,92 +117,118 @@ function appendHandProp(parent, propId) {
   if (!propId || propId === 'none') return;
   const g = el('g', { class: `avatar-prop prop-${propId}`, 'data-prop': propId });
   if (propId === 'cup') {
-    g.appendChild(f('M68 98h18l-3 25H71z', '#f6d9b8', { stroke: INK, 'stroke-width': 1.3 }));
-    g.appendChild(f('M69 108h16l-2 15H71z', '#b9794d'));
-    g.appendChild(l('M78 86v14', '#df5d50', 3));
-    g.appendChild(f('M66 96h22v4H66z', CREAM, { stroke: INK, 'stroke-width': 1.1 }));
+    g.appendChild(f('M68 98h18l-3 25H71z', SHADOW_INK, { opacity: 0.16, transform: 'translate(2 2)' }));
+    g.appendChild(f('M68 98h18l-3 25H71z', '#FFF5DC'));
+    g.appendChild(f('M69.5 107h15l-1.5 11H71z', SHADOWBOX_PALETTE.coral));
+    g.appendChild(l('M78 86v14', SHADOWBOX_PALETTE.tealMid, 2.8));
+    g.appendChild(f('M66 96h22v4H66z', SHADOWBOX_PALETTE.mustard));
   } else if (propId === 'bag') {
-    g.appendChild(f('M68 108h20v22H68z', '#df7a4c', { stroke: INK, 'stroke-width': 1.4 }));
-    g.appendChild(l('M73 108q5-13 10 0', '#8a4525', 2.4));
+    g.appendChild(f('M68 108h20v22H68z', SHADOW_INK, { opacity: 0.18, transform: 'translate(2 2.5)' }));
+    g.appendChild(f('M68 108h20v22H68z', SHADOWBOX_PALETTE.woodLight));
+    g.appendChild(f('M68 108h20v4H68z', SHADOWBOX_PALETTE.woodWarm));
+    g.appendChild(l('M73 108q5-12 10 0', SHADOWBOX_PALETTE.woodDark, 2.4));
+    g.appendChild(el('rect', { x: 72, y: 116, width: 12, height: 5, rx: 1, fill: '#FFF5DC', opacity: 0.85 }));
   } else if (propId === 'phone') {
-    g.appendChild(f('M73 102h11v19H73z', '#2b3a44', { stroke: INK, 'stroke-width': 1.3 }));
+    g.appendChild(f('M73 102h11v19H73z', SHADOW_INK, { opacity: 0.18, transform: 'translate(1.8 2)' }));
+    g.appendChild(f('M73 102h11v19H73z', SHADOWBOX_PALETTE.navyDeep));
     g.appendChild(f('M75 105h7v12h-7z', '#9fd3d0'));
+    g.appendChild(f('M75.5 105.5l5 0-5 7z', '#FFFDF7', { opacity: 0.45 }));
   } else if (propId === 'broom') {
-    // Diagonal bamboo handle + fanned straw bristles + red binding cord
-    g.appendChild(l('M70 132L88 86', '#8d5b34', 3.4));
-    g.appendChild(l('M70 132L88 86', '#c9935b', 1.4));
-    g.appendChild(f('M61 131L75 126L81 149L57 148z', '#d8b26a', { stroke: INK, 'stroke-width': 1.4 }));
-    g.appendChild(l('M63 135L60 147M67 134L66 148M71 133L72 148M74 131L77 148', '#9c7338', 1.1));
-    g.appendChild(l('M64 132L75 128', '#c2332b', 3.2));
+    // Diagonal bamboo handle + fanned straw bristles + coral-red binding cord (lineless layered paper)
+    g.appendChild(l('M70 132L88 86', SHADOW_INK, 4.2, { opacity: 0.16, transform: 'translate(2 2)' }));
+    g.appendChild(l('M70 132L88 86', SHADOWBOX_PALETTE.woodWarm, 3.6));
+    g.appendChild(l('M70 132L88 86', SHADOWBOX_PALETTE.woodLight, 1.3));
+    g.appendChild(f('M61 131L75 126L81 149L57 148z', SHADOW_INK, { opacity: 0.16, transform: 'translate(2 2)' }));
+    g.appendChild(f('M61 131L75 126L81 149L57 148z', '#E8B858'));
+    g.appendChild(l('M63 135L60 147M67 134L66 148M71 133L72 148M74 131L77 148', '#B88432', 1.1));
+    g.appendChild(l('M64 132L75 128', SHADOWBOX_PALETTE.coral, 3.4));
   }
   parent.appendChild(g);
 }
 
 function appendFace(parent, mood, skinShade) {
   const g = el('g', { class: `avatar-face mood-${mood}` });
-  const blushOp = mood === 'happy' ? 0.65 : 0.42;
-  g.appendChild(el('ellipse', { cx: 35.5, cy: 57, rx: 4.6, ry: 2.8, fill: '#C97A6D', opacity: blushOp }));
-  g.appendChild(el('ellipse', { cx: 64.5, cy: 57, rx: 4.6, ry: 2.8, fill: '#C97A6D', opacity: blushOp }));
-  g.appendChild(f('M50 51.5L52.2 56.6Q50 57.8 47.8 56.6Z', skinShade, { opacity: 0.7 }));
+  const blushOp = mood === 'happy' ? 0.58 : 0.4;
+  g.appendChild(el('ellipse', { cx: 35.5, cy: 56.5, rx: 4.8, ry: 2.9, fill: '#F08A8A', opacity: blushOp }));
+  g.appendChild(el('ellipse', { cx: 64.5, cy: 56.5, rx: 4.8, ry: 2.9, fill: '#F08A8A', opacity: blushOp }));
+  g.appendChild(f('M50 51.5L52.2 56.4Q50 57.6 47.8 56.4Z', skinShade, { opacity: 0.65 }));
 
   const addBrow = (d) => {
-    g.appendChild(l(d, INK, 2.2));
-    g.appendChild(l(d, '#5A463A', 0.9));
+    g.appendChild(l(d, FACE_INK, 2.2));
   };
   const addEye = (cx) => {
-    g.appendChild(el('ellipse', { cx, cy: 47, rx: 4.2, ry: 3.4, fill: CREAM }));
-    g.appendChild(circle(cx + 0.4, 47.3, 2.7, INK));
-    g.appendChild(circle(cx + 1.3, 46.1, 0.95, CREAM));
+    g.appendChild(el('ellipse', { cx, cy: 47.5, rx: 4.0, ry: 3.3, fill: CREAM }));
+    g.appendChild(circle(cx + 0.3, 47.8, 2.7, FACE_INK));
+    g.appendChild(circle(cx + 1.2, 46.6, 0.95, CREAM));
   };
 
   if (mood === 'happy') {
-    addBrow('M35.5 38q4.5-3.5 9.5-1');
-    addBrow('M55 37q5-2.5 9.5 1');
-    g.appendChild(l('M36 49q4-5.5 8 0M56 49q4-5.5 8 0', INK, 2));
-    g.appendChild(f('M43 59.5q7 2 14 0q0 9.5-7 9.5t-7-9.5z', '#8B2626'));
-    g.appendChild(f('M45 61q5 1.2 10 0v1.6q-5 1.2-10 0z', CREAM));
+    addBrow('M35.5 38.5q4.5-3.2 9.5-1');
+    addBrow('M55 37.5q5-2.2 9.5 1');
+    g.appendChild(l('M36 49q4-5 8 0M56 49q4-5 8 0', FACE_INK, 2.3));
+    g.appendChild(f('M43 59q7 2 14 0q0 8.5-7 8.5t-7-8.5z', SHADOWBOX_PALETTE.coral));
+    g.appendChild(f('M45 60.5q5 1.1 10 0v1.5q-5 1.1-10 0z', CREAM));
   } else if (mood === 'angry') {
-    addBrow('M35 36.5l10.5 4.5');
-    addBrow('M54.5 41l10.5-4.5');
+    addBrow('M35 37l10.5 4.2');
+    addBrow('M54.5 41.2l10.5-4.2');
     addEye(40);
     addEye(60);
-    g.appendChild(l('M35.8 43.6L44.4 46.2M64.2 43.6L55.6 46.2', INK, 1.6));
-    g.appendChild(l('M44 64q6-5 12 0', '#8B2626', 2.2));
+    g.appendChild(l('M35.8 44L44.4 46.4M64.2 44L55.6 46.4', FACE_INK, 1.5));
+    g.appendChild(l('M44 63.5q6-4.5 12 0', '#A83F49', 2.2));
   } else if (mood === 'sleepy') {
-    addBrow('M35.5 39q5-2 9.5-1');
-    addBrow('M55 38q4.5-1 9.5 1');
-    g.appendChild(l('M36 47q4 3 8 0M56 47q4 3 8 0', INK, 2));
-    g.appendChild(el('ellipse', { cx: 50, cy: 63.5, rx: 4, ry: 5, fill: '#8B2626' }));
+    addBrow('M35.5 39.5q5-1.8 9.5-1');
+    addBrow('M55 38.5q4.5-1 9.5 1');
+    g.appendChild(l('M36 48q4 3 8 0M56 48q4 3 8 0', FACE_INK, 2.2));
+    g.appendChild(el('ellipse', { cx: 50, cy: 62.5, rx: 3.6, ry: 4.2, fill: '#C86D6D' }));
   } else {
-    addBrow('M36 39l9-1');
-    addBrow('M55 38l9 1');
+    addBrow('M36 39.5l9-1');
+    addBrow('M55 38.5l9 1');
     addEye(40);
     addEye(60);
-    g.appendChild(l('M35.6 45.4q4.4-3.2 8.8-.2M55.6 45.2q4.4-3 8.8.2', INK, 1.3));
-    g.appendChild(l('M45 61q5 4 10 0', '#8B2626', 2));
+    g.appendChild(l('M45 60.5q5 4 10 0', '#A84B4B', 2.1));
   }
   parent.appendChild(g);
 }
 
 function appendGlasses(parent, style = 1) {
-  const g = el('g', { fill: 'none', stroke: INK, 'stroke-width': 1.8 });
+  const g = el('g', { fill: 'none', stroke: SHADOWBOX_PALETTE.tealDark, 'stroke-width': 1.8 });
   if (style === 2) {
-    g.appendChild(el('rect', { x: 33, y: 41.5, width: 14, height: 11, rx: 2 }));
-    g.appendChild(el('rect', { x: 53, y: 41.5, width: 14, height: 11, rx: 2 }));
-    g.appendChild(el('path', { d: 'M47 46h6' }));
+    g.appendChild(el('rect', { x: 33, y: 42, width: 14, height: 10.5, rx: 2.5, fill: '#FFFDF7', 'fill-opacity': 0.22 }));
+    g.appendChild(el('rect', { x: 53, y: 42, width: 14, height: 10.5, rx: 2.5, fill: '#FFFDF7', 'fill-opacity': 0.22 }));
+    g.appendChild(el('path', { d: 'M47 46.5h6' }));
   } else {
-    g.appendChild(el('circle', { cx: 40, cy: 47, r: 7.5 }));
-    g.appendChild(el('circle', { cx: 60, cy: 47, r: 7.5 }));
-    g.appendChild(el('path', { d: 'M47.5 46h5' }));
+    g.appendChild(el('circle', { cx: 40, cy: 47.5, r: 7.2, fill: '#FFFDF7', 'fill-opacity': 0.22 }));
+    g.appendChild(el('circle', { cx: 60, cy: 47.5, r: 7.2, fill: '#FFFDF7', 'fill-opacity': 0.22 }));
+    g.appendChild(el('path', { d: 'M47.2 46.5h5.6' }));
   }
   parent.appendChild(g);
+}
+
+function buildSilhouetteGroup(headD, frontD, backD, hasSkirt, dx, dy, opacity) {
+  const sh = el('g', {
+    class: 'avatar-cast-shadow',
+    fill: SHADOW_INK,
+    opacity,
+    transform: `translate(${dx} ${dy})`,
+  });
+  sh.appendChild(el('path', { d: headD }));
+  sh.appendChild(el('path', { d: frontD }));
+  if (backD) sh.appendChild(el('path', { d: backD }));
+  sh.appendChild(el('path', { d: BODY }));
+  sh.appendChild(el('path', { d: ARM_L }));
+  sh.appendChild(el('path', { d: ARM_R }));
+  sh.appendChild(el('rect', { x: 36, y: 126, width: 12, height: 38 }));
+  sh.appendChild(el('rect', { x: 52, y: 126, width: 12, height: 38 }));
+  sh.appendChild(el('path', { d: 'M31 170q0-9 9-9h9v9zM51 170v-9h9q9 0 9 9z' }));
+  if (hasSkirt) sh.appendChild(el('path', { d: 'M30 124h40l6 24H24z' }));
+  return sh;
 }
 
 function buildCharacterLayers(lookInput, mood = 'main', isChild = false) {
   const p = { ...DEFAULT_LOOK, ...(lookInput || {}) };
   const [skin, dark] = AVATAR_SKIN_PALETTES[p.skin] || AVATAR_SKIN_PALETTES[0];
   const hc = p.hc || '#2c221e';
-  const bottomColor = p.bottom || p.legs || '#384659';
+  const bottomColor = p.bottom || p.legs || '#1D3C52';
   const headD = HEAD_PATHS[p.head] || HEAD_PATHS.oval;
   const frontD = FRONT_HAIR[p.hair] || FRONT_HAIR.short;
   const backD = BACK_HAIR[p.back] || '';
@@ -201,78 +240,86 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false) {
   // Child foot alignment: 170 * 0.8 + 34 = 170 (exact same baseline as adult)
   const root = el('g', isChild ? { transform: 'translate(10 34) scale(0.8)' } : {});
 
-  // Layer 1: White Sticker Outline (crisp cut-paper silhouette)
-  const sticker = el('g', {
-    class: 'avatar-sticker',
-    fill: CREAM,
-    stroke: CREAM,
-    'stroke-width': 5.5,
-    'stroke-linejoin': 'round',
-    'stroke-linecap': 'round',
-  });
-  sticker.appendChild(el('path', { d: headD }));
-  sticker.appendChild(el('path', { d: frontD }));
-  if (backD) sticker.appendChild(el('path', { d: backD }));
-  sticker.appendChild(el('path', { d: BODY }));
-  sticker.appendChild(el('path', { d: ARM_L }));
-  sticker.appendChild(el('path', { d: ARM_R }));
-  sticker.appendChild(el('rect', { x: 36, y: 126, width: 12, height: 38 }));
-  sticker.appendChild(el('rect', { x: 52, y: 126, width: 12, height: 38 }));
-  sticker.appendChild(el('path', { d: 'M31 170q0-9 9-9h9v9zM51 170v-9h9q9 0 9 9z' }));
-  if (p.skirt) sticker.appendChild(el('path', { d: 'M30 124h40l6 24H24z' }));
-  root.appendChild(sticker);
+  // Layer 1: Two-step cut-paper cast shadow behind the entire silhouette (no black outline)
+  root.appendChild(buildSilhouetteGroup(headD, frontD, backD, Boolean(p.skirt), 2.5, 3, 0.21));
+  root.appendChild(buildSilhouetteGroup(headD, frontD, backD, Boolean(p.skirt), 5, 6.2, 0.09));
 
-  // Layer 2: Back Hair
+  // Layer 2: Back Hair (slightly shaded for paper depth)
   if (backD) {
-    root.appendChild(f(backD, hc));
+    root.appendChild(f(backD, shadeHex(hc, 0.84)));
   }
 
-  // Layer 3: Lower Body (static Paper Glide standee legs + shoes + optional skirt)
+  // Layer 3: Lower Body (lineless Paper Glide standee legs + shoes + optional skirt)
   const lower = el('g', { class: 'avatar-lower' });
   const legFill = p.skirt ? skin : bottomColor;
-  lower.appendChild(el('rect', { x: 36, y: 126, width: 12, height: 38, fill: legFill }));
-  lower.appendChild(el('rect', { x: 52, y: 126, width: 12, height: 38, fill: legFill }));
-  lower.appendChild(f('M31 170q0-9 9-9h9v9zM51 170v-9h9q9 0 9 9z', INK));
+  lower.appendChild(el('rect', { x: 36, y: 126, width: 12, height: 38, rx: 4, fill: legFill }));
+  lower.appendChild(el('rect', { x: 52, y: 126, width: 12, height: 38, rx: 4, fill: shadeHex(legFill, 0.92) }));
+  lower.appendChild(f('M31 170q0-9 9-9h9v9zM51 170v-9h9q9 0 9 9z', SHADOWBOX_PALETTE.navyDeep));
+  lower.appendChild(l('M35 163h10M55 163h10', '#FFF8EB', 1.0, { opacity: 0.32 }));
   if (p.skirt) {
     lower.appendChild(f('M30 124h40l6 24H24z', bottomColor));
-    lower.appendChild(f('M55 124h15l6 24H58z', INK, { opacity: 0.12 }));
+    lower.appendChild(f('M55 124h15l6 24H58z', SHADOW_INK, { opacity: 0.14 }));
+    lower.appendChild(l('M30 124.5h40', '#FFF8EB', 0.8, { opacity: 0.35 }));
   }
   root.appendChild(lower);
 
-  // Layer 4: Neck + chin shadow
-  root.appendChild(f('M43 66h14v8q1 4 6 6H37q5-2 6-6z', dark));
+  // Layer 4: Neck + inner shadow under chin
+  root.appendChild(f('M43 66h14v8q1 4 6 6H37q5-2 6-6z', skin));
+  root.appendChild(f('M43 66h14v6c-4 2.5-10 2.5-14 0z', SHADOW_INK, { opacity: 0.18 }));
 
-  // Layer 5: Left Arm + Hand
+  // Layer 5: Left Arm + Hand (slightly shaded)
   root.appendChild(circle(25, 119, 6, skin));
-  root.appendChild(f(ARM_L, p.top));
-  root.appendChild(f(ARM_L, INK, { opacity: 0.16 }));
+  root.appendChild(f(ARM_L, shadeHex(p.top, 0.92)));
+  root.appendChild(f(ARM_L, SHADOW_INK, { opacity: 0.12 }));
 
-  // Layer 6: Torso + right fold shadow + collar + body wear
+  // Layer 6: Torso + inner sleeve/fold shadow + collar + sunlit rim + body wear
   root.appendChild(f(BODY, p.top));
-  root.appendChild(f('M60 79l7 2 4 52H60z', INK, { opacity: 0.13 }));
-  root.appendChild(l('M42 79L50 87L58 79', CREAM, 2));
+  root.appendChild(f('M60 79l7 2 4 52H60z', SHADOW_INK, { opacity: 0.14 }));
+  root.appendChild(f('M33 83l4 36-8 2z', SHADOW_INK, { opacity: 0.10 }));
+  root.appendChild(l('M42 79L50 87L58 79', '#FFF5DC', 2.2));
+  root.appendChild(el('path', {
+    d: BODY,
+    fill: 'none',
+    stroke: '#FFF8EB',
+    'stroke-width': 0.8,
+    opacity: 0.38,
+    transform: 'translate(-0.2 -0.3)',
+  }));
   for (const wAcc of wearAccs) appendWearAcc(root, wAcc);
 
   // Layer 7: Right Arm + Hand Props + Right Hand
   root.appendChild(f(ARM_R, p.top));
-  root.appendChild(f(ARM_R, INK, { opacity: 0.16 }));
+  root.appendChild(f(ARM_R, SHADOW_INK, { opacity: 0.11 }));
   appendHandProp(root, p.prop);
   root.appendChild(circle(76, 122, 6, skin));
 
-  // Layer 8: Head + cheek shade + face (4 moods)
+  // Layer 8: Ears + Head + cheek shade + sunlit rim + inner bangs shadow + face (4 moods)
+  root.appendChild(circle(26, 48, 4.6, shadeHex(skin, 0.94)));
+  root.appendChild(circle(74, 48, 4.6, shadeHex(skin, 0.94)));
   root.appendChild(f(headD, skin));
-  root.appendChild(f('M62 14q10 6 10 20l2 12q-2 16-13 22 5-20 1-54z', dark, { opacity: 0.5 }));
+  root.appendChild(f('M62 14q10 6 10 20l2 12q-2 16-13 22 5-20 1-54z', dark, { opacity: 0.42 }));
+  root.appendChild(el('path', {
+    d: headD,
+    fill: 'none',
+    stroke: '#FFF8EB',
+    'stroke-width': 0.8,
+    opacity: 0.45,
+    transform: 'translate(-0.25 -0.3)',
+  }));
+  // Inner paper shadow cast by front hair bangs onto forehead
+  root.appendChild(f('M28 33c10-6 34-6 44 0v5c-12-4-32-4-44 0z', SHADOW_INK, { opacity: 0.12 }));
   appendFace(root, mood, dark);
 
-  // Layer 9: Front Hair + Head Accessories + Glasses
+  // Layer 9: Front Hair + highlight + Head Accessories + Glasses
   root.appendChild(f(frontD, hc));
+  root.appendChild(l('M36 16q14-6 28 0', '#FFF8EB', 1.3, { opacity: 0.28 }));
   for (const hAcc of headAccs) appendHeadAcc(root, hAcc);
   if (p.glasses) appendGlasses(root, p.glasses);
 
   return root;
 }
 
-/** Full-body 100x170 paper-cut character group (origin at feet 50,170) */
+/** Full-body 100x170 lineless paper-cut character group (origin at feet 50,170) */
 export function createPersonGroup(look, mood = 'main', isChild = false) {
   const wrap = el('g', { transform: 'translate(-50 -170)' });
   wrap.appendChild(buildCharacterLayers(look, mood, isChild));

@@ -75,6 +75,14 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     );
     dom.outer.setAttribute('data-working', a.desiredWorking ? '1' : '0');
     dom.outer.setAttribute('data-moving', a.waypoints.length > 0 ? '1' : '0');
+    if (worldEl && typeof worldEl.querySelector === 'function') {
+      const targetLayer = a.zone === 'street'
+        ? worldEl.querySelector('#street-actors-layer')
+        : worldEl.querySelector('#actors-layer');
+      if (targetLayer && dom.outer.parentNode && dom.outer.parentNode !== targetLayer) {
+        targetLayer.appendChild(dom.outer);
+      }
+    }
     if (dom.flip) {
       const bobY = a.waypoints.length > 0 ? -Math.abs(Math.sin(a.bobPhase)) * 4.2 : 0;
       dom.flip.setAttribute(

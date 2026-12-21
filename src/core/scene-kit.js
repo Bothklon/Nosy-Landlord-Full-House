@@ -8,6 +8,17 @@ export const INK = '#231A14';
 export const GOLD = '#e8b84a';
 export const CREAM = '#FFFDF7';
 
+export {
+  SHADOWBOX_PALETTE,
+  RR,
+  shadeHex,
+  paperShape,
+  appendCavityShading,
+  cutoutFrame,
+  paperSign,
+  createShadowboxDefs,
+} from './shadowbox-kit.js';
+
 function appendAll(parent, children) {
   if (!children) return parent;
   const list = Array.isArray(children) ? children : [children];

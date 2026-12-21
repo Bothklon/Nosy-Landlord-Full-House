@@ -1,24 +1,28 @@
 :root {
-  --ink: #231a14;
-  --ink-soft: #5c4a3d;
+  --ink: #14233C;
+  --ink-soft: #4A5A6E;
+  --navy: #14233C;
+  --navy-deep: #0E1A2E;
+  --navy-mid: #1D3C52;
+  --navy-line: #284763;
   --paper: #fbf5e6;
   --cream: #f2e6cf;
   --card: #fffdf7;
   --line: #c7b494;
   --shadow: #b8a382;
-  --brick: #b84a39;
-  --brick-d: #843023;
-  --sage: #2f6b57;
-  --sage-d: #1f4b3c;
-  --brass: #e6a930;
-  --brass-d: #a67414;
+  --brick: #D95C66;
+  --brick-d: #9B343E;
+  --sage: #2A727E;
+  --sage-d: #1B4D56;
+  --brass: #F2C14E;
+  --brass-d: #B6841A;
   --shady: #5c3b6f;
   --shady-d: #3c234b;
   --ok: #22704c;
-  --bad: #a82a22;
-  --sky-day: #e7eef0;
-  --sky-eve: #f3d7bd;
-  --sky-night: #273248;
+  --bad: #c0342b;
+  --sky-day: #9BC4CB;
+  --sky-eve: #DFA88B;
+  --sky-night: #0E1A2E;
   --notice: 0px;
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Crect width='120' height='120' fill='none'/%3E%3Ccircle cx='14' cy='22' r='1' fill='%23231a14' opacity='.05'/%3E%3Ccircle cx='78' cy='18' r='1.2' fill='%23231a14' opacity='.04'/%3E%3Ccircle cx='42' cy='68' r='1' fill='%23231a14' opacity='.05'/%3E%3Ccircle cx='98' cy='84' r='1.1' fill='%23231a14' opacity='.04'/%3E%3Ccircle cx='24' cy='106' r='1' fill='%23231a14' opacity='.05'/%3E%3C/svg%3E");
   color-scheme: light;
@@ -30,7 +34,7 @@ html, body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #d8ccb8;
+  background: var(--navy-deep);
   color: var(--ink);
   font: 500 15px/1.55 "Noto Sans Thai", "Leelawadee UI", Thonburi, "Sukhumvit Set", sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -149,19 +153,19 @@ html.has-notice .tutorial-guide-card.pos-top {
   width: 100%;
   max-width: max(390px, 56.25dvh);
   margin: var(--notice, 0px) auto 0;
-  background: var(--paper);
-  box-shadow: 0 0 0 2px var(--line);
+  background: var(--navy);
+  box-shadow: 0 0 0 2px var(--navy-line);
   overflow: hidden;
 }
 
-/* Top HUD — Shophouse Ledger Header */
+/* Top HUD — Shadowbox Deep Navy Frame */
 #hud {
   z-index: 4;
-  background-color: var(--paper);
-  background-image: var(--grain);
+  background-color: var(--navy);
+  color: var(--card);
   padding: calc(6px + env(safe-area-inset-top)) 8px 6px;
   border-bottom: 3px solid var(--brick);
-  box-shadow: 0 4px 0 rgba(35, 26, 20, 0.14);
+  box-shadow: 0 4px 0 rgba(9, 17, 31, 0.35);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -195,7 +199,7 @@ html.has-notice .tutorial-guide-card.pos-top {
 .hud-date {
   font-size: 14px;
   font-weight: 700;
-  color: var(--ink);
+  color: #FFF5DC;
   white-space: nowrap;
 }
 
@@ -209,7 +213,13 @@ html.has-notice .tutorial-guide-card.pos-top {
   min-width: 44px;
   padding: 4px 8px;
   font-size: 15px;
-  box-shadow: inset 0 0 0 1.5px var(--line), 0 3px 0 var(--shadow);
+  background: var(--navy-mid);
+  color: #FFFDF7;
+  box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 3px 0 var(--navy-deep);
+}
+
+.hud-icon-btn:active:not(:disabled) {
+  box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 1px 0 var(--navy-deep);
 }
 
 .hud-stats {
@@ -220,13 +230,13 @@ html.has-notice .tutorial-guide-card.pos-top {
 
 .stat-pill {
   background: var(--card);
-  border: 1.5px solid var(--line);
+  border: 1.5px solid var(--navy-line);
   border-radius: 5px;
   padding: 2px 6px;
   display: flex;
   flex-direction: column;
   line-height: 1.35;
-  box-shadow: 0 2px 0 var(--shadow);
+  box-shadow: 0 2px 0 var(--navy-deep);
 }
 
 .stat-pill .lbl {
@@ -238,6 +248,7 @@ html.has-notice .tutorial-guide-card.pos-top {
 .stat-pill .val {
   font-size: 14px;
   font-weight: 800;
+  color: var(--navy);
   font-variant-numeric: tabular-nums;
 }
 
@@ -254,8 +265,8 @@ html.has-notice .tutorial-guide-card.pos-top {
 .time-track {
   flex: 1;
   height: 8px;
-  background: var(--cream);
-  border: 1.5px solid var(--line);
+  background: var(--navy-deep);
+  border: 1.5px solid var(--navy-line);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -263,14 +274,14 @@ html.has-notice .tutorial-guide-card.pos-top {
 .time-fill {
   height: 100%;
   width: 0%;
-  background: var(--sage);
+  background: var(--brass);
   transition: width 120ms linear;
 }
 
 .time-tag {
   font-size: 14px;
   font-weight: 700;
-  color: var(--ink-soft);
+  color: #FFF5DC;
   white-space: nowrap;
 }
 
@@ -301,22 +312,22 @@ html.has-notice .tutorial-guide-card.pos-top {
 #world[data-tod="night"] .sky-night { opacity: 1; }
 
 /* Far skyline two-tone silhouettes & faint windows shift smoothly by data-tod */
-#world .far-a { fill: #bdd0ce; transition: fill 500ms ease; }
-#world .far-b { fill: #aec3c2; transition: fill 500ms ease; }
-#world .far-win { fill: #d7e5e4; opacity: 0.48; transition: fill 500ms ease, opacity 500ms ease; }
-#world[data-tod="evening"] .far-a { fill: #d8b9a3; }
-#world[data-tod="evening"] .far-b { fill: #c4a28b; }
-#world[data-tod="evening"] .far-win { fill: #edd4be; opacity: 0.42; }
-#world[data-tod="night"] .far-a { fill: #1e283b; }
-#world[data-tod="night"] .far-b { fill: #182132; }
-#world[data-tod="night"] .far-win { fill: #ffd98a; opacity: 0.34; }
+#world .far-a { fill: #7CA0AB; transition: fill 500ms ease; }
+#world .far-b { fill: #8FB0B8; transition: fill 500ms ease; }
+#world .far-win { fill: #D5E7E8; opacity: 0.45; transition: fill 500ms ease, opacity 500ms ease; }
+#world[data-tod="evening"] .far-a { fill: #C08E78; }
+#world[data-tod="evening"] .far-b { fill: #AD7B68; }
+#world[data-tod="evening"] .far-win { fill: #F5CFA8; opacity: 0.48; }
+#world[data-tod="night"] .far-a { fill: #15253E; }
+#world[data-tod="night"] .far-b { fill: #1B304D; }
+#world[data-tod="night"] .far-win { fill: #FFD980; opacity: 0.56; }
 
 /* Street lamp translucent cones (night only, zero blur) */
 #world .lamp-cone {
   opacity: 0;
   transition: opacity 450ms ease;
 }
-#world[data-tod="night"] .lamp-cone { opacity: 0.42; }
+#world[data-tod="night"] .lamp-cone { opacity: 0.55; }
 
 /* Stairwell & room interior lighting by data-tod */
 #world .stair-wall { transition: fill 450ms ease; }
@@ -366,6 +377,13 @@ html.has-notice .tutorial-guide-card.pos-top {
   min-height: 44px;
   padding: 0;
   font-size: 18px;
+  background: var(--navy);
+  color: #FFF5DC;
+  box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 3px 0 var(--navy-deep);
+}
+
+#zoom button:active:not(:disabled) {
+  box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 1px 0 var(--navy-deep);
 }
 
 #stage-bubbles {
@@ -437,16 +455,15 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   100% { opacity: 0; transform: translate(-50%, -44px); }
 }
 
-/* Bottom Dock */
+/* Bottom Dock — Shadowbox Deep Navy Frame */
 #dock {
   z-index: 4;
-  background-color: var(--paper);
-  background-image: var(--grain);
+  background-color: var(--navy);
   display: grid;
   grid-template-columns: 1fr 1fr 1fr 1.25fr;
   gap: 6px;
   padding: 7px 8px calc(8px + env(safe-area-inset-bottom));
-  border-top: 2px dashed var(--line);
+  border-top: 2px solid var(--navy-line);
 }
 
 #dock button {
@@ -458,6 +475,25 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   align-items: center;
   justify-content: center;
   gap: 1px;
+  background: var(--navy-mid);
+  color: #FFFDF7;
+  box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 3px 0 var(--navy-deep);
+}
+
+#dock button:active:not(:disabled) {
+  box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 1px 0 var(--navy-deep);
+}
+
+#dock button.btn-primary {
+  background: var(--brick);
+  color: #fff;
+  box-shadow: 0 3px 0 var(--brick-d);
+}
+
+#dock button.btn-sage {
+  background: var(--sage);
+  color: #fff;
+  box-shadow: 0 3px 0 var(--sage-d);
 }
 
 #dock button span {
@@ -490,7 +526,7 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   animation: svgSpotlightDash 1.1s linear infinite;
 }
 
-/* Bottom Sheet Dialog */
+/* Bottom Sheet Dialog — Warm Cream reading surface framed in Shadowbox Navy + Coral */
 dialog#sheet {
   border: 0;
   padding: 0;
@@ -499,11 +535,11 @@ dialog#sheet {
   margin: auto auto 0;
   overflow: hidden;
   border-radius: 12px 12px 0 0;
-  border-top: 7px solid var(--brick);
+  border-top: 7px solid var(--navy);
   background-color: var(--paper);
   background-image: var(--grain);
   color: var(--ink);
-  box-shadow: 0 -6px 0 rgba(35, 26, 20, 0.22);
+  box-shadow: inset 0 3px 0 var(--brick), 0 -6px 0 rgba(9, 17, 31, 0.35);
 }
 
 dialog#sheet.center {
@@ -511,12 +547,12 @@ dialog#sheet.center {
   width: calc(100% - 24px);
   max-width: 400px;
   border-radius: 8px;
-  border: 2px solid var(--ink);
+  border: 2px solid var(--navy);
   border-top: 7px solid var(--brick);
 }
 
 dialog#sheet::backdrop {
-  background: rgba(35, 26, 20, 0.52);
+  background: rgba(14, 26, 46, 0.62);
 }
 
 dialog#sheet[open] {
