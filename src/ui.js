@@ -147,6 +147,7 @@ export function renderDock(dockEl, state, timeSnap, uiState) {
   clear(dockEl);
   const vacantCount = Object.values(state.rooms || {}).filter((r) => !r.householdId).length;
   const appCount = (state.applicants || []).length;
+  const localChildCount = (state.applicants || []).filter((a) => a.isLocalChild).length;
   const activePop = Object.values(state.persons || {}).filter((p) => p.status === 'active').length;
 
   const mkBtn = (act, title, sub, extraCls = '') => {
@@ -155,12 +156,16 @@ export function renderDock(dockEl, state, timeSnap, uiState) {
     return b;
   };
 
+  const appSub = localChildCount > 0
+    ? (vacantCount > 0 ? `${appCount} คน·ลูก ${localChildCount}` : `ลูกหลาน ${localChildCount}`)
+    : (vacantCount > 0 ? `${appCount} คน` : 'ว่าง 0');
+
   dockEl.append(
     mkBtn('openBuilding', 'ตึก/ขยาย', `${state.floors.length}ช·${getBuildingWidth(state)}ช่อง`),
     mkBtn(
       'openApplicants',
       'ใบสมัคร',
-      vacantCount > 0 ? `${appCount} คน` : `ว่าง 0`,
+      appSub,
       uiState.tutorialStep === 'accept_tenant' ? 'tutorial-spotlight' : ''
     ),
     mkBtn('openAlumni', 'ทะเบียนหอ', `${activePop} อยู่·${state.alumni.length} ออก`),
@@ -614,13 +619,19 @@ export function renderSheet(sheetEl, state, uiState) {
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)
       ? modal.roomId
       : (vacantRooms[0]?.id || null);
-    titleEl.textContent = `ใบสมัครผู้เช่า (${state.applicants.length})`;
-    if (vacantRooms.length === 0) {
+    const localChildCount = (state.applicants || []).filter((a) => a.isLocalChild).length;
+    titleEl.textContent = localChildCount > 0
+      ? `ใบสมัครผู้เช่า (${state.applicants.length} · ลูกหลาน ${localChildCount})`
+      : `ใบสมัครผู้เช่า (${state.applicants.length})`;
+
+    if (vacantRooms.length === 0 && state.applicants.length === 0) {
       body.appendChild(h('p', { class: 'card-desc' }, 'ตอนนี้ยังไม่มีห้องว่าง สร้างห้องพักก่อนเพื่อรับผู้เช่า'));
     } else if (state.applicants.length === 0) {
       body.appendChild(h('button', { type: 'button', class: 'btn-primary', 'data-act': 'refreshApplicants' }, 'เรียกใบสมัครชุดใหม่'));
     } else {
-      if (vacantRooms.length > 1) {
+      if (vacantRooms.length === 0) {
+        body.appendChild(h('p', { class: 'card-desc' }, 'ยังไม่มีห้องว่าง แต่มีลูกหลานในหอรอห้องแยกอยู่ ต่อหรือสร้างห้องเพิ่มเพื่อรับเข้าอยู่ได้เลย'));
+      } else if (vacantRooms.length > 1) {
         const pickCard = h('div', { class: 'card-item' });
         pickCard.appendChild(h('span', { class: 'card-title' }, 'เลือกห้องเป้าหมายที่จะรับเข้าอยู่'));
         const row = h('div', { class: 'tag-row' });
@@ -642,14 +653,21 @@ export function renderSheet(sheetEl, state, uiState) {
         bust.appendChild(createBustSvg(app.look, 'main', false));
         const info = h('div', {});
         const job = data.catalog.JOBS.find((j) => j.id === app.jobId);
+        const weeksLeft = Math.max(0, (app.expiresWeek || state.week) - state.week);
         info.append(
           h('div', { class: 'card-title' }, `${app.name} (${app.age} ปี)`),
-          h('p', { class: 'card-desc' }, `${job?.name || ''} · กะ${TOD_LABELS[app.shift]} · มัดจำ +${app.depositOffer.toLocaleString()}`)
+          h('p', { class: 'card-desc' }, `${job?.name || ''} · กะ${TOD_LABELS[app.shift]} · มัดจำ +${(app.depositOffer || 0).toLocaleString()}`)
         );
+        if (app.isLocalChild) {
+          info.appendChild(h('p', { class: 'card-desc' }, `รอห้องว่างอีก ${weeksLeft} สัปดาห์`));
+        }
         if (app.publicHint) {
           info.appendChild(h('p', { class: 'card-desc' }, `หมายเหตุ: ${app.publicHint}`));
         }
         const tags = h('div', { class: 'tag-row' });
+        if (app.isLocalChild) {
+          tags.appendChild(h('span', { class: 'tag local-child' }, 'ลูกหลานในหอ'));
+        }
         for (const tId of app.traits || []) {
           const tm = data.traits.traits.find((t) => t.id === tId);
           if (tm) tags.appendChild(h('span', { class: 'tag' }, tm.name));
@@ -663,8 +681,9 @@ export function renderSheet(sheetEl, state, uiState) {
             class: 'btn-sage',
             'data-act': 'acceptApplicant',
             'data-app-id': app.id,
-            'data-room-id': targetRoomId,
-          }, 'รับเข้าห้อง'),
+            'data-room-id': targetRoomId || '',
+            disabled: !targetRoomId,
+          }, targetRoomId ? 'รับเข้าห้อง' : 'ต่อ/สร้างห้องก่อน'),
           h('button', {
             type: 'button',
             class: 'btn-ghost',
@@ -675,7 +694,9 @@ export function renderSheet(sheetEl, state, uiState) {
         card.append(row, btnRow);
         body.appendChild(card);
       }
-      body.appendChild(h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'refreshApplicants' }, 'สุ่มใบสมัครชุดใหม่'));
+      if (vacantRooms.length > 0) {
+        body.appendChild(h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'refreshApplicants' }, 'สุ่มใบสมัครชุดใหม่'));
+      }
     }
   } else if (activeKind === 'alumni') {
     titleEl.textContent = 'ทะเบียนศิษย์เก่า & บันทึกหอ';

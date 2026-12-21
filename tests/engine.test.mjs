@@ -24,6 +24,7 @@ import {
   inspectRoom,
   decideShadyResident,
   acceptApplicant,
+  rejectApplicant,
   tickWeek,
   handleAge20Decision,
   handleAge70Passing,
@@ -74,7 +75,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.1.2');
+  assert.equal(GAME_VERSION, '0.1.3');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -138,7 +139,7 @@ test('building rules: stairs required before room, F1 amenities weekly income, r
   assert.equal(res.ok, true);
   s = res.state;
   const tick = tickWeek(s);
-  assert.equal(tick.report.f1Income, 220);
+  assert.equal(tick.report.f1Income, 200);
 
   res = buildFloor(s);
   assert.equal(res.ok, true);
@@ -722,8 +723,18 @@ test('2D Building Grid: starts at 5 slots, expands 5->6->7, supports F1 slot 5+,
   assert.equal(DIM.street, 104);
   const streetTopY = floorTopY(s, 1) + DIM.floor;
   const streetPos = computeStreetStandingPosition(s, 'p_sidewalk', 0, 1);
-  assert.equal(streetPos.y, streetTopY + 34, 'street standing must be on sidewalk at streetY + 34');
-  assert.ok(streetPos.y < streetTopY + 40, 'sidewalk standing must stay above asphalt road');
+  assert.ok(streetPos.y >= streetTopY + 26 && streetPos.y <= streetTopY + 28, `street standing y=${streetPos.y} must be centered on sidewalk (streetY+26..28)`);
+  assert.ok((streetTopY + 40) - streetPos.y >= 10, 'sidewalk standing must stay >= 10px above asphalt road');
+  const multiStreet = [0, 1, 2, 3].map((idx) => computeStreetStandingPosition(s, `p_sw_${idx}`, idx, 4));
+  for (const mp of multiStreet) {
+    assert.ok(mp.y <= streetTopY + 29, 'multi-worker sidewalk standing must stay <= streetY + 29');
+    assert.ok((streetTopY + 40) - mp.y >= 10, 'multi-worker sidewalk standing must stay >= 10px above asphalt');
+  }
+  const adapter = createDormMotionAdapter();
+  const actors = adapter.listActors(s, 'morning');
+  for (const a of actors) {
+    assert.ok(a.sidewalkBounds.y <= streetTopY + 29, 'ambient roaming sidewalkBounds.y must stay <= streetY + 29');
+  }
 });
 
 test('Phase B: V4 avatar-base supports broom prop, child foot baseline (translate(10 34) scale(0.8)), and createBustSvg', () => {
@@ -1068,4 +1079,94 @@ test('Phase C: redraw.js partial-patches mood, lastClueWeek, and hiddenRevealed 
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('v0.1.3: local-child queue (rent_local with no vacant room) preserves existingPersonId & parentIds, expires cleanly, and round-trips save.js', () => {
+  let s = createInitialState(980);
+  s.cleanCash = 40000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const accParent = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = accParent.state;
+  const parentId = accParent.personId;
+  const hhId = accParent.householdId;
+
+  // Create two 20-year-old children in the only occupied room (0 vacant rooms)
+  const makeChild = (id, name) => ({
+    id,
+    name,
+    age: 20,
+    ageWeeks: 0,
+    birthWeek: 1,
+    jobId: 'barista',
+    shift: 'morning',
+    look: { skin: 1, head: 'oval', hair: 'short', back: 'none', hc: '#2c221e', glasses: 0 },
+    traits: ['tidy'],
+    secretTrait: 'powder_dealer',
+    hiddenRevealed: true,
+    mood: 82,
+    relationToHead: 'child',
+    householdId: hhId,
+    partnerId: null,
+    parentIds: [parentId],
+    age20Resolved: false,
+    status: 'active',
+  });
+  s.persons.child_accept = makeChild('child_accept', 'ลูกเช่าแยก สุขใจ');
+  s.persons.child_expire = makeChild('child_expire', 'ลูกหมดคิว สุขใจ');
+  s.households[hhId].memberIds.push('child_accept', 'child_expire');
+
+  // 1. rent_local with no vacant rooms -> queues in state.applicants with isLocalChild=true, expiresWeek=week+6, status='waiting_room'
+  const notices = [];
+  const d1 = handleAge20Decision(s, 'child_accept', 'rent_local', null, notices);
+  assert.equal(d1, 'rent_local_queued');
+  assert.equal(s.persons.child_accept.status, 'waiting_room');
+  assert.equal(s.persons.child_accept.householdId, null);
+  assert.equal(s.stats.age20QueuedLocal, 1);
+  assert.ok(notices.some((n) => n.kind === 'age20' && n.text.includes('รออยู่ในคิวใบสมัคร 6 สัปดาห์')));
+
+  const queuedApp = s.applicants.find((a) => a.isLocalChild && a.existingPersonId === 'child_accept');
+  assert.ok(queuedApp, 'local child must appear in state.applicants');
+  assert.equal(queuedApp.expiresWeek, s.week + 6);
+  assert.deepEqual(queuedApp.parentIds, [parentId]);
+
+  // 2. Save round-trip with isLocalChild + waiting_room (Zero NaN)
+  const code = exportSaveCode(s);
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(hasAnyNaN(imp.state), false);
+  assert.equal(imp.state.persons.child_accept.status, 'waiting_room');
+  const impApp = imp.state.applicants.find((a) => a.existingPersonId === 'child_accept');
+  assert.equal(impApp?.isLocalChild, true);
+  assert.deepEqual(impApp?.parentIds, [parentId]);
+
+  // 3. Build a new room and accept the local-child applicant -> reuses exact existingPersonId & parentIds
+  const r2 = buildRoom(imp.state, 2, 1, 1);
+  assert.equal(r2.ok, true);
+  const personCountBefore = Object.keys(r2.state.persons).length;
+  const accepted = acceptApplicant(r2.state, impApp.id, r2.roomId);
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.personId, 'child_accept', 'must reuse existingPersonId without creating duplicate person');
+  assert.equal(Object.keys(accepted.state.persons).length, personCountBefore, 'must not duplicate person record');
+  const movedChild = accepted.state.persons.child_accept;
+  assert.equal(movedChild.status, 'active');
+  assert.deepEqual(movedChild.parentIds, [parentId]);
+  assert.equal(movedChild.hiddenRevealed, true, 'must preserve hiddenRevealed');
+  assert.equal(movedChild.secretTrait, 'powder_dealer', 'must preserve secretTrait');
+  assert.equal(areRelated(accepted.state, movedChild, accepted.state.persons[parentId]), true, 'areRelated() must still block parent-child marriage');
+
+  // 4. Queue second child with 0 vacant rooms -> after 6+ weeks without room, expires into alumni (move_out)
+  let sExp = accepted.state;
+  const d2 = handleAge20Decision(sExp, 'child_expire', 'rent_local');
+  assert.equal(d2, 'rent_local_queued');
+  assert.equal(sExp.persons.child_expire.status, 'waiting_room');
+  const movedOutBefore = sExp.stats.age20MovedOut;
+  for (let i = 0; i < 7; i += 1) {
+    sExp = tickWeek(sExp).state;
+  }
+  assert.equal(sExp.persons.child_expire.status, 'alumni', 'expired local child must move to alumni');
+  assert.ok(sExp.alumni.some((a) => a.personId === 'child_expire' && a.reason === 'move_out'));
+  assert.equal(sExp.stats.age20MovedOut, movedOutBefore + 1);
+  assert.equal(sExp.applicants.some((a) => a.existingPersonId === 'child_expire'), false);
 });

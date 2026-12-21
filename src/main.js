@@ -118,11 +118,12 @@ function fitCamera(mode = cameraMode) {
     cam.x = (rect.width - bounds.width * cam.k) / 2;
     cam.y = Math.max(8, rect.height - bounds.height * cam.k - 8);
   } else {
-    // Default play view: show stairwell + ~3.2 slots (~0.72x on 390px), pan horizontally for slots 4-5+
+    // Default play view: show stairwell + ~3.2 slots (~0.71x on 390px) with ~10px left breathing room
+    const leftPadPx = 10;
     const playSpanW = DIM.core + 3.2 * DIM.slot;
-    const playK = (rect.width - 8) / playSpanW;
+    const playK = (rect.width - leftPadPx - 4) / playSpanW;
     cam.k = Math.max(cam.minK, Math.min(1.05, playK));
-    cam.x = -DIM.padX * cam.k + 6;
+    cam.x = -DIM.padX * cam.k + leftPadPx;
     cam.y = Math.max(8, rect.height - bounds.height * cam.k - 6);
   }
   applyCamera();

@@ -178,8 +178,8 @@ export function computeRoomStandingPosition(state, room, memberIndex, memberCoun
 
 export function computeStreetStandingPosition(state, personId, workerIndex = 0, workerCount = 1) {
   const bounds = getWorldBounds(state);
-  // Stand on the sidewalk (0..40 of street band), above the asphalt road (40..92)
-  const streetBaseY = floorTopY(state, 1) + DIM.floor + 34;
+  // Stand in the center of the sidewalk (0..40 of street band), >= 10px above asphalt road (40..92)
+  const streetBaseY = floorTopY(state, 1) + DIM.floor + 26;
   const count = Math.max(1, workerCount);
   const idx = Math.max(0, Math.min(workerIndex, count - 1));
   const marginX = DIM.padX + 26;
@@ -192,7 +192,7 @@ export function computeStreetStandingPosition(state, personId, workerIndex = 0, 
   const step = Math.min(46, usableW / (count - 1));
   const totalSpan = step * (count - 1);
   const startX = (bounds.width - totalSpan) / 2;
-  const laneOffset = idx % 2 === 0 ? -3 : 2;
+  const laneOffset = idx % 2 === 0 ? -2 : 2;
   return {
     x: startX + idx * step,
     y: streetBaseY + laneOffset,
@@ -294,7 +294,7 @@ export function computeStairGlideRoute(state, from, to) {
   const doorX = DIM.padX + DIM.core / 2;     // F1 double-glass entrance (99/1)
   const hallX = DIM.padX + DIM.core + 8;     // hallway just outside stairwell
   const f1BaseY = floorBaseY(state, 1);
-  const streetBaseY = floorTopY(state, 1) + DIM.floor + 34;
+  const streetBaseY = floorTopY(state, 1) + DIM.floor + 26;
 
   const pts = [{ x: from.x, y: from.y, kind: fromZone, floor: fromFloor, zone: fromZone }];
   const push = (x, y, kind, floor, zone) => {
@@ -370,7 +370,7 @@ export function createDormMotionAdapter() {
       const bounds = getWorldBounds(state);
       const workingRoster = getWorkingRoster(state, timeOfDay);
       const workerCount = Math.max(1, workingRoster.length);
-      const streetBaseY = floorTopY(state, 1) + DIM.floor + 34;
+      const streetBaseY = floorTopY(state, 1) + DIM.floor + 26;
       const sidewalkBounds = {
         minX: DIM.padX + 22,
         maxX: bounds.width - DIM.padX - 22,

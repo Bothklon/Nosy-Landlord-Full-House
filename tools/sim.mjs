@@ -35,6 +35,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let totalBirths = 0;
   let totalAge20Stay = 0;
   let totalAge20Rent = 0;
+  let totalAge20Queued = 0;
   let totalAge20Out = 0;
   let totalPassed70 = 0;
   let totalPoliceRaids = 0;
@@ -172,6 +173,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     totalBirths += s.stats.births;
     totalAge20Stay += s.stats.age20Stayed;
     totalAge20Rent += s.stats.age20RentedLocal;
+    totalAge20Queued += s.stats.age20QueuedLocal || 0;
     totalAge20Out += s.stats.age20MovedOut;
     totalPassed70 += s.stats.passedAway;
     totalPoliceRaids += s.stats.policeRaids;
@@ -187,7 +189,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   console.log(`Avg Floors:      ${(totalFloors / runs).toFixed(2)} | Avg Rooms: ${(totalRooms / runs).toFixed(2)} | Avg Peak Heat: ${(maxHeatSum / runs).toFixed(1)}%`);
   console.log(`Risk Events:     policeRaids=${totalPoliceRaids} | pageExposes=${totalPageExposes} | shadyReveals=${totalShadyReveals}`);
   console.log(`Life Cycle:      marriages=${totalMarriages} (${(totalMarriages / runs).toFixed(2)}/run) | births=${totalBirths} (${(totalBirths / runs).toFixed(2)}/run)`);
-  console.log(`Age 20 / 70:     age20 stay=${totalAge20Stay} / rent_local=${totalAge20Rent} / move_out=${totalAge20Out} | passedAway(70)=${totalPassed70}`);
+  console.log(`Age 20 / 70:     age20 stay=${totalAge20Stay} / rent_local=${totalAge20Rent} / queued=${totalAge20Queued} / move_out=${totalAge20Out} | passedAway(70)=${totalPassed70}`);
 
   return { nanRuns, softlockRuns };
 }

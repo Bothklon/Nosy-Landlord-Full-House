@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.1.2';
+export const GAME_VERSION = '0.1.3';
 export const SAVE_VERSION = 1;
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
@@ -26,11 +26,13 @@ const DEFAULT_DATA = {
       floorUnlockStepCost: 4500,
       stairBaseCost: 1800,
       stairStepCost: 800,
-      upkeepPerFloor: 900,
-      progressiveFloorStep: 450,
-      upkeepPerRoom: 720,
+      upkeepPerFloor: 820,
+      upkeepPerFloorPerExtraSlot: 220,
+      progressiveFloorStep: 1150,
+      upkeepPerRoom: 700,
+      upkeepPerFurniture: 310,
       monthlyRepairBase: 350,
-      monthlyRepairPerRoom: 120,
+      monthlyRepairPerRoom: 140,
     },
     ROOM_TIERS: {
       1: { level: 1, width: 1, maxOccupants: 3, buildCost: 3200, baseRent: 1850, label: 'ห้องเดี่ยว Lv.1' },
@@ -179,6 +181,7 @@ export function createInitialState(seed = 20261221) {
       births: 0,
       age20Stayed: 0,
       age20RentedLocal: 0,
+      age20QueuedLocal: 0,
       age20MovedOut: 0,
       passedAway: 0,
       earlyMoveOuts: 0,
@@ -556,11 +559,36 @@ function getVacantRooms(state) {
   return Object.values(state.rooms || {}).filter((r) => !r.householdId);
 }
 
+function expireApplicants(state) {
+  const kept = [];
+  for (const app of state.applicants || []) {
+    if (safeNum(app.expiresWeek, 0) < state.week) {
+      if (app.isLocalChild && app.existingPersonId) {
+        const person = state.persons?.[app.existingPersonId];
+        if (person && person.status === 'waiting_room') {
+          archivePerson(
+            state,
+            person,
+            'move_out',
+            safeNum(app.originFloor, 2),
+            'รอห้องว่างในหอครบกำหนด 6 สัปดาห์ ย้ายออกไปตั้งตัว'
+          );
+          state.stats.age20MovedOut = safeNum(state.stats.age20MovedOut, 0) + 1;
+          pushLog(state, `${person.name} รอห้องว่างครบ 6 สัปดาห์แล้วย้ายออกไปตั้งตัว`, 'life');
+        }
+      }
+      continue;
+    }
+    kept.push(app);
+  }
+  state.applicants = kept;
+}
+
 function ensureApplicantsForVacancy(state) {
+  expireApplicants(state);
   const vacant = getVacantRooms(state);
   if (vacant.length === 0) return;
   const hrRng = createHrRng(state.hrRngState);
-  state.applicants = (state.applicants || []).filter((a) => a.expiresWeek >= state.week);
   const baseDesired = Math.min(4, Math.max(2, vacant.length + 1));
   const desired = safeNum(state.ratingPenaltyWeeks, 0) > 0 ? Math.max(1, baseDesired - 2) : baseDesired;
   while (state.applicants.length < desired) {
@@ -573,7 +601,8 @@ export function refreshApplicants(state) {
   const next = cloneState(state);
   const vacant = getVacantRooms(next);
   if (vacant.length === 0) return { ok: false, error: 'NO_VACANT_ROOMS', state };
-  next.applicants = [];
+  // Preserve active local-child special queue entries while refreshing regular applicants
+  next.applicants = (next.applicants || []).filter((a) => a.isLocalChild && safeNum(a.expiresWeek, 0) >= next.week);
   ensureApplicantsForVacancy(next);
   return { ok: true, state: next };
 }
@@ -591,27 +620,40 @@ export function acceptApplicant(state, applicantId, roomId) {
 
   const weeksPerYear = getWeeksPerAgeYear();
   const hhId = nextId(next, 'hh');
-  const personId = nextId(next, 'p');
-  next.persons[personId] = {
-    id: personId,
-    name: app.name,
-    age: app.age,
-    ageWeeks: 0,
-    birthWeek: next.week - app.age * weeksPerYear,
-    jobId: app.jobId,
-    shift: app.shift,
-    look: app.look,
-    traits: [...app.traits],
-    secretTrait: app.secretTrait || null,
-    hiddenRevealed: false,
-    mood: 76,
-    relationToHead: 'head',
-    householdId: hhId,
-    partnerId: null,
-    parentIds: [],
-    age20Resolved: app.age >= 20,
-    status: 'active',
-  };
+  let personId = null;
+
+  if (app.isLocalChild && app.existingPersonId && next.persons[app.existingPersonId]) {
+    // Reuse existing person to preserve id, parentIds, look, traits, secretTrait, hiddenRevealed, age, jobId, shift
+    const existing = next.persons[app.existingPersonId];
+    personId = existing.id;
+    existing.householdId = hhId;
+    existing.relationToHead = 'head';
+    existing.status = 'active';
+    existing.age20Resolved = true;
+    next.stats.age20RentedLocal = safeNum(next.stats.age20RentedLocal, 0) + 1;
+  } else {
+    personId = nextId(next, 'p');
+    next.persons[personId] = {
+      id: personId,
+      name: app.name,
+      age: app.age,
+      ageWeeks: 0,
+      birthWeek: next.week - app.age * weeksPerYear,
+      jobId: app.jobId,
+      shift: app.shift,
+      look: app.look,
+      traits: [...(app.traits || [])],
+      secretTrait: app.secretTrait || null,
+      hiddenRevealed: false,
+      mood: 76,
+      relationToHead: 'head',
+      householdId: hhId,
+      partnerId: null,
+      parentIds: Array.isArray(app.parentIds) ? [...app.parentIds] : [],
+      age20Resolved: app.age >= 20,
+      status: 'active',
+    };
+  }
   next.households[hhId] = {
     id: hhId,
     roomId,
@@ -624,8 +666,15 @@ export function acceptApplicant(state, applicantId, roomId) {
   room.householdId = hhId;
   room.lastClueWeek = 0;
   room.lastInspectedWeek = 0;
-  next.cleanCash = Math.round(next.cleanCash + safeNum(app.depositOffer, 0));
-  pushLog(next, `${app.name} ย้ายเข้าห้องชั้น ${room.floor} (+${app.depositOffer} เงินมัดจำ)`, 'tenant');
+  const deposit = safeNum(app.depositOffer, 0);
+  next.cleanCash = Math.round(next.cleanCash + deposit);
+  pushLog(
+    next,
+    app.isLocalChild
+      ? `${app.name} (ลูกหลานในหอ) ย้ายเข้าห้องชั้น ${room.floor} แล้ว${deposit > 0 ? ` (+${deposit} มัดจำกันเอง)` : ''}`
+      : `${app.name} ย้ายเข้าห้องชั้น ${room.floor} (+${deposit} เงินมัดจำ)`,
+    'tenant'
+  );
 
   if (room.furniture?.security === 'sec_cctv') {
     revealRoomShadyResidents(next, room);
@@ -635,9 +684,23 @@ export function acceptApplicant(state, applicantId, roomId) {
 
 export function rejectApplicant(state, applicantId) {
   const next = cloneState(state);
-  const before = next.applicants.length;
-  next.applicants = next.applicants.filter((a) => a.id !== applicantId);
-  if (next.applicants.length === before) return { ok: false, error: 'APPLICANT_NOT_FOUND', state };
+  const idx = (next.applicants || []).findIndex((a) => a.id === applicantId);
+  if (idx === -1) return { ok: false, error: 'APPLICANT_NOT_FOUND', state };
+  const [removed] = next.applicants.splice(idx, 1);
+  if (removed?.isLocalChild && removed.existingPersonId) {
+    const person = next.persons?.[removed.existingPersonId];
+    if (person && person.status === 'waiting_room') {
+      archivePerson(
+        next,
+        person,
+        'move_out',
+        safeNum(removed.originFloor, 2),
+        'ถูกปฏิเสธคำขอเช่าห้องแยกในหอ ย้ายออกไปตั้งตัว'
+      );
+      next.stats.age20MovedOut = safeNum(next.stats.age20MovedOut, 0) + 1;
+      pushLog(next, `${person.name} ไม่ได้ห้องแยกในหอ จึงย้ายออกไปตั้งตัว`, 'life');
+    }
+  }
   return { ok: true, state: next };
 }
 
@@ -755,7 +818,7 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
   let decision = forcedChoice;
   if (!decision) {
     const roll = rng.next();
-    if (vacantRooms.length > 0 && person.mood >= 55 && roll < 0.36) {
+    if (person.mood >= 55 && roll < 0.36) {
       decision = 'rent_local';
     } else if (roll < 0.72) {
       decision = 'stay';
@@ -763,16 +826,14 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
       decision = 'move_out';
     }
   }
-  if (decision === 'rent_local' && vacantRooms.length === 0) {
-    decision = 'move_out';
-  }
 
   let msg = '';
+  let resultDecision = decision;
   if (decision === 'stay') {
     person.relationToHead = 'adult_child';
     state.stats.age20Stayed += 1;
     msg = `${person.name} อายุครบ 20 ปี ครอบครัวให้อยู่ห้องเดิมช่วยหารค่าเช่า`;
-  } else if (decision === 'rent_local') {
+  } else if (decision === 'rent_local' && vacantRooms.length > 0) {
     const targetRoom = vacantRooms[0];
     if (hh) hh.memberIds = hh.memberIds.filter((id) => id !== personId);
     const newHhId = nextId(state, 'hh');
@@ -790,6 +851,34 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
     targetRoom.householdId = newHhId;
     state.stats.age20RentedLocal += 1;
     msg = `${person.name} อายุครบ 20 ปี ขอเช่าห้องว่างชั้น ${targetRoom.floor} แยกครอบครัวในหอนี้`;
+  } else if (decision === 'rent_local' && vacantRooms.length === 0) {
+    // Queue in state.applicants as special "ลูกหลานในหอ" entry for 6 weeks instead of instant move_out
+    if (hh) hh.memberIds = hh.memberIds.filter((id) => id !== personId);
+    person.householdId = null;
+    person.relationToHead = 'head';
+    person.status = 'waiting_room';
+    if (!Array.isArray(state.applicants)) state.applicants = [];
+    state.applicants.unshift({
+      id: nextId(state, 'app'),
+      isLocalChild: true,
+      existingPersonId: person.id,
+      originHouseholdId: hh?.id || null,
+      originFloor: room?.floor || 2,
+      name: person.name,
+      age: person.age,
+      jobId: person.jobId,
+      shift: person.shift,
+      look: person.look ? { ...person.look } : null,
+      traits: [...(person.traits || [])],
+      secretTrait: person.secretTrait || null,
+      publicHint: 'ลูกหลานในหอ รอห้องว่างเพื่อแยกครอบครัว',
+      parentIds: [...(person.parentIds || [])],
+      depositOffer: 500,
+      expiresWeek: state.week + 6,
+    });
+    state.stats.age20QueuedLocal = safeNum(state.stats.age20QueuedLocal, 0) + 1;
+    resultDecision = 'rent_local_queued';
+    msg = `${person.name} อายุครบ 20 ปี อยากเช่าห้องแยกในหอนี้! รออยู่ในคิวใบสมัคร 6 สัปดาห์`;
   } else {
     if (hh) hh.memberIds = hh.memberIds.filter((id) => id !== personId);
     archivePerson(state, person, 'move_out', room?.floor || 2, 'เติบโตครบ 20 ปี ย้ายออกไปตั้งตัว');
@@ -799,10 +888,10 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
 
   pushLog(state, msg, 'life');
   if (Array.isArray(lifeNotices)) {
-    lifeNotices.push({ kind: 'age20', decision, text: msg });
+    lifeNotices.push({ kind: 'age20', decision: resultDecision, text: msg });
   }
   if (!rngObj) state.hrRngState = rng.getState();
-  return decision;
+  return resultDecision;
 }
 
 /**
@@ -1104,13 +1193,28 @@ export function dismissPendingEvent(state) {
 
 export function computeMonthlyUpkeep(state) {
   const cfg = activeData.catalog.BUILDING;
+  const baseW = Math.max(5, Math.floor(safeNum(cfg.baseSlotsPerFloor, 5)));
+  const extraCols = Math.max(0, getBuildingWidth(state) - baseW);
+  const perExtraSlot = safeNum(cfg.upkeepPerFloorPerExtraSlot, 220);
   const floorUpkeep = (state.floors || []).reduce(
-    (sum, f) => sum + safeNum(cfg.upkeepPerFloor, 900) + Math.max(0, f.floor - 2) * safeNum(cfg.progressiveFloorStep, 450),
+    (sum, f) => sum
+      + safeNum(cfg.upkeepPerFloor, 820)
+      + extraCols * perExtraSlot
+      + Math.max(0, f.floor - 2) * safeNum(cfg.progressiveFloorStep, 1150),
     0
   );
-  const roomCount = Object.keys(state.rooms || {}).length;
-  const roomUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 720);
-  const repairCost = safeNum(cfg.monthlyRepairBase, 350) + roomCount * safeNum(cfg.monthlyRepairPerRoom, 120);
+  const rooms = Object.values(state.rooms || {});
+  const roomCount = rooms.length;
+  let furnCount = 0;
+  for (const r of rooms) {
+    for (const slot of FURN_SLOTS) {
+      if (r.furniture?.[slot]) furnCount += 1;
+    }
+  }
+  const roomUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 700) + furnCount * safeNum(cfg.upkeepPerFurniture, 310);
+  const repairCost = safeNum(cfg.monthlyRepairBase, 350)
+    + roomCount * safeNum(cfg.monthlyRepairPerRoom, 140)
+    + extraCols * 180;
   return {
     floorUpkeep,
     roomUpkeep,
@@ -1192,12 +1296,13 @@ export function tickWeek(state) {
         const item = (activeData.catalog.FURNITURE || []).find((f) => f.id === fId);
         if (item?.moodBonus) moodDelta += Math.ceil(item.moodBonus / 4);
         if (item?.heatReduce) next.heat = clamp(next.heat - item.heatReduce * 0.25, 0, 100);
+        if (item?.pageRiskReduce) next.pageRisk = clamp(next.pageRisk - item.pageRiskReduce * 0.25, 0, 100);
       }
     }
     for (const tId of p.traits || []) {
       const tm = (activeData.traits.traits || []).find((t) => t.id === tId);
       if (tm?.moodDelta) moodDelta += tm.moodDelta * 0.5;
-      if (tm?.pageRiskDelta && rand.chance(0.2)) {
+      if (tm?.pageRiskDelta && rand.chance(0.16)) {
         next.pageRisk = clamp(next.pageRisk + tm.pageRiskDelta, 0, 100);
       }
     }
@@ -1220,14 +1325,16 @@ export function tickWeek(state) {
         }
       } else if (rand.chance(0.45)) {
         room.lastClueWeek = next.week;
-        next.heat = clamp(next.heat + 0.5, 0, 100);
+        next.heat = clamp(next.heat + 0.38, 0, 100);
       }
     }
   }
 
-  // Natural heat & pageRisk decay
-  next.heat = clamp(Math.round((next.heat - 1.2) * 10) / 10, 0, 100);
-  next.pageRisk = clamp(Math.round((next.pageRisk - 0.8) * 10) / 10, 0, 100);
+  // Natural heat & pageRisk decay (scales modestly with building occupancy so 5+ col dorms stay balanced)
+  const heatDecay = 1.35 + Math.min(0.6, activeIds.length * 0.02);
+  const pageDecay = 0.85 + Math.min(0.45, activeIds.length * 0.018);
+  next.heat = clamp(Math.round((next.heat - heatDecay) * 10) / 10, 0, 100);
+  next.pageRisk = clamp(Math.round((next.pageRisk - pageDecay) * 10) / 10, 0, 100);
 
   // 3. Romance & births (blood-relation guarded)
   tryBuildingRomanceAndBirths(next, hrRng, lifeNotices);

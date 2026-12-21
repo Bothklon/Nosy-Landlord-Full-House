@@ -177,7 +177,7 @@ export function normalizeState(raw) {
         partnerId: typeof p.partnerId === 'string' ? p.partnerId : null,
         parentIds: Array.isArray(p.parentIds) ? p.parentIds.filter((x) => typeof x === 'string') : [],
         age20Resolved: resolved20,
-        status: ['active', 'alumni', 'passed'].includes(p.status) ? p.status : 'active',
+        status: ['active', 'waiting_room', 'alumni', 'passed'].includes(p.status) ? p.status : 'active',
       };
     }
   }
@@ -192,7 +192,31 @@ export function normalizeState(raw) {
     summary: String(a?.summary || ''),
   })) : [];
 
-  out.applicants = Array.isArray(raw.applicants) ? raw.applicants.map((a) => ({ ...a })) : [];
+  out.applicants = Array.isArray(raw.applicants) ? raw.applicants
+    .filter((a) => a && typeof a === 'object')
+    .map((a) => {
+      const baseApp = {
+        id: typeof a.id === 'string' && a.id ? a.id : `app_${out.seq += 1}`,
+        name: typeof a.name === 'string' ? a.name : 'ผู้สมัครเช่า',
+        age: clamp(Math.floor(safeNum(a.age, 24)), 18, 120),
+        jobId: typeof a.jobId === 'string' ? a.jobId : null,
+        shift: ['morning', 'evening', 'night'].includes(a.shift) ? a.shift : 'morning',
+        look: a.look && typeof a.look === 'object' ? { ...a.look } : null,
+        traits: Array.isArray(a.traits) ? a.traits.filter((x) => typeof x === 'string') : [],
+        secretTrait: typeof a.secretTrait === 'string' ? a.secretTrait : null,
+        publicHint: typeof a.publicHint === 'string' ? a.publicHint : '',
+        depositOffer: Math.max(0, Math.round(safeNum(a.depositOffer, 0))),
+        expiresWeek: Math.max(1, Math.floor(safeNum(a.expiresWeek, out.week + 4))),
+      };
+      if (a.isLocalChild) {
+        baseApp.isLocalChild = true;
+        baseApp.existingPersonId = typeof a.existingPersonId === 'string' ? a.existingPersonId : null;
+        baseApp.originHouseholdId = typeof a.originHouseholdId === 'string' ? a.originHouseholdId : null;
+        baseApp.originFloor = Math.max(2, Math.floor(safeNum(a.originFloor, 2)));
+        baseApp.parentIds = Array.isArray(a.parentIds) ? a.parentIds.filter((x) => typeof x === 'string') : [];
+      }
+      return baseApp;
+    }) : [];
   out.activeArc = raw.activeArc && typeof raw.activeArc === 'object' ? { ...raw.activeArc } : null;
   out.completedArcs = Array.isArray(raw.completedArcs) ? raw.completedArcs.filter((x) => typeof x === 'string') : [];
   out.recentBubbles = Array.isArray(raw.recentBubbles) ? raw.recentBubbles.filter((x) => typeof x === 'string') : [];

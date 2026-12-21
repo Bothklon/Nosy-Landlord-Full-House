@@ -10,11 +10,13 @@
     "floorUnlockStepCost": 4500,
     "stairBaseCost": 1800,
     "stairStepCost": 800,
-    "upkeepPerFloor": 900,
-    "progressiveFloorStep": 450,
-    "upkeepPerRoom": 720,
+    "upkeepPerFloor": 820,
+    "upkeepPerFloorPerExtraSlot": 220,
+    "progressiveFloorStep": 1150,
+    "upkeepPerRoom": 700,
+    "upkeepPerFurniture": 310,
     "monthlyRepairBase": 350,
-    "monthlyRepairPerRoom": 120
+    "monthlyRepairPerRoom": 140
   },
   "ROOM_TIERS": {
     "1": { "level": 1, "width": 1, "maxOccupants": 3, "buildCost": 3200, "baseRent": 1850, "label": "ห้องเดี่ยว Lv.1" },
@@ -26,26 +28,26 @@
       "id": "coin_laundry",
       "name": "เครื่องซักผ้าหยอดเหรียญ",
       "cost": 2400,
-      "weeklyIncome": 220,
+      "weeklyIncome": 200,
       "moodBonus": 3,
-      "desc": "ทำเงินสะอาด +220/สัปดาห์ · อารมณ์ลูกบ้าน +3"
+      "desc": "ทำเงินสะอาด +200/สัปดาห์ · อารมณ์ลูกบ้าน +3"
     },
     {
       "id": "vending_noodle",
       "name": "ตู้กดบะหมี่ 24 ชม.",
       "cost": 3000,
-      "weeklyIncome": 280,
+      "weeklyIncome": 250,
       "moodBonus": 4,
-      "desc": "ทำเงินสะอาด +280/สัปดาห์ · สายกะดึกปลื้ม"
+      "desc": "ทำเงินสะอาด +250/สัปดาห์ · สายกะดึกปลื้ม"
     },
     {
       "id": "parcel_desk",
       "name": "โต๊ะรับพัสดุนิติ",
       "cost": 3400,
-      "weeklyIncome": 320,
+      "weeklyIncome": 290,
       "moodBonus": 2,
-      "pageRiskReduce": 1,
-      "desc": "ทำเงินสะอาด +320/สัปดาห์ · ลดเสี่ยงเพจแฉ"
+      "pageRiskReduce": 1.2,
+      "desc": "ทำเงินสะอาด +290/สัปดาห์ · ลดเสี่ยงเพจแฉ"
     }
   ],
   "FURNITURE": [

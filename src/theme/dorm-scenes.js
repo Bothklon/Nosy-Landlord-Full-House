@@ -16,51 +16,81 @@ import {
 export function buildBackdropLayer(bounds, streetY, visRng) {
   const bg = el('g', { class: 'layer-bg', 'pointer-events': 'none' });
 
-  // .far skyline spanning left, behind, and right of the building
+  // .far skyline spanning left, behind, and right of the building (raised to frame 3+ floor dorms)
   const far = el('g', { class: 'far' });
   const xs = [-620, -480, -350, -230, -110, 20, 150, 290, 420, 560, 700, 840, 980, 1120, 1260];
+  let farWinD = '';
   xs.forEach((x, i) => {
-    const h = 230 + ((i * 89) % 190);
-    const w = 86 + (i % 3) * 20;
+    const h = 290 + ((i * 97) % 185);
+    const w = 88 + (i % 3) * 20;
+    const topY = streetY - h;
     far.appendChild(el('rect', {
       class: i % 2 === 0 ? 'far-a' : 'far-b',
       x,
-      y: streetY - h,
+      y: topY,
       width: w,
       height: h + 160,
     }));
+    // Batched faint windows into one shared <path> to keep DOM tiny
+    const cols = Math.max(2, Math.floor((w - 20) / 22));
+    const rows = Math.min(7, Math.floor((h - 40) / 28));
+    for (let r = 0; r < rows; r += 1) {
+      const wy = topY + 18 + r * 26;
+      for (let c = 0; c < cols; c += 1) {
+        if (((i + r + c) % 3) === 0) continue;
+        const wx = x + 12 + c * 22;
+        farWinD += `M${wx} ${wy}h11v12h-11z`;
+      }
+    }
   });
+  if (farWinD) {
+    far.appendChild(el('path', { class: 'far-win', d: farWinD }));
+  }
   bg.appendChild(far);
 
-  // Day/evening drifting clouds
+  // Day/evening drifting clouds (crisp paper-white silhouettes, including 2 upper-sky clouds)
   const daySky = el('g', { class: 'sky-day' });
-  const cloudHeights = [260, 340, 210, 390];
-  const cloudDurs = [48, 60, 52, 44];
-  const cloudDelays = [-8, -26, -38, -16];
+  const cloudSpecs = [
+    { offsetY: 260, dur: 48, delay: -10, op: 0.92, s: 1.0 },
+    { offsetY: 360, dur: 58, delay: -22, op: 0.88, s: 1.15 },
+    { offsetY: 210, dur: 52, delay: -34, op: 0.9, s: 0.95 },
+    { offsetY: 465, dur: 54, delay: -12, op: 0.86, s: 1.25 },
+    { offsetY: 545, dur: 66, delay: -28, op: 0.78, s: 1.1 },
+    { offsetY: 610, dur: 74, delay: -16, op: 0.72, s: 1.0 },
+  ];
   const span = bounds.width + 520;
-  cloudHeights.forEach((offsetY, i) => {
-    const cy = Math.max(18, streetY - offsetY);
+  cloudSpecs.forEach((cs) => {
+    const cy = streetY - cs.offsetY;
     const wrap = el('g', { transform: `translate(-220 ${cy})` });
     const drift = el('g', {
       class: 'fx-cloud',
-      style: `--go:${span}px;--t:${cloudDurs[i]}s;--d:${cloudDelays[i]}s`,
+      style: `--go:${span}px;--t:${cs.dur}s;--d:${cs.delay}s`,
     });
-    drift.appendChild(f('M0 0q5-18 24-14 11-20 32-7 20-2 18 21z', CREAM, { opacity: 0.86 }));
+    const puff = el('g', { transform: `scale(${cs.s})` });
+    puff.appendChild(f('M2 3q5-18 24-14 11-20 32-7 20-2 18 21z', '#c3d5d8', { opacity: cs.op * 0.55 }));
+    puff.appendChild(el('path', {
+      d: 'M0 0q5-18 24-14 11-20 32-7 20-2 18 21z',
+      fill: '#ffffff',
+      stroke: '#b9ccd0',
+      'stroke-width': 1.1,
+      opacity: cs.op,
+    }));
+    drift.appendChild(puff);
     wrap.appendChild(drift);
     daySky.appendChild(wrap);
   });
   bg.appendChild(daySky);
 
-  // Night stars + crescent moon
+  // Night stars + crescent moon (span upper sky too for 2-3F fitAll framing)
   const nightSky = el('g', { class: 'sky-night' });
-  const moonX = Math.max(48, bounds.width - 68);
-  const moonY = 34;
-  nightSky.appendChild(f(`M${moonX} ${moonY - 12}a12 12 0 1 0 11 16a9.5 9.5 0 1 1-11-16z`, '#fff3c4', { opacity: 0.92 }));
-  for (let i = 0; i < 16; i += 1) {
+  const moonX = Math.max(88, Math.min(bounds.width - 96, 220));
+  const moonY = streetY - 540;
+  nightSky.appendChild(f(`M${moonX} ${moonY - 14}a14 14 0 1 0 13 19a11 11 0 1 1-13-19z`, '#fff3c4', { opacity: 0.95 }));
+  for (let i = 0; i < 24; i += 1) {
     nightSky.appendChild(circle(
-      visRng.int(-120, bounds.width + 120),
-      visRng.int(10, Math.max(110, streetY - 160)),
-      visRng.chance(0.45) ? 2 : 1.3,
+      visRng.int(-140, bounds.width + 140),
+      visRng.int(streetY - 680, Math.max(80, streetY - 220)),
+      visRng.chance(0.45) ? 2.2 : 1.4,
       '#fff7d6',
       null,
       0
@@ -183,16 +213,19 @@ export function buildStreetLayer(bounds, streetY, streetH) {
   drawLamp(bX - 96, 1);
   drawLamp(bRight + 16, -1);
 
-  // Slow passing Thai vehicles on asphalt road (Songthaew + Green-Yellow Taxi)
+  // Slow passing Thai vehicles on asphalt road — Thai Left-Hand Traffic:
+  // Upper lane moves right-to-left (facing left); lower lane moves left-to-right (facing right).
   const travelFrom = -240;
   const travelTo = bounds.width + 240;
 
-  // Songthaew (red-cream pickup minibus) on upper lane
+  // Songthaew (red-cream pickup minibus) on upper lane moving LEFT (facing left)
   const songthaew = el('g', {
     class: 'fx-vehicle',
-    style: `--from:${travelFrom}px;--to:${travelTo}px;--t:32s;--d:-6s`,
+    'data-lane': 'upper-left',
+    style: `--from:${travelTo}px;--to:${travelFrom}px;--t:32s;--d:-6s`,
   });
-  const stBody = at(0, streetY + 56, 1, [
+  const stBody = el('g', { transform: `translate(66 ${streetY + 56}) scale(-1 1)` });
+  [
     el('ellipse', { cx: 32, cy: 6, rx: 32, ry: 4, fill: INK, opacity: 0.2 }),
     k('M4-18h38v18H4z', '#b84a39', 1.3),
     f('M6-15h34v6H6z', '#fffdf7'),
@@ -203,14 +236,15 @@ export function buildStreetLayer(bounds, streetY, streetH) {
     circle(16, 2, 2.5, '#d9cfba'),
     circle(50, 2, 6, '#2b2f33', INK, 1.3),
     circle(50, 2, 2.5, '#d9cfba'),
-  ]);
+  ].forEach((n) => stBody.appendChild(n));
   songthaew.appendChild(stBody);
   street.appendChild(songthaew);
 
-  // Bangkok Green-Yellow Taxi on lower lane (moving right-to-left)
+  // Bangkok Green-Yellow Taxi on lower lane moving RIGHT (facing right)
   const taxi = el('g', {
     class: 'fx-vehicle',
-    style: `--from:${travelTo}px;--to:${travelFrom}px;--t:27s;--d:-18s`,
+    'data-lane': 'lower-right',
+    style: `--from:${travelFrom}px;--to:${travelTo}px;--t:27s;--d:-18s`,
   });
   const txBody = at(0, streetY + 83, 1, [
     el('ellipse', { cx: 28, cy: 5, rx: 28, ry: 4, fill: INK, opacity: 0.2 }),
@@ -218,6 +252,8 @@ export function buildStreetLayer(bounds, streetY, streetH) {
     k('M10-18h28l8 8H4z', '#f0c04c', 1.3),
     f('M14-15h10v6H14zM26-15h11l5 6H26z', '#cde6ea'),
     rect(21, -22, 10, 4, '#fffdf7', INK, 1, 1),
+    f('M50-8h4v4h-4z', '#ffe08a'),
+    f('M2-8h3v4H2z', '#d9483b'),
     circle(14, 2, 5.5, '#2b2f33', INK, 1.3),
     circle(14, 2, 2.2, '#d9cfba'),
     circle(43, 2, 5.5, '#2b2f33', INK, 1.3),
@@ -243,12 +279,8 @@ export function buildRoofLayer(bX, bTop, buildingW) {
   roof.appendChild(rect(bX - 8, bTop - 16, buildingW + 16, 16, '#b84a39', INK, 2.2, 2));
   roof.appendChild(f(R(bX - 6, bTop - 14, buildingW + 12, 4), '#d46a57', { opacity: 0.5 }));
 
-  // Decorative brass roof posts at edges
-  roof.appendChild(rect(bX + 2, bTop - 28, 7, 12, GOLD, INK, 1.4, 1));
-  roof.appendChild(rect(bX + buildingW - 9, bTop - 28, 7, 12, GOLD, INK, 1.4, 1));
-
   // Left rooftop prop: Blue water tank on steel legs (clear of center signboard)
-  const tankX = bX + 26;
+  const tankX = bX + 22;
   const tankBaseY = bTop - 22;
   const tank = el('g', { class: 'roof-tank' });
   tank.appendChild(l(`M${tankX + 6} ${tankBaseY}v-14M${tankX + 34} ${tankBaseY}v-14M${tankX + 6} ${tankBaseY - 8}L${tankX + 34} ${tankBaseY - 2}`, '#50585c', 2));
@@ -256,6 +288,33 @@ export function buildRoofLayer(bX, bTop, buildingW) {
   tank.appendChild(f(R(tankX + 6, tankBaseY - 43, 8, 27), '#8fc1d6', { opacity: 0.55 }));
   tank.appendChild(rect(tankX + 12, tankBaseY - 51, 16, 5, '#3c667a', INK, 1.3, 2));
   roof.appendChild(tank);
+
+  // Center Signboard geometry (computed early so left-center props stay clear of signboard)
+  const signW = Math.min(254, buildingW - 220);
+  const signX = bX + (buildingW - signW) / 2;
+  const signY = bTop - 64;
+
+  // Left-center rooftop props (vent pipe, outdoor AC unit, roof planters — fills default play framing cleanly)
+  if (signX > bX + 170) {
+    const midLeft = el('g', { class: 'roof-props-left' });
+    // Galvanized vent pipe
+    const vx = bX + 86;
+    midLeft.appendChild(rect(vx, tankBaseY - 24, 10, 24, '#c7d0d4', INK, 1.3, 1));
+    midLeft.appendChild(rect(vx - 3, tankBaseY - 29, 16, 6, '#8f9ba1', INK, 1.2, 2));
+    // Rooftop AC condenser box
+    const acx = bX + 120;
+    midLeft.appendChild(hardShadow(acx + 2, tankBaseY - 20, 34, 20, 0.16, 2));
+    midLeft.appendChild(rect(acx, tankBaseY - 22, 34, 22, '#ece5d6', INK, 1.4, 2));
+    midLeft.appendChild(circle(acx + 12, tankBaseY - 11, 7, '#cfd8dc', INK, 1.1));
+    midLeft.appendChild(l(`M${acx + 8} ${tankBaseY - 11}h8M${acx + 12} ${tankBaseY - 15}v8`, '#788890', 1));
+    midLeft.appendChild(l(`M${acx + 23} ${tankBaseY - 16}h7M${acx + 23} ${tankBaseY - 11}h7M${acx + 23} ${tankBaseY - 6}h7`, '#788890', 1.1));
+    // Parapet potted plants
+    if (signX > bX + 225) {
+      midLeft.appendChild(plant(bX + 184, tankBaseY));
+      midLeft.appendChild(plant(bX + 228, tankBaseY));
+    }
+    roof.appendChild(midLeft);
+  }
 
   // Right rooftop props: Satellite dish + compact clothesline
   const rightBaseX = bX + buildingW - 118;
@@ -279,9 +338,6 @@ export function buildRoofLayer(bX, bTop, buildingW) {
   roof.appendChild(dishG);
 
   // Center Signboard with steel support legs + double brass frame
-  const signW = Math.min(254, buildingW - 220);
-  const signX = bX + (buildingW - signW) / 2;
-  const signY = bTop - 64;
   roof.appendChild(l(`M${signX + 30} ${signY + 34}v20M${signX + signW - 30} ${signY + 34}v20`, '#50585c', 3.4));
   roof.appendChild(hardShadow(signX + 4, signY + 4, signW, 38, 0.24, 5));
   roof.appendChild(rect(signX, signY, signW, 38, '#843023', INK, 2.2, 5));
@@ -325,15 +381,16 @@ export function buildStairwell(parent, sx, fy, coreW, floorH, floorNum, hasStair
 
   // Interior depth shadow + glass vent block
   parent.appendChild(sh(R(sx + 2, fy + 2, coreW - 4, 6), 0.14));
-  parent.appendChild(rect(sx + 38, fy + 10, 18, 16, '#cde6ea', INK, 1.1, 2));
-  parent.appendChild(l(`M${sx + 47} ${fy + 10}v16M${sx + 38} ${fy + 18}h18`, '#8db4bc', 1));
+  const ventH = floorNum === 1 ? 13 : 16;
+  parent.appendChild(rect(sx + 38, fy + 8, 18, ventH, '#cde6ea', INK, 1.1, 2));
+  parent.appendChild(l(`M${sx + 47} ${fy + 8}v${ventH}M${sx + 38} ${fy + 8 + ventH / 2}h18`, '#8db4bc', 1));
 
   // Floor badge F1..Fn (>= 12px)
   parent.appendChild(rect(sx + 6, fy + 6, 26, 17, '#2f6b57', INK, 1.2, 3));
   parent.appendChild(thaiLabel(sx + 19, fy + 19, `F${floorNum}`, { size: 12, fill: CREAM, weight: 800 }));
 
   if (floorNum === 1) {
-    // F1 Entrance: double glass doors + mini striped awning + brass handles + doormat + 99/1 plaque
+    // F1 Entrance: double glass doors + mini striped awning + brass handles + doormat + centered 99/1 plaque
     const doorX = sx + 10;
     const doorY = fy + shaftH - 48;
     const doorW = coreW - 20;
@@ -355,9 +412,11 @@ export function buildStairwell(parent, sx, fy, coreW, floorH, floorNum, hasStair
     // Brass handles
     parent.appendChild(circle(doorX + doorW / 2 - 3, doorY + 26, 1.8, GOLD, INK, 0.8));
     parent.appendChild(circle(doorX + doorW / 2 + 3, doorY + 26, 1.8, GOLD, INK, 0.8));
-    // House number plaque 99/1
-    parent.appendChild(rect(sx + 34, fy + 25, 25, 14, '#fffdf7', '#843023', 1.1, 2));
-    parent.appendChild(thaiLabel(sx + 46.5, fy + 36, '99/1', { size: 12, fill: '#843023', weight: 800 }));
+    // House number plaque 99/1 centered above entrance door (>= 16px clear from right edge of DIM.core)
+    const plaqueW = 30;
+    const plaqueX = sx + Math.round((coreW - plaqueW) / 2);
+    parent.appendChild(rect(plaqueX, fy + 24, plaqueW, 14, '#fffdf7', '#843023', 1.2, 2));
+    parent.appendChild(thaiLabel(plaqueX + plaqueW / 2, fy + 35, '99/1', { size: 12, fill: '#843023', weight: 800 }));
     // Doormat
     parent.appendChild(rect(doorX + 4, fy + shaftH - 5, doorW - 8, 5, '#b84a39', INK, 1, 1));
     return;
@@ -639,10 +698,12 @@ export function drawF1AmenityScene(hit, amenityId, ax, fy, slotW, floorH) {
     g.appendChild(f('M116 70q4-6 9-3 6-4 9 3z', '#f3a9bb'));
     // Rising steam wisps
     g.appendChild(smoke(36, 44, 2, '#fffdf7'));
-    // Striped awning + posts
+    // Striped awning + posts + crisp solid signboard matching vending_noodle
     g.appendChild(posts('#2f6b57', w, h));
     g.appendChild(awning('#2f6b57', '#fff6e2', '#e6a930', w));
-    g.appendChild(thaiLabel(w / 2, 19, 'ซักอบ 24 ชม.', { size: 12, fill: CREAM, weight: 800, stroke: '#1f4b3c' }));
+    g.appendChild(rect(22, 6, 104, 20, '#fffdf7', INK, 1.5, 3));
+    g.appendChild(rect(25, 9, 98, 14, '#fffdf7', '#2f6b57', 1.1, 2));
+    g.appendChild(thaiLabel(74, 20, 'ซักอบ 24 ชม.', { size: 12, fill: '#1f4b3c', weight: 800 }));
   } else if (amenityId === 'vending_noodle') {
     g.appendChild(room('#f6e6cf', '#dfc29e', '#d6c7b0', '#b5a48b', w, h));
     // Lightbox header "24 ชม."
@@ -676,13 +737,13 @@ export function drawF1AmenityScene(hit, amenityId, ax, fy, slotW, floorH) {
   } else if (amenityId === 'parcel_desk') {
     g.appendChild(room('#f4ead6', '#d8c5a3', '#d4bfa0', '#b39b78', w, h));
     // Back storage shelves full of taped cardboard boxes
-    [32, 50].forEach((sy) => {
+    [36, 52].forEach((sy) => {
       g.appendChild(sh(R(14, sy + 3, 120, 3), 0.16));
       g.appendChild(k(R(14, sy, 120, 3), '#8a5a3c', 1));
     });
     const shelfBoxes = [
-      [18, 20, 18, 12], [40, 18, 22, 14], [68, 21, 16, 11], [92, 18, 24, 14],
-      [22, 37, 20, 13], [48, 39, 16, 11], [72, 36, 22, 14], [100, 38, 18, 12],
+      [18, 26, 18, 10], [40, 25, 22, 11], [68, 26, 16, 10], [92, 25, 24, 11],
+      [22, 41, 20, 11], [48, 42, 16, 10], [72, 40, 22, 12], [100, 41, 18, 11],
     ];
     shelfBoxes.forEach(([bx, by, bw, bh], i) => {
       g.appendChild(rect(bx, by, bw, bh, i % 2 ? '#d9b27c' : '#e6c590', INK, 1.1, 1));
@@ -700,7 +761,10 @@ export function drawF1AmenityScene(hit, amenityId, ax, fy, slotW, floorH) {
     g.appendChild(rect(104, 59, 20, 13, '#e6c590', INK, 1.3, 1));
     g.appendChild(l('M114 59v13', '#b57b3b', 1.5));
     g.appendChild(posts('#7d5234', w, h));
-    g.appendChild(thaiLabel(w / 2, 16, 'รับฝากพัสดุ', { size: 12, fill: '#5c4a3d', weight: 800, stroke: CREAM }));
+    // Solid header signboard matching coin_laundry & vending_noodle (compensated y for Thai lower vowel ุ)
+    g.appendChild(rect(22, 6, 104, 20, '#fffdf7', INK, 1.5, 3));
+    g.appendChild(rect(25, 9, 98, 14, '#fffdf7', '#b84a39', 1.1, 2));
+    g.appendChild(thaiLabel(74, 19, 'รับฝากพัสดุ', { size: 12, fill: '#843023', weight: 800 }));
   }
 
   g.appendChild(rect(1, 1, w - 2, h - 2, 'none', INK, 1.8, 2));
