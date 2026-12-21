@@ -35,7 +35,7 @@ export function createTimeController({ speed = 1, elapsedMs = 0 } = {}) {
   }
 
   function getDurationMs() {
-    return WEEK_DURATION_MS[currentSpeed] || WEEK_DURATION_MS[1];
+    return WEEK_DURATION_MS[currentSpeed] || WEEK_DURATION_MS[lastActiveSpeed] || WEEK_DURATION_MS[1];
   }
 
   function setSpeed(nextSpeed) {

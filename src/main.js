@@ -88,6 +88,19 @@ if (typeof window !== 'undefined') {
     getStats: () => layerBaker.getStats(),
     waitForBake: () => redrawCtrl.waitForBake(),
   });
+  window.__nlfhMotion = Object.freeze({
+    getAll: () => actorMotion.getAllActorSnapshots(),
+    get: (id) => actorMotion.getActorSnapshot(id),
+    step: (dtMs, overrides) => state && actorMotion.step(dtMs, state, {
+      running: true,
+      speed: timeCtrl.getSnapshot().speed || 1,
+      timeOfDay: timeCtrl.getSnapshot().timeOfDay,
+      ...(overrides || {}),
+    }),
+    triggerF1Errand: (id, slotIdx) => state && actorMotion.triggerF1Errand?.(id, state, slotIdx),
+    triggerNightSneak: (id) => state && actorMotion.triggerNightSneak?.(id, state),
+    fitCamera: (mode) => fitCamera(mode),
+  });
 }
 
 const uiState = {
@@ -129,18 +142,21 @@ function fitCamera(mode = cameraMode) {
 
   cameraMode = mode === 'fitAll' ? 'fitAll' : 'play';
   if (cameraMode === 'fitAll') {
-    const kx = (rect.width - 12) / bounds.width;
+    const leftMarginW = Math.abs(bounds.minX || -48);
+    const totalSpanW = bounds.width + leftMarginW + 8;
+    const kx = (rect.width - 12) / totalSpanW;
     const ky = (rect.height - 12) / bounds.height;
     cam.k = Math.max(cam.minK, Math.min(1.05, Math.min(kx, ky)));
-    cam.x = (rect.width - bounds.width * cam.k) / 2;
+    cam.x = (rect.width - totalSpanW * cam.k) / 2 + leftMarginW * cam.k;
     cam.y = Math.max(8, rect.height - bounds.height * cam.k - 8);
   } else {
-    // Default play view: show stairwell + ~3.2 slots (~0.71x on 390px) with ~10px left breathing room
-    const leftPadPx = 10;
-    const playSpanW = DIM.core + 3.2 * DIM.slot;
+    // Default play view: show Soi 9 sign + stairwell + ~3.1 slots without clipping left edge
+    const leftPadPx = 8;
+    const soiLeftX = DIM.padX - 34;
+    const playSpanW = (DIM.padX - soiLeftX) + DIM.core + 3.1 * DIM.slot;
     const playK = (rect.width - leftPadPx - 4) / playSpanW;
     cam.k = Math.max(cam.minK, Math.min(1.05, playK));
-    cam.x = -DIM.padX * cam.k + leftPadPx;
+    cam.x = -soiLeftX * cam.k + leftPadPx;
     cam.y = Math.max(8, rect.height - bounds.height * cam.k - 6);
   }
   applyCamera();

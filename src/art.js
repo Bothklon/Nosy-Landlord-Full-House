@@ -7,7 +7,7 @@
  *   3. #actors-layer (L4 LIVE Animated Actors: .paper-actor -> .actor-flip -> .who)
  *   4. #layer-l5     (Bakeable -> #baked-l5: transparent Deep Navy facade, F1..Fn pillar badges,
  *                     handrails, F1 front counters, low room tables, roof & edge props)
- *   5. #layer-live-fx (Live SVG, pointer-events="none": steam .waft, lamp cones, left-hand traffic vehicles)
+ *   5. #layer-live-fx (Live SVG, pointer-events="none": #street-actors-layer, steam .waft, lamp cones)
  *   6. #layer-hits    (Live SVG on top: transparent click targets, .svg-spotlight-ring, .night-clue-badge)
  */
 
@@ -51,6 +51,8 @@ export const DIM = Object.freeze({
   padX: 30,
 });
 
+export const SIDEWALK_OFFSET_Y = 21;
+
 export function getWorldBounds(state) {
   const floorsCount = Math.max(2, state?.floors?.length || 2);
   const floorSlotsMax = Array.isArray(state?.floors)
@@ -60,7 +62,7 @@ export function getWorldBounds(state) {
   const buildingW = DIM.core + maxSlots * DIM.slot;
   const width = buildingW + DIM.padX * 2;
   const height = DIM.roof + floorsCount * DIM.floor + DIM.street + 24;
-  return { width, height, buildingW, floorsCount, maxSlots };
+  return { width, height, buildingW, floorsCount, maxSlots, minX: -48 };
 }
 
 /**
@@ -72,9 +74,9 @@ export function getBuildingBakeBox(state) {
   const bTop = DIM.roofH + 10;
   const buildingH = bounds.floorsCount * DIM.floorH;
   return {
-    x: bX - 66,
+    x: bX - 76,
     y: bTop - DIM.roofH - 12,
-    w: bounds.buildingW + 104,
+    w: bounds.buildingW + 114,
     h: DIM.roofH + buildingH + DIM.streetH + 24,
   };
 }
@@ -225,8 +227,8 @@ export function computeRoomStandingPosition(state, room, memberIndex, memberCoun
 
 export function computeStreetStandingPosition(state, personId, workerIndex = 0, workerCount = 1) {
   const bounds = getWorldBounds(state);
-  // Stand in the center of the sidewalk (0..40 of street band), >= 10px above asphalt road (40..92)
-  const streetBaseY = floorTopY(state, 1) + DIM.floor + 26;
+  // Stand in the center of the cream sidewalk (0..35 of street band), >= 17px above asphalt road (40..92)
+  const streetBaseY = floorTopY(state, 1) + DIM.floor + SIDEWALK_OFFSET_Y;
   const count = Math.max(1, workerCount);
   const idx = Math.max(0, Math.min(workerIndex, count - 1));
   const marginX = DIM.padX + 26;
@@ -309,7 +311,11 @@ export function computeActorWaypoints(state, person, room, memberIndex, toWorkin
   return toWorking ? pathOut : pathOut.slice().reverse();
 }
 
-export function computeStairGlideRoute(state, from, to) {
+export function computeCorridorDelayMs(slotIndex = 0) {
+  return 220 + Math.max(0, Number(slotIndex) || 0) * 180;
+}
+
+export function computeStairGlideRoute(state, from, to, opts = {}) {
   const fromFloor = Number.isFinite(from.floor) ? from.floor : 1;
   const toFloor = Number.isFinite(to.floor) ? to.floor : 1;
   const fromZone = from.zone || (fromFloor === 0 ? 'street' : 'room');
@@ -322,17 +328,20 @@ export function computeStairGlideRoute(state, from, to) {
     ];
   }
 
-  const stairLeftX = DIM.padX + 12;
-  const stairRightX = DIM.padX + 52;
+  const stairLeftX = DIM.padX + 14;
+  const stairRightX = DIM.padX + 50;
   const doorX = DIM.padX + DIM.core / 2;
   const hallX = DIM.padX + DIM.core + 8;
   const f1BaseY = floorBaseY(state, 1);
-  const streetBaseY = floorTopY(state, 1) + DIM.floor + 26;
+  const streetBaseY = Number.isFinite(opts.streetY)
+    ? opts.streetY
+    : (floorTopY(state, 1) + DIM.floor + SIDEWALK_OFFSET_Y);
+  const useCorridorWarp = Boolean(opts.corridorWarp);
 
   const pts = [{ x: from.x, y: from.y, kind: fromZone, floor: fromFloor, zone: fromZone }];
   const push = (x, y, kind, floor, zone) => {
     const prev = pts[pts.length - 1];
-    if (prev && Math.abs(prev.x - x) < 0.2 && Math.abs(prev.y - y) < 0.2) return;
+    if (prev && prev.kind !== 'corridor_warp' && Math.abs(prev.x - x) < 0.2 && Math.abs(prev.y - y) < 0.2) return;
     pts.push({ x, y, kind, floor, zone });
   };
 
@@ -350,10 +359,25 @@ export function computeStairGlideRoute(state, from, to) {
       return pts;
     }
     push(stairLeftX, f1BaseY, 'landing', 1, 'f1');
+  } else if (fromZone === 'stairwell') {
+    // Already inside stairwell shaft
+    curFloor = fromFloor;
   } else {
     const fy = floorBaseY(state, curFloor);
-    push(hallX, fy, 'hallway', curFloor, 'room');
-    push(stairRightX, fy, 'landing', curFloor, 'stairwell');
+    if (useCorridorWarp && Number.isFinite(from.doorX)) {
+      push(from.doorX, fy, 'room_door', curFloor, 'room');
+      pts.push({
+        kind: 'corridor_warp',
+        toX: stairRightX,
+        toY: fy,
+        floor: curFloor,
+        zone: 'stairwell',
+        delayMs: computeCorridorDelayMs(from.slot),
+      });
+    } else {
+      push(hallX, fy, 'hallway', curFloor, 'room');
+      push(stairRightX, fy, 'landing', curFloor, 'stairwell');
+    }
   }
 
   const targetBuildingFloor = toFloor === 0 ? 1 : toFloor;
@@ -382,8 +406,21 @@ export function computeStairGlideRoute(state, from, to) {
     push(to.x, to.y, 'f1', 1, 'f1');
   } else {
     const destY = floorBaseY(state, targetBuildingFloor);
-    push(hallX, destY, 'hallway', targetBuildingFloor, 'room');
-    push(to.x, to.y, 'room', targetBuildingFloor, 'room');
+    if (useCorridorWarp && Number.isFinite(to.doorX)) {
+      push(stairRightX, destY, 'landing', targetBuildingFloor, 'stairwell');
+      pts.push({
+        kind: 'corridor_warp',
+        toX: to.doorX,
+        toY: destY,
+        floor: targetBuildingFloor,
+        zone: 'room',
+        delayMs: computeCorridorDelayMs(to.slot),
+      });
+      push(to.x, to.y, 'room', targetBuildingFloor, 'room');
+    } else {
+      push(hallX, destY, 'hallway', targetBuildingFloor, 'room');
+      push(to.x, to.y, 'room', targetBuildingFloor, 'room');
+    }
   }
 
   return pts;
@@ -395,26 +432,33 @@ export function createDormMotionAdapter() {
       const bounds = getWorldBounds(state);
       const workingRoster = getWorkingRoster(state, timeOfDay);
       const workerCount = Math.max(1, workingRoster.length);
-      const streetBaseY = floorTopY(state, 1) + DIM.floor + 26;
+      const streetTopY = floorTopY(state, 1) + DIM.floor;
+      const streetBaseY = streetTopY + SIDEWALK_OFFSET_Y;
+      const streetThresholdY = streetTopY - 2;
+      const frontDoorX = DIM.padX + DIM.core / 2;
+      const offMapLeftX = DIM.padX - 180;
+      const offMapRightX = DIM.padX + bounds.buildingW + 180;
+      const soiSignX = DIM.padX - 18;
       const sidewalkBounds = {
-        minX: DIM.padX + 22,
-        maxX: bounds.width - DIM.padX - 22,
+        minX: DIM.padX - 24,
+        maxX: bounds.width - DIM.padX + 24,
         y: streetBaseY,
       };
 
       const f1Floor = (state.floors || []).find((f) => f.floor === 1);
-      const f1Y = floorBaseY(state, 1);
-      const ambientTargets = [];
+      const f1Targets = [];
       if (f1Floor && Array.isArray(f1Floor.amenities)) {
         f1Floor.amenities.forEach((aId, slotIdx) => {
           if (!aId) return;
-          // Position behind L5 front counter for noodle/parcel
           const offsetX = aId === 'vending_noodle' ? 106 : aId === 'parcel_desk' ? 58 : DIM.slotW / 2;
-          ambientTargets.push({
+          f1Targets.push({
             id: `F1_${slotIdx}`,
+            amenityId: aId,
+            slotIdx,
+            sidewalkX: slotLeftX(slotIdx) + offsetX,
             x: slotLeftX(slotIdx) + offsetX,
-            y: f1Y,
-            floor: 1,
+            y: streetBaseY,
+            floor: 0,
           });
         });
       }
@@ -429,8 +473,10 @@ export function createDormMotionAdapter() {
         const rw = (roomObj.width || 1) * DIM.slotW;
         const roomY = floorBaseY(state, roomObj.floor);
         const hasBed = Boolean(roomObj.furniture?.bed);
-        const minRoomX = rx + (hasBed && roomObj.width === 1 ? 58 : 24);
+        const minRoomX = rx + (hasBed && roomObj.width === 1 ? 56 : 24);
         const maxRoomX = rx + rw - 28;
+        const doorX = rx + rw - 15;
+        const bedX = rx + (roomObj.width === 1 ? 38 : 44);
 
         hh.memberIds.forEach((pid, idx) => {
           const p = state.persons?.[pid];
@@ -443,26 +489,41 @@ export function createDormMotionAdapter() {
             workerIndex >= 0 ? workerIndex : 0,
             workerCount
           );
+          const laneOffset = (fnv1a(p.id) % 3) - 1; // -1, 0, +1 (strictly within ±2px)
           list.push({
             id: p.id,
             homePos,
             workPos,
             isWorking: isPersonWorkingAt(p, timeOfDay),
+            hasSecretTrait: Boolean(p.secretTrait),
             floor: roomObj.floor,
+            slot: roomObj.slot,
+            roomId: roomObj.id,
+            roomY,
+            doorX,
+            bedPos: { x: bedX, y: roomY },
+            laneOffset,
+            streetY: streetBaseY + laneOffset,
+            streetThresholdY,
+            frontDoorX,
+            offMapLeftX,
+            offMapRightX,
+            soiSignX,
             roomBounds: {
               minX: Math.min(minRoomX, maxRoomX - 4),
               maxX: maxRoomX,
               y: roomY,
             },
-            ambientTargets,
+            ambientTargets: f1Targets,
+            f1Targets,
             sidewalkBounds,
           });
         });
       }
       return list;
     },
-    buildRoute(state, from, to) {
-      return computeStairGlideRoute(state, from, to);
+    buildRoute(state, from, to, opts = {}) {
+      return computeStairGlideRoute(state, from, to, opts);
     },
   };
 }

@@ -1,13 +1,23 @@
 /**
- * Core Living Paper Glide Motion Engine (Generic, Zero .innerHTML, Zero <filter>/blur)
+ * Core Living Paper Glide Motion Engine v0.2.1 (Generic, Zero .innerHTML, Zero <filter>/blur)
  *
  * Manages continuous rAF movement for diorama actors across three separated SVG layers:
- *   1. .paper-actor  -> translate(x y) scale(s)     (owned by actor-motion.js)
+ *   1. .paper-actor  -> translate(x y) scale(s) + opacity + display (owned by actor-motion.js)
  *   2. .actor-flip   -> translate(0 bobY) scale(facing 1) (owned by actor-motion.js)
- *   3. .who          -> CSS keyframe mood idle/bounce/annoyed/quiet (owned by paper-base.css)
+ *   3. .who          -> CSS keyframe mood idle/bounce/annoyed/quiet + .carry-prop-slot
  *
- * Domain-agnostic: receives actor descriptors and waypoint routes via `adapter`.
+ * Features:
+ *   - Back-Corridor Fade/Warp (door <-> stair landing; never clips through neighbor rooms)
+ *   - Staggered Commute Out/In to off-map left/right edges with off_map display:none hiding
+ *   - F1 Errands via sidewalk + 5 Shadowbox temporary carry props
+ *   - Room Idle + Night Sleep Mode + Shady Night Sneak visual clue
+ *   - Door 99/1 threshold layer swap (#actors-layer <-> #street-actors-layer)
+ *   - Strict pause safety (delta === 0 when running === false)
  */
+
+import { setActorCarryProp } from './avatar-base.js';
+
+export const CORRIDOR_FADE_MS = 180;
 
 function defaultPrefersReducedMotion() {
   return typeof window !== 'undefined'
@@ -24,13 +34,16 @@ function defaultRng() {
   };
 }
 
-function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, v));
+function f1ReturnPropFor(amenityId) {
+  if (amenityId === 'vending_noodle') return 'convenience_bag';
+  if (amenityId === 'coin_laundry') return 'laundry_folded';
+  if (amenityId === 'parcel_desk') return 'parcel_box';
+  return null;
 }
 
 export function createActorMotion(worldEl, adapter, opts = {}) {
   const scale = Number.isFinite(opts.scale) ? opts.scale : 0.36;
-  const baseSpeed = Number.isFinite(opts.baseSpeed) ? opts.baseSpeed : 88; // 75..105 SVG px/sec
+  const baseSpeed = Number.isFinite(opts.baseSpeed) ? opts.baseSpeed : 88;
   const maxDtMs = Number.isFinite(opts.maxDtMs) ? opts.maxDtMs : 100;
   const rng = opts.visRng || defaultRng();
   const checkReducedMotion = typeof opts.prefersReducedMotion === 'function'
@@ -40,11 +53,11 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   let rootEl = worldEl;
   const actors = new Map();
   const domCache = new Map();
+  let lastDescs = new Map();
 
   function bindWorld(nextWorldEl) {
     rootEl = nextWorldEl;
     domCache.clear();
-    // Immediately re-apply current transforms so a structural DOM rebuild never warps walking actors
     for (const [id, a] of actors.entries()) {
       applyActorDom(id, a);
     }
@@ -69,63 +82,239 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   function applyActorDom(id, a) {
     const dom = getActorDom(id);
     if (!dom || !dom.outer) return;
-    dom.outer.setAttribute(
-      'transform',
-      `translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) scale(${scale})`
-    );
+
+    // Off-map hiding saves layout/paint work when resident is away at work
+    if (dom.outer.style) {
+      const targetDisplay = a.hidden ? 'none' : '';
+      if (dom.outer.style.display !== targetDisplay) {
+        dom.outer.style.display = targetDisplay;
+      }
+    }
+    dom.outer.setAttribute('data-state', a.state);
     dom.outer.setAttribute('data-working', a.desiredWorking ? '1' : '0');
-    dom.outer.setAttribute('data-moving', a.waypoints.length > 0 ? '1' : '0');
-    if (worldEl && typeof worldEl.querySelector === 'function') {
-      const targetLayer = a.zone === 'street'
-        ? worldEl.querySelector('#street-actors-layer')
-        : worldEl.querySelector('#actors-layer');
+    dom.outer.setAttribute('data-moving', a.waypoints.length > 0 && !a.hidden ? '1' : '0');
+    dom.outer.setAttribute('opacity', a.opacity.toFixed(2));
+
+    if (!a.hidden) {
+      dom.outer.setAttribute(
+        'transform',
+        `translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) scale(${scale})`
+      );
+    }
+
+    // Layer swap strictly at F1 door 99/1 threshold (never mid-stairs; check parentNode first)
+    if (rootEl && typeof rootEl.querySelector === 'function') {
+      const desc = lastDescs.get(id);
+      const thresholdY = desc?.streetThresholdY;
+      const isOutside = Number.isFinite(thresholdY)
+        ? a.y >= thresholdY
+        : a.zone === 'street';
+      const targetLayer = isOutside
+        ? rootEl.querySelector('#street-actors-layer')
+        : rootEl.querySelector('#actors-layer');
       if (targetLayer && dom.outer.parentNode && dom.outer.parentNode !== targetLayer) {
         targetLayer.appendChild(dom.outer);
       }
     }
-    if (dom.flip) {
-      const bobY = a.waypoints.length > 0 ? -Math.abs(Math.sin(a.bobPhase)) * 4.2 : 0;
+
+    if (dom.flip && !a.hidden) {
+      const isWalking = a.waypoints.length > 0
+        && a.waypoints[0].kind !== 'corridor_warp'
+        && a.waypoints[0].kind !== 'wait'
+        && a.waypoints[0].kind !== 'hide_off_map'
+        && !a.corridorPhase;
+      const bobY = isWalking ? -Math.abs(Math.sin(a.bobPhase)) * 4.2 : 0;
       dom.flip.setAttribute(
         'transform',
         `translate(0 ${bobY.toFixed(2)}) scale(${a.facing} 1)`
       );
     }
+
+    setActorCarryProp(dom.outer, a.carryProp);
   }
 
-  function nextRoamDelayMs() {
-    return 4000 + rng.int(0, 6000); // 4..10s
+  function nextRoomIdleDelayMs(timeOfDay) {
+    if (timeOfDay === 'night') return 12000 + rng.int(0, 8000);
+    return 4000 + rng.int(0, 5000); // 4..9s
   }
 
-  function setRoute(a, waypoints, mode = 'commute', speedMul = 1) {
+  function nextErrandDelayMs() {
+    return 6000 + rng.int(0, 8000); // 6..14s
+  }
+
+  function nextSneakDelayMs() {
+    return 8000 + rng.int(0, 8000); // 8..16s
+  }
+
+  function setWaypoints(a, waypoints, stateName, speedMul = 1) {
+    a.corridorPhase = null;
+    a.corridorTimerMs = 0;
+    a.corridorTarget = null;
+    a.waitTimerMs = 0;
+    a.opacity = 1;
     if (!Array.isArray(waypoints) || waypoints.length === 0) {
       a.waypoints = [];
+      a.state = stateName || 'room_idle';
       a.mode = 'idle';
       a.speedMul = 1;
       return;
     }
-    // Skip leading waypoint if actor is already on top of it
     const filtered = [];
     for (let i = 0; i < waypoints.length; i += 1) {
       const wp = waypoints[i];
-      if (i === 0 && Math.hypot(wp.x - a.x, wp.y - a.y) < 1) continue;
+      if (i === 0 && wp.kind !== 'corridor_warp' && wp.kind !== 'wait' && wp.kind !== 'hide_off_map'
+        && Math.hypot(wp.x - a.x, wp.y - a.y) < 1) {
+        continue;
+      }
       filtered.push(wp);
     }
     a.waypoints = filtered;
-    a.mode = filtered.length > 0 ? mode : 'idle';
+    a.state = filtered.length > 0 ? stateName : 'room_idle';
+    a.mode = filtered.length > 0 ? stateName : 'idle';
     a.speedMul = speedMul;
+  }
+
+  function buildCommuteOutRoute(state, a, desc) {
+    const exitX = a.commuteSide === 'left' ? desc.offMapLeftX : desc.offMapRightX;
+    const from = {
+      x: a.x,
+      y: a.y,
+      floor: a.floor,
+      zone: a.zone,
+      doorX: desc.doorX,
+      slot: desc.slot,
+    };
+    const to = {
+      x: exitX,
+      y: desc.streetY,
+      floor: 0,
+      zone: 'street',
+    };
+    const route = adapter.buildRoute(state, from, to, {
+      corridorWarp: true,
+      streetY: desc.streetY,
+    });
+    route.push({ kind: 'hide_off_map' });
+    return route;
+  }
+
+  function buildCommuteInRoute(state, a, desc) {
+    const from = {
+      x: a.x,
+      y: a.y,
+      floor: a.floor,
+      zone: a.zone,
+      doorX: desc.doorX,
+      slot: desc.slot,
+    };
+    const to = {
+      x: desc.homePos.x,
+      y: desc.homePos.y,
+      floor: desc.floor,
+      zone: 'room',
+      doorX: desc.doorX,
+      slot: desc.slot,
+    };
+    return adapter.buildRoute(state, from, to, {
+      corridorWarp: true,
+      streetY: desc.streetY,
+    });
+  }
+
+  function startF1ErrandFor(a, desc, state, forcedSlotIdx = null) {
+    const targets = Array.isArray(desc.f1Targets) ? desc.f1Targets : [];
+    if (targets.length === 0) return false;
+    let target = null;
+    if (forcedSlotIdx !== null && forcedSlotIdx !== undefined) {
+      target = targets.find((t) => t.slotIdx === forcedSlotIdx) || targets[0];
+    } else {
+      target = rng.pick(targets);
+    }
+    if (!target) return false;
+
+    // Carrying laundry basket out when heading to coin_laundry
+    a.carryProp = target.amenityId === 'coin_laundry' ? 'laundry_basket' : null;
+    const returnProp = f1ReturnPropFor(target.amenityId);
+
+    const outRoute = adapter.buildRoute(
+      state,
+      { x: a.x, y: a.y, floor: a.floor, zone: a.zone, doorX: desc.doorX, slot: desc.slot },
+      { x: target.sidewalkX, y: desc.streetY, floor: 0, zone: 'street' },
+      { corridorWarp: true, streetY: desc.streetY }
+    );
+    const backRoute = adapter.buildRoute(
+      state,
+      { x: target.sidewalkX, y: desc.streetY, floor: 0, zone: 'street' },
+      { x: desc.homePos.x, y: desc.homePos.y, floor: desc.floor, zone: 'room', doorX: desc.doorX, slot: desc.slot },
+      { corridorWarp: true, streetY: desc.streetY }
+    );
+
+    const fullRoute = [
+      ...outRoute,
+      {
+        kind: 'wait',
+        durationMs: 1500 + rng.int(0, 1000), // 1.5..2.5s at shop front
+        facing: 1,
+        onCompleteProp: returnProp,
+      },
+      ...backRoute.slice(1),
+      { kind: 'drop_prop' },
+    ];
+
+    setWaypoints(a, fullRoute, 'f1_errand', 0.92);
+    a.errandCooldownMs = nextErrandDelayMs();
+    applyActorDom(a.id, a);
+    return true;
+  }
+
+  function startNightSneakFor(a, desc, state) {
+    const outRoute = adapter.buildRoute(
+      state,
+      { x: a.x, y: a.y, floor: a.floor, zone: a.zone, doorX: desc.doorX, slot: desc.slot },
+      { x: desc.soiSignX, y: desc.streetY, floor: 0, zone: 'street' },
+      { corridorWarp: true, streetY: desc.streetY }
+    );
+    const backRoute = adapter.buildRoute(
+      state,
+      { x: desc.soiSignX, y: desc.streetY, floor: 0, zone: 'street' },
+      { x: desc.homePos.x, y: desc.homePos.y, floor: desc.floor, zone: 'room', doorX: desc.doorX, slot: desc.slot },
+      { corridorWarp: true, streetY: desc.streetY }
+    );
+
+    const fullRoute = [
+      ...outRoute,
+      {
+        kind: 'wait',
+        durationMs: 1500 + rng.int(0, 500), // 1.5..2.0s by Soi 9 sign
+        facing: -1,
+        onCompleteProp: 'shady_bag',
+      },
+      ...backRoute.slice(1),
+      { kind: 'drop_prop' },
+    ];
+
+    setWaypoints(a, fullRoute, 'shady_night_sneak', 0.85);
+    a.sneakCooldownMs = nextSneakDelayMs();
+    applyActorDom(a.id, a);
+    return true;
   }
 
   function syncActors(state, timeOfDay) {
     if (!adapter || typeof adapter.listActors !== 'function') return [];
     const descriptors = adapter.listActors(state, timeOfDay) || [];
     const activeIds = new Set();
+    lastDescs = new Map(descriptors.map((d) => [d.id, d]));
 
-    descriptors.forEach((desc, idx) => {
+    descriptors.forEach((desc) => {
       activeIds.add(desc.id);
       let a = actors.get(desc.id);
 
       if (!a) {
-        // Initial spawn: ALWAYS start inside home room (never warp straight to sidewalk on boot)
+        // Initial spawn: ALWAYS start inside own room (never warp to sidewalk on boot)
+        const commuteSide = rng.chance(0.5) ? 'left' : 'right';
+        const bootStagger = desc.isWorking
+          ? (timeOfDay === 'morning' ? (300 + rng.int(0, 1900)) : (300 + rng.int(0, 2700)))
+          : 0;
         a = {
           id: desc.id,
           x: desc.homePos.x,
@@ -134,48 +323,67 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
           zone: 'room',
           facing: 1,
           bobPhase: 0,
+          opacity: 1,
+          hidden: false,
+          carryProp: null,
           waypoints: [],
+          state: 'room_idle',
           mode: 'idle',
           speedMul: 1,
+          commuteSide,
           desiredWorking: Boolean(desc.isWorking),
-          startDelayMs: desc.isWorking ? Math.min(450, idx * 140) : 0,
-          roamCooldownMs: nextRoamDelayMs(),
-          roamStayMs: 0,
-          visitingAmbient: false,
+          staggerDelayMs: bootStagger,
+          corridorPhase: null,
+          corridorTimerMs: 0,
+          corridorTarget: null,
+          waitTimerMs: 0,
+          roamCooldownMs: nextRoomIdleDelayMs(timeOfDay),
+          errandCooldownMs: nextErrandDelayMs(),
+          sneakCooldownMs: nextSneakDelayMs(),
+          nightSettled: false,
         };
         if (desc.isWorking) {
-          const route = adapter.buildRoute(
-            state,
-            { x: a.x, y: a.y, floor: a.floor, zone: a.zone },
-            { x: desc.workPos.x, y: desc.workPos.y, floor: 0, zone: 'street' }
-          );
-          setRoute(a, route, 'commute', 1);
+          const route = buildCommuteOutRoute(state, a, desc);
+          setWaypoints(a, route, 'commute_out', 1);
         }
         actors.set(desc.id, a);
         applyActorDom(desc.id, a);
         return;
       }
 
-      // Existing actor: detect shift transition (room <-> street)
+      // Existing actor: detect shift transition
       const nextWorking = Boolean(desc.isWorking);
       if (nextWorking !== a.desiredWorking) {
         a.desiredWorking = nextWorking;
-        a.visitingAmbient = false;
-        a.roamStayMs = 0;
-        a.startDelayMs = 0;
-        const target = nextWorking
-          ? { x: desc.workPos.x, y: desc.workPos.y, floor: 0, zone: 'street' }
-          : { x: desc.homePos.x, y: desc.homePos.y, floor: desc.floor, zone: 'room' };
-        const route = adapter.buildRoute(
-          state,
-          { x: a.x, y: a.y, floor: a.floor, zone: a.zone },
-          target
-        );
-        setRoute(a, route, 'commute', 1);
+        a.carryProp = null;
+        a.nightSettled = false;
+        a.staggerDelayMs = 300 + rng.int(0, 2700); // 0.3..3.0s stagger
+
+        if (nextWorking) {
+          a.hidden = false;
+          const route = buildCommuteOutRoute(state, a, desc);
+          setWaypoints(a, route, 'commute_out', 1);
+        } else {
+          // Returning from off_map: spawn at the SAME off-map edge they exited from
+          if (a.state === 'off_map' || a.hidden) {
+            const exitX = a.commuteSide === 'left' ? desc.offMapLeftX : desc.offMapRightX;
+            a.x = exitX;
+            a.y = desc.streetY;
+            a.floor = 0;
+            a.zone = 'street';
+            a.hidden = true; // stays hidden during staggerDelayMs, then unhides when moving
+          }
+          const route = buildCommuteInRoute(state, a, desc);
+          setWaypoints(a, route, 'commute_in', 1);
+        }
+        applyActorDom(desc.id, a);
+      }
+
+      if (timeOfDay !== 'night') {
+        a.nightSettled = false;
       }
     });
 
-    // Clean up departed actors
     for (const id of Array.from(actors.keys())) {
       if (!activeIds.has(id)) {
         actors.delete(id);
@@ -186,64 +394,63 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     return descriptors;
   }
 
-  function pickAmbientActivity(a, desc, state) {
-    // 1. Working on sidewalk -> gentle patrol within sidewalk bounds (never enter asphalt road)
-    if (a.desiredWorking && a.zone === 'street' && desc.sidewalkBounds) {
-      const { minX, maxX, y } = desc.sidewalkBounds;
-      if (maxX - minX > 16) {
-        const span = Math.min(90, maxX - minX);
-        const offset = (rng.next() * 2 - 1) * span;
-        const tx = clamp(a.x + offset, minX, maxX);
-        if (Math.abs(tx - a.x) >= 10) {
-          setRoute(a, [{ x: tx, y, floor: 0, zone: 'street' }], 'roam', 0.55);
+  function anyActorSneaking() {
+    for (const other of actors.values()) {
+      if (other.state === 'shady_night_sneak') return true;
+    }
+    return false;
+  }
+
+  function stepCorridor(a, safeDt, reduced) {
+    const fadeDur = reduced ? 0 : CORRIDOR_FADE_MS;
+    if (a.corridorPhase === 'fade_out') {
+      a.corridorTimerMs -= safeDt;
+      if (fadeDur <= 0 || a.corridorTimerMs <= 0) {
+        a.opacity = 0;
+        a.corridorPhase = 'wait';
+        a.corridorTimerMs = Math.max(0, a.corridorTarget.delayMs || 220);
+      } else {
+        a.opacity = Math.max(0, Math.min(1, a.corridorTimerMs / fadeDur));
+      }
+      return true;
+    }
+    if (a.corridorPhase === 'wait') {
+      a.corridorTimerMs -= safeDt;
+      a.opacity = 0;
+      if (a.corridorTimerMs <= 0) {
+        a.x = a.corridorTarget.toX;
+        a.y = a.corridorTarget.toY;
+        if (Number.isFinite(a.corridorTarget.floor)) a.floor = a.corridorTarget.floor;
+        if (a.corridorTarget.zone) a.zone = a.corridorTarget.zone;
+        if (fadeDur <= 0) {
+          a.opacity = 1;
+          a.corridorPhase = null;
+          a.corridorTarget = null;
+        } else {
+          a.corridorPhase = 'fade_in';
+          a.corridorTimerMs = fadeDur;
         }
       }
-      a.roamCooldownMs = nextRoamDelayMs();
-      return;
+      return true;
     }
-
-    // 2. Currently visiting an F1 amenity -> return upstairs to own room
-    if (a.visitingAmbient) {
-      a.visitingAmbient = false;
-      const route = adapter.buildRoute(
-        state,
-        { x: a.x, y: a.y, floor: a.floor, zone: a.zone },
-        { x: desc.homePos.x, y: desc.homePos.y, floor: desc.floor, zone: 'room' }
-      );
-      setRoute(a, route, 'roam', 0.9);
-      a.roamCooldownMs = nextRoamDelayMs();
-      return;
-    }
-
-    // 3. Idle inside room -> either visit an installed F1 amenity or stroll to another spot in own room
-    const hasAmbient = Array.isArray(desc.ambientTargets) && desc.ambientTargets.length > 0;
-    if (hasAmbient && rng.chance(0.35)) {
-      const target = rng.pick(desc.ambientTargets);
-      const route = adapter.buildRoute(
-        state,
-        { x: a.x, y: a.y, floor: a.floor, zone: a.zone },
-        { x: target.x, y: target.y, floor: target.floor ?? 1, zone: 'f1' }
-      );
-      setRoute(a, route, 'roam', 0.9);
-      a.visitingAmbient = true;
-      a.roamStayMs = 3500 + rng.int(0, 2500);
-      a.roamCooldownMs = nextRoamDelayMs();
-      return;
-    }
-
-    if (desc.roomBounds && desc.roomBounds.maxX - desc.roomBounds.minX > 12) {
-      const { minX, maxX, y } = desc.roomBounds;
-      const tx = minX + rng.next() * (maxX - minX);
-      if (Math.abs(tx - a.x) >= 8) {
-        setRoute(a, [{ x: tx, y, floor: desc.floor, zone: 'room' }], 'roam', 0.72);
+    if (a.corridorPhase === 'fade_in') {
+      a.corridorTimerMs -= safeDt;
+      if (fadeDur <= 0 || a.corridorTimerMs <= 0) {
+        a.opacity = 1;
+        a.corridorPhase = null;
+        a.corridorTarget = null;
+      } else {
+        a.opacity = Math.max(0, Math.min(1, 1 - a.corridorTimerMs / fadeDur));
       }
+      return true;
     }
-    a.roamCooldownMs = nextRoamDelayMs();
+    return false;
   }
 
   function step(dtMs, state, snap = {}) {
     const timeOfDay = snap.timeOfDay || 'morning';
     const descriptors = syncActors(state, timeOfDay);
+    // Strict pause safety: delta === 0 when paused/modal/dragging/hidden
     if (!snap.running || dtMs <= 0) {
       return { movedCount: 0 };
     }
@@ -251,7 +458,6 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     const safeDt = Math.min(dtMs, maxDtMs);
     const dtSec = safeDt / 1000;
     const speedNum = Number(snap.speed) || 1;
-    // Gentle speed scaling so 2x/4x/8x feels lively without visually teleporting
     const speedScale = speedNum >= 8 ? 1.55 : speedNum >= 4 ? 1.35 : speedNum >= 2 ? 1.18 : 1.0;
     const reduced = Boolean(checkReducedMotion());
 
@@ -262,33 +468,91 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       const desc = descById.get(id);
       if (!desc) continue;
 
-      if (a.startDelayMs > 0) {
-        a.startDelayMs = Math.max(0, a.startDelayMs - safeDt);
+      // Off-map actors stay completely idle & hidden until shift change
+      if (a.state === 'off_map' && a.waypoints.length === 0) {
         continue;
       }
 
-      if (a.waypoints.length > 0) {
-        if (reduced) {
-          const last = a.waypoints[a.waypoints.length - 1];
-          const dx = last.x - a.x;
-          if (Math.abs(dx) > 0.5) a.facing = dx >= 0 ? 1 : -1;
-          a.x = last.x;
-          a.y = last.y;
-          if (Number.isFinite(last.floor)) a.floor = last.floor;
-          if (last.zone) a.zone = last.zone;
-          a.waypoints = [];
-          a.bobPhase = 0;
-          a.mode = 'idle';
-          movedCount += 1;
-          applyActorDom(id, a);
-          continue;
-        }
+      if (a.staggerDelayMs > 0) {
+        a.staggerDelayMs = Math.max(0, a.staggerDelayMs - safeDt);
+        continue;
+      }
 
+      // Unhide right when commute_in starts walking in from off-map edge
+      if (a.hidden && a.waypoints.length > 0) {
+        a.hidden = false;
+        applyActorDom(id, a);
+      }
+
+      // Active Back-Corridor Fade/Warp phase
+      if (a.corridorPhase) {
+        stepCorridor(a, safeDt, reduced);
+        movedCount += 1;
+        applyActorDom(id, a);
+        continue;
+      }
+
+      // Active wait step (at F1 shop or Soi 9 sign)
+      if (a.waypoints.length > 0 && a.waypoints[0].kind === 'wait') {
+        const wp = a.waypoints[0];
+        if (wp.facing) a.facing = wp.facing;
+        if (a.waitTimerMs <= 0) {
+          a.waitTimerMs = wp.durationMs || 1500;
+        }
+        a.waitTimerMs -= safeDt;
+        if (a.waitTimerMs <= 0) {
+          if (wp.onCompleteProp !== undefined) {
+            a.carryProp = wp.onCompleteProp;
+          }
+          a.waypoints.shift();
+          a.waitTimerMs = 0;
+        }
+        applyActorDom(id, a);
+        continue;
+      }
+
+      // Active route waypoints
+      if (a.waypoints.length > 0) {
         let remaining = baseSpeed * speedScale * (a.speedMul || 1) * dtSec;
         let stepped = false;
 
         while (remaining > 0 && a.waypoints.length > 0) {
           const wp = a.waypoints[0];
+
+          if (wp.kind === 'corridor_warp') {
+            a.waypoints.shift();
+            a.corridorTarget = wp;
+            a.corridorPhase = reduced ? 'wait' : 'fade_out';
+            a.corridorTimerMs = reduced ? Math.max(0, wp.delayMs || 220) : CORRIDOR_FADE_MS;
+            if (reduced) a.opacity = 0;
+            stepped = true;
+            break;
+          }
+
+          if (wp.kind === 'wait') {
+            a.waitTimerMs = wp.durationMs || 1500;
+            if (wp.facing) a.facing = wp.facing;
+            stepped = true;
+            break;
+          }
+
+          if (wp.kind === 'drop_prop') {
+            a.carryProp = null;
+            a.waypoints.shift();
+            stepped = true;
+            continue;
+          }
+
+          if (wp.kind === 'hide_off_map') {
+            a.waypoints = [];
+            a.state = 'off_map';
+            a.mode = 'off_map';
+            a.hidden = true;
+            a.bobPhase = 0;
+            stepped = true;
+            break;
+          }
+
           const dx = wp.x - a.x;
           const dy = wp.y - a.y;
           const dist = Math.hypot(dx, dy);
@@ -316,27 +580,67 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
 
         if (stepped) {
           movedCount += 1;
-          if (a.waypoints.length > 0) {
+          if (a.waypoints.length > 0 && !a.corridorPhase && a.waypoints[0].kind !== 'wait') {
             a.bobPhase += dtSec * 14 * (a.speedMul || 1);
           } else {
             a.bobPhase = 0;
-            a.mode = 'idle';
+            if (a.waypoints.length === 0 && !a.corridorPhase && a.state !== 'off_map') {
+              a.state = 'room_idle';
+              a.mode = 'idle';
+            }
           }
           applyActorDom(id, a);
         }
         continue;
       }
 
-      // Idle: count down ambient roam stay or cooldown
-      if (a.visitingAmbient && a.roamStayMs > 0) {
-        a.roamStayMs -= safeDt;
-        if (a.roamStayMs <= 0) {
-          pickAmbientActivity(a, desc, state);
+      // Idle inside room: handle Night Sleep, Shady Night Sneak, F1 Errand, and Room Idle
+      if (a.zone === 'room' && !a.desiredWorking) {
+        // 1. Night behavior: shady_night_sneak OR settle near bed
+        if (timeOfDay === 'night') {
+          if (desc.hasSecretTrait) {
+            a.sneakCooldownMs -= safeDt;
+            if (a.sneakCooldownMs <= 0) {
+              if (!anyActorSneaking()) {
+                startNightSneakFor(a, desc, state);
+                continue;
+              }
+              a.sneakCooldownMs = nextSneakDelayMs();
+            }
+          }
+          if (!a.nightSettled && desc.bedPos) {
+            a.nightSettled = true;
+            if (Math.abs(a.x - desc.bedPos.x) >= 6) {
+              setWaypoints(a, [{ x: desc.bedPos.x, y: desc.bedPos.y, floor: desc.floor, zone: 'room', kind: 'room' }], 'room_idle', 0.6);
+              continue;
+            }
+          }
+          continue;
         }
-      } else {
+
+        // 2. Daytime / Evening: F1 Errand every 6..14s if F1 has at least 1 amenity
+        if (Array.isArray(desc.f1Targets) && desc.f1Targets.length > 0) {
+          a.errandCooldownMs -= safeDt;
+          if (a.errandCooldownMs <= 0) {
+            if (rng.chance(0.55)) {
+              startF1ErrandFor(a, desc, state);
+              continue;
+            }
+            a.errandCooldownMs = nextErrandDelayMs();
+          }
+        }
+
+        // 3. Room Idle stroll within own room bounds every 4..9s
         a.roamCooldownMs -= safeDt;
         if (a.roamCooldownMs <= 0) {
-          pickAmbientActivity(a, desc, state);
+          if (desc.roomBounds && desc.roomBounds.maxX - desc.roomBounds.minX > 10) {
+            const { minX, maxX, y } = desc.roomBounds;
+            const tx = minX + rng.next() * (maxX - minX);
+            if (Math.abs(tx - a.x) >= 8) {
+              setWaypoints(a, [{ x: tx, y, floor: desc.floor, zone: 'room', kind: 'room' }], 'room_idle', 0.72);
+            }
+          }
+          a.roamCooldownMs = nextRoomIdleDelayMs(timeOfDay);
         }
       }
     }
@@ -344,9 +648,27 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     return { movedCount };
   }
 
+  function triggerF1Errand(id, state, slotIdx = null) {
+    const a = actors.get(id);
+    const desc = lastDescs.get(id);
+    if (!a || !desc || a.hidden) return false;
+    a.staggerDelayMs = 0;
+    return startF1ErrandFor(a, desc, state, slotIdx);
+  }
+
+  function triggerNightSneak(id, state) {
+    const a = actors.get(id);
+    const desc = lastDescs.get(id);
+    if (!a || !desc || a.hidden) return false;
+    a.staggerDelayMs = 0;
+    return startNightSneakFor(a, desc, state);
+  }
+
   function getActorSnapshot(id) {
     const a = actors.get(id);
     if (!a) return null;
+    const dom = getActorDom(id);
+    const parentLayer = dom?.outer?.parentNode?.getAttribute?.('id') || null;
     return {
       id: a.id,
       x: a.x,
@@ -354,9 +676,17 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       floor: a.floor,
       zone: a.zone,
       facing: a.facing,
+      state: a.corridorPhase ? `corridor_${a.corridorPhase}` : a.state,
       mode: a.mode,
+      opacity: a.opacity,
+      hidden: a.hidden,
+      carryProp: a.carryProp,
+      parentLayer,
+      commuteSide: a.commuteSide,
       desiredWorking: a.desiredWorking,
       remainingWaypoints: a.waypoints.length,
+      corridorRemainingMs: a.corridorTimerMs,
+      staggerRemainingMs: a.staggerDelayMs,
     };
   }
 
@@ -367,12 +697,15 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   function reset() {
     actors.clear();
     domCache.clear();
+    lastDescs.clear();
   }
 
   return {
     bindWorld,
     syncActors,
     step,
+    triggerF1Errand,
+    triggerNightSneak,
     getActorSnapshot,
     getAllActorSnapshots,
     reset,

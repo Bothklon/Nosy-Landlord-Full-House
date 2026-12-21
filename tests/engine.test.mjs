@@ -55,7 +55,13 @@ import {
   inheritLook,
   inheritTraits,
 } from '../src/genetics.js';
-import { createPersonGroup, createBustSvg } from '../src/avatar.js';
+import {
+  createPersonGroup,
+  createBustSvg,
+  CARRY_PROP_KEYS,
+  createCarryPropNode,
+  setActorCarryProp,
+} from '../src/avatar.js';
 import {
   SHADOWBOX_PALETTE,
   paperShape,
@@ -69,6 +75,7 @@ import {
 } from '../src/core/layer-baker.js';
 import {
   DIM,
+  SIDEWALK_OFFSET_Y,
   floorTopY,
   slotLeftX,
   getWorldBounds,
@@ -79,6 +86,7 @@ import {
   computeRoomStandingPosition,
   computeStreetStandingPosition,
   computeActorWaypoints,
+  computeCorridorDelayMs,
   computeStairGlideRoute,
   createDormMotionAdapter,
   renderBuildingWorld,
@@ -95,7 +103,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.0');
+  assert.equal(GAME_VERSION, '0.2.1');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -743,19 +751,21 @@ test('2D Building Grid: starts at 5 slots, expands 5->6->7, supports F1 slot 5+,
   assert.equal(DIM.floor, 104);
   assert.equal(DIM.roof, 86);
   assert.equal(DIM.street, 104);
+  assert.equal(SIDEWALK_OFFSET_Y, 21);
   const streetTopY = floorTopY(s, 1) + DIM.floor;
   const streetPos = computeStreetStandingPosition(s, 'p_sidewalk', 0, 1);
-  assert.ok(streetPos.y >= streetTopY + 26 && streetPos.y <= streetTopY + 28, `street standing y=${streetPos.y} must be centered on sidewalk (streetY+26..28)`);
-  assert.ok((streetTopY + 40) - streetPos.y >= 10, 'sidewalk standing must stay >= 10px above asphalt road');
+  assert.equal(streetPos.y, streetTopY + 21, `street standing y=${streetPos.y} must be centered on sidewalk (streetY+21)`);
+  assert.ok((streetTopY + 40) - streetPos.y >= 6, 'sidewalk standing must stay >= 6px above asphalt road');
   const multiStreet = [0, 1, 2, 3].map((idx) => computeStreetStandingPosition(s, `p_sw_${idx}`, idx, 4));
   for (const mp of multiStreet) {
-    assert.ok(mp.y <= streetTopY + 29, 'multi-worker sidewalk standing must stay <= streetY + 29');
-    assert.ok((streetTopY + 40) - mp.y >= 10, 'multi-worker sidewalk standing must stay >= 10px above asphalt');
+    assert.ok(mp.y >= streetTopY + 19 && mp.y <= streetTopY + 23, 'multi-worker sidewalk standing must stay within streetY+21 ±2px');
+    assert.ok((streetTopY + 40) - mp.y >= 6, 'multi-worker sidewalk standing must stay >= 6px above asphalt');
   }
   const adapter = createDormMotionAdapter();
   const actors = adapter.listActors(s, 'morning');
   for (const a of actors) {
-    assert.ok(a.sidewalkBounds.y <= streetTopY + 29, 'ambient roaming sidewalkBounds.y must stay <= streetY + 29');
+    assert.ok(a.sidewalkBounds.y <= streetTopY + 23, 'ambient roaming sidewalkBounds.y must stay <= streetY + 23');
+    assert.ok(Math.abs(a.laneOffset) <= 2, 'laneOffset must stay within ±2px');
   }
 });
 
@@ -988,14 +998,16 @@ test('Phase C: actor-motion initial spawn stays in room, flips scaleX by dx, pau
     assert.equal(snap0.zone, 'room');
     assert.ok(Math.abs(snap0.x - homePos.x) < 0.1 && Math.abs(snap0.y - homePos.y) < 0.1, 'morning worker must spawn in room on frame 0');
 
-    // 2. Step while running -> walks left toward hallway/stairs => facing === -1 (scaleX(-1))
-    motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
-    motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
+    // 2. Advance past boot stagger -> walks RIGHT toward room door (facing === 1) to enter back corridor
+    for (let i = 0; i < 30; i += 1) {
+      motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
+      if (motion.getActorSnapshot(pid).x !== snap0.x) break;
+    }
     const snapWalk = motion.getActorSnapshot(pid);
-    assert.ok(snapWalk.x < snap0.x, 'worker should move left toward stairwell');
-    assert.equal(snapWalk.facing, -1, 'walking left (dx < 0) must set facing = -1');
+    assert.ok(snapWalk.x > snap0.x, 'worker should move right toward own room door before corridor warp');
+    assert.equal(snapWalk.facing, 1, 'walking right toward door (dx > 0) must set facing = 1');
     const flipNode = world.querySelector(`.paper-actor[data-person-id="${pid}"]`).querySelector('.actor-flip');
-    assert.ok(flipNode.attrs.transform.includes('scale(-1 1)'), 'actor-flip transform must apply scale(-1 1)');
+    assert.ok(flipNode.attrs.transform.includes('scale(1 1)'), 'actor-flip transform must apply scale(1 1)');
 
     // 3. When running === false -> delta === 0 (frozen in place)
     motion.step(100, s, { running: false, speed: 1, timeOfDay: 'morning' });
@@ -1007,12 +1019,15 @@ test('Phase C: actor-motion initial spawn stays in room, flips scaleX by dx, pau
     // 4. Resume running === true -> continues smoothly from exact paused coordinates
     motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
     const snapResumed = motion.getActorSnapshot(pid);
-    assert.ok(snapResumed.x < snapPaused.x, 'must continue moving from exact paused position');
+    assert.ok(snapResumed.x > snapPaused.x, 'must continue moving from exact paused position');
 
-    // 5. Switch to evening (off shift) -> turns right (facing === 1) heading back to room
-    motion.step(100, s, { running: true, speed: 1, timeOfDay: 'evening' });
+    // 5. Switch to evening (off shift) -> turns left (facing === -1) heading back to room standing spot
+    for (let i = 0; i < 35; i += 1) {
+      motion.step(100, s, { running: true, speed: 1, timeOfDay: 'evening' });
+      if (motion.getActorSnapshot(pid).facing === -1) break;
+    }
     const snapBack = motion.getActorSnapshot(pid);
-    assert.equal(snapBack.facing, 1, 'walking right back to room (dx > 0) must set facing = 1');
+    assert.equal(snapBack.facing, -1, 'walking left back to room center (dx < 0) must set facing = -1');
   } finally {
     globalThis.document = prevDoc;
   }
@@ -1353,6 +1368,297 @@ test('v0.2.0: every genetics.js trait renders cleanly in lineless createPersonGr
         assert.ok(createBustSvg({ acc, prop }, 'main', true));
       }
     }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v0.2.1: zero street vehicles in rendered scene and CSS, and zero "Heat" in Thai UI strings', () => {
+  let s = createInitialState(995);
+  s.cleanCash = 80000;
+  s = buildStairs(s, 2).state;
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+      insertBefore(child, ref) {
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+      },
+      querySelectorAll() { return []; },
+    };
+  }
+  function findAll(node, pred, acc = []) {
+    if (pred(node)) acc.push(node);
+    for (const c of node.children || []) findAll(c, pred, acc);
+    return acc;
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const world = makeMockNode('g');
+    renderBuildingWorld(world, s, { timeOfDay: 'morning' });
+    const vehicles = findAll(world, (n) => (n.attrs.class || '').includes('fx-vehicle'));
+    assert.equal(vehicles.length, 0, 'rendered world must contain zero .fx-vehicle elements');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  const baseCss = readFileSync(resolve(rootDir, 'src/core/paper-base.css'), 'utf8');
+  const paperCss = readFileSync(resolve(rootDir, 'src/paper.css'), 'utf8');
+  assert.equal(baseCss.includes('fx-vehicle') || baseCss.includes('fxVehicle'), false, 'paper-base.css must not define .fx-vehicle');
+  assert.equal(paperCss.includes('fx-vehicle') || paperCss.includes('fxVehicle'), false, 'paper.css must not define .fx-vehicle');
+
+  const uiJs = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  assert.equal(/\bHeat\b/.test(uiJs), false, 'src/ui.js must replace all "Heat" with "เพ่งเล็ง"');
+});
+
+test('v0.2.1: 5 Shadowbox carry props render cleanly & setActorCarryProp attaches/clears without innerHTML', () => {
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      parentNode: null,
+      textContent: '',
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) {
+        if (child.parentNode && typeof child.parentNode.removeChild === 'function') {
+          child.parentNode.removeChild(child);
+        }
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) {
+          this.children.splice(idx, 1);
+          child.parentNode = null;
+        }
+      },
+      querySelector(sel) {
+        const stack = [...this.children];
+        while (stack.length > 0) {
+          const n = stack.shift();
+          if (sel === '.carry-prop-slot' && n.attrs.class === 'carry-prop-slot') return n;
+          if (n.children) stack.push(...n.children);
+        }
+        return null;
+      },
+    };
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    assert.deepEqual([...CARRY_PROP_KEYS], [
+      'convenience_bag',
+      'laundry_basket',
+      'laundry_folded',
+      'parcel_box',
+      'shady_bag',
+    ]);
+
+    const personG = createPersonGroup({}, 'main', false);
+    const slot = personG.querySelector('.carry-prop-slot');
+    assert.ok(slot, 'createPersonGroup must include .carry-prop-slot');
+    assert.equal(slot.attrs.transform, 'translate(62 114)');
+
+    for (const key of CARRY_PROP_KEYS) {
+      const node = createCarryPropNode(key);
+      assert.ok(node && node.children.length >= 3, `carry prop ${key} must render multi-layer Shadowbox shapes`);
+      assert.equal(setActorCarryProp(personG, key), true);
+      assert.equal(slot.getAttribute('data-carry-prop'), key);
+      assert.equal(slot.children.length, 1);
+      // Calling again with same key is a no-op
+      assert.equal(setActorCarryProp(personG, key), false);
+    }
+
+    assert.equal(setActorCarryProp(personG, null), true);
+    assert.equal(slot.getAttribute('data-carry-prop'), '');
+    assert.equal(slot.children.length, 0);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v0.2.1: back-corridor warp from slot=3, door 99/1 layer swap, off_map hide/return, and pause freeze', () => {
+  let s = createInitialState(996);
+  s.cleanCash = 90000;
+  s = buildStairs(s, 2).state;
+  const rFar = buildRoom(s, 2, 3, 1); // far room slot=3
+  s = rFar.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, rFar.roomId);
+  s = acc.state;
+  const pid = acc.personId;
+  s.persons[pid].shift = 'morning';
+  s.persons[pid].age = 27;
+  s.persons[pid].jobId = 'office_clerk';
+
+  assert.equal(computeCorridorDelayMs(3), 220 + 3 * 180);
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      parentNode: null,
+      textContent: '',
+      isConnected: true,
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) {
+        if (child.parentNode && typeof child.parentNode.removeChild === 'function') {
+          child.parentNode.removeChild(child);
+        }
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        if (child.parentNode && typeof child.parentNode.removeChild === 'function') {
+          child.parentNode.removeChild(child);
+        }
+        child.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) {
+          this.children.splice(idx, 1);
+          child.parentNode = null;
+        }
+      },
+      querySelector(sel) {
+        const stack = [...this.children];
+        while (stack.length > 0) {
+          const n = stack.shift();
+          if (sel === '#actors-layer' && n.attrs.id === 'actors-layer') return n;
+          if (sel === '#street-actors-layer' && n.attrs.id === 'street-actors-layer') return n;
+          if (sel === '.actor-flip' && n.attrs.class === 'actor-flip') return n;
+          if (sel === '.carry-prop-slot' && n.attrs.class === 'carry-prop-slot') return n;
+          if (sel.startsWith('.paper-actor[data-person-id="')) {
+            const id = sel.slice('.paper-actor[data-person-id="'.length, -2);
+            if (n.attrs.class === 'paper-actor' && n.attrs['data-person-id'] === id) return n;
+          }
+          if (n.children) stack.push(...n.children);
+        }
+        return null;
+      },
+      querySelectorAll() { return []; },
+    };
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const world = makeMockNode('g');
+    renderBuildingWorld(world, s, { timeOfDay: 'morning' });
+    const motion = createActorMotion(world, createDormMotionAdapter(), {
+      visRng: createVisualRng(996),
+      prefersReducedMotion: () => false,
+    });
+    motion.bindWorld(world);
+    motion.syncActors(s, 'morning');
+
+    const neighborRoomMinX = slotLeftX(0) + 10;
+    const neighborRoomMaxX = slotLeftX(2) + DIM.slotW - 10;
+    const streetThresholdY = floorTopY(s, 1) + DIM.floor - 2;
+
+    let sawCorridorZeroOpacity = false;
+    let pausedCorridorChecked = false;
+    let sawMidStairsInActorsLayer = false;
+    let sawStreetLayerAfterDoor = false;
+    let sawOffMap = false;
+
+    for (let i = 0; i < 320; i += 1) {
+      motion.step(100, s, { running: true, speed: 1, timeOfDay: 'morning' });
+      const snap = motion.getActorSnapshot(pid);
+
+      // Must NEVER appear visible inside neighbor rooms (slots 0..2) on floor 2
+      if (snap.floor === 2 && snap.opacity > 0.05) {
+        assert.equal(
+          snap.x >= neighborRoomMinX && snap.x <= neighborRoomMaxX,
+          false,
+          `actor must not walk visibly through neighbor room at x=${snap.x}`
+        );
+      }
+
+      if (snap.state === 'corridor_wait') {
+        assert.equal(snap.opacity, 0);
+        sawCorridorZeroOpacity = true;
+        if (!pausedCorridorChecked) {
+          pausedCorridorChecked = true;
+          const beforeMs = snap.corridorRemainingMs;
+          motion.step(100, s, { running: false, speed: 1, timeOfDay: 'morning' });
+          motion.step(100, s, { running: false, speed: 1, timeOfDay: 'morning' });
+          const afterPause = motion.getActorSnapshot(pid);
+          assert.equal(afterPause.corridorRemainingMs, beforeMs, 'corridorDelay must freeze when running===false');
+          assert.equal(afterPause.x, snap.x);
+          assert.equal(afterPause.y, snap.y);
+        }
+      }
+
+      if (snap.zone === 'stairwell' && snap.y < streetThresholdY) {
+        assert.equal(snap.parentLayer, 'actors-layer', 'actor on stairs must remain in #actors-layer behind L5 handrail');
+        sawMidStairsInActorsLayer = true;
+      }
+
+      if (snap.y >= streetThresholdY && !snap.hidden) {
+        assert.equal(snap.parentLayer, 'street-actors-layer', 'actor past door 99/1 threshold must swap to #street-actors-layer');
+        sawStreetLayerAfterDoor = true;
+      }
+
+      if (snap.state === 'off_map') {
+        sawOffMap = true;
+        const actorNode = world.querySelector(`.paper-actor[data-person-id="${pid}"]`);
+        assert.equal(actorNode.style.display, 'none', 'off_map actor must be display:none');
+        break;
+      }
+    }
+
+    assert.equal(sawCorridorZeroOpacity, true, 'must enter corridor_wait with opacity=0');
+    assert.equal(pausedCorridorChecked, true, 'must verify pause freezes corridorDelay');
+    assert.equal(sawMidStairsInActorsLayer, true, 'must stay in #actors-layer while on stairs');
+    assert.equal(sawStreetLayerAfterDoor, true, 'must swap to #street-actors-layer past door 99/1');
+    assert.equal(sawOffMap, true, 'must reach off_map and hide display:none');
+
+    // Switch to evening -> commute_in returns from off_map back to own room!
+    let returnedHome = false;
+    for (let i = 0; i < 360; i += 1) {
+      motion.step(100, s, { running: true, speed: 1, timeOfDay: 'evening' });
+      const snap = motion.getActorSnapshot(pid);
+      if (snap.zone === 'room' && snap.state === 'room_idle' && !snap.hidden) {
+        assert.equal(snap.parentLayer, 'actors-layer');
+        returnedHome = true;
+        break;
+      }
+    }
+    assert.equal(returnedHome, true, 'commute_in must bring off_map worker back into own room');
   } finally {
     globalThis.document = prevDoc;
   }

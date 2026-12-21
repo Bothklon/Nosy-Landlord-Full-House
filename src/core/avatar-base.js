@@ -7,8 +7,16 @@
  * - Preserves Paper Glide standing baseline & child foot alignment: translate(10 34) scale(0.8) => y = 170
  */
 
-import { el, f, l, circle, CREAM } from './scene-kit.js';
-import { SHADOWBOX_PALETTE, shadeHex } from './shadowbox-kit.js';
+import { el, f, l, circle, R, CREAM } from './scene-kit.js';
+import { SHADOWBOX_PALETTE, RR, paperShape, shadeHex } from './shadowbox-kit.js';
+
+export const CARRY_PROP_KEYS = Object.freeze([
+  'convenience_bag',
+  'laundry_basket',
+  'laundry_folded',
+  'parcel_box',
+  'shady_bag',
+]);
 
 export const AVATAR_SKIN_PALETTES = Object.freeze([
   ['#f7d9c4', '#e3b89c'],
@@ -319,10 +327,98 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false) {
   return root;
 }
 
+/**
+ * Shadowbox Lineless Temporary Carry Props (5 types, zero <filter>, zero .innerHTML)
+ * Rendered inside <g class="carry-prop-slot" transform="translate(62 114)"> inside .who
+ * so they bob with .who and flip automatically with .actor-flip!
+ */
+export function createCarryPropNode(propKey) {
+  if (!propKey || !CARRY_PROP_KEYS.includes(propKey)) return null;
+  const g = el('g', { class: `carry-prop carry-prop-${propKey}`, 'data-carry-prop-node': propKey });
+
+  if (propKey === 'convenience_bag') {
+    // White convenience store bag with red/green stripes + snacks peeking out top
+    g.appendChild(paperShape(RR(4, -2, 24, 30, 3), '#FFFDF7', { shadow: 1, thickness: 1.4, thickColor: '#E4DAC8' }));
+    g.appendChild(f(R(5, 8, 22, 4), SHADOWBOX_PALETTE.coral));
+    g.appendChild(f(R(5, 14, 22, 3.5), SHADOWBOX_PALETTE.tealMid));
+    // Peeking snacks / drink bottle at mouth of bag
+    g.appendChild(paperShape(RR(7, -10, 8, 10, 1.5), SHADOWBOX_PALETTE.mustard, { shadow: 0, rim: false }));
+    g.appendChild(paperShape(RR(17, -12, 7, 12, 1.5), SHADOWBOX_PALETTE.peach, { shadow: 0, rim: false }));
+    // Bag handles looping up to right hand
+    g.appendChild(l('M9 -2Q11 -11 14 -2M18 -2Q20 -11 23 -2', '#FFFDF7', 2.8));
+    g.appendChild(l('M9 -2Q11 -11 14 -2M18 -2Q20 -11 23 -2', '#D9CFBA', 1.1));
+  } else if (propKey === 'laundry_basket') {
+    // Terracotta laundry basket overflowing with mixed clothes (outbound to laundry)
+    g.appendChild(paperShape('M2 0h28l-4 24H6z', '#D96B43', { shadow: 1, thickness: 1.6, thickColor: '#A84726' }));
+    g.appendChild(f(R(0, -2, 32, 4), '#B54D2B'));
+    g.appendChild(l('M9 6h14M10 12h12M11 18h10', '#FFF5DC', 1.4, { opacity: 0.55 }));
+    // Fluffy mound of laundry peeking above rim
+    g.appendChild(paperShape('M4 -2q6-11 12-4 7-8 12 4z', '#FFFDF7', { shadow: 0, rim: false }));
+    g.appendChild(paperShape('M10 -3q5-8 11-2 4-4 7 2z', '#8EC5CC', { shadow: 0, rim: false }));
+    g.appendChild(paperShape('M15 -2q4-5 8 0z', SHADOWBOX_PALETTE.mustard, { shadow: 0, rim: false }));
+  } else if (propKey === 'laundry_folded') {
+    // Terracotta basket with neat folded pastel stacks (returning from laundry)
+    g.appendChild(paperShape('M2 2h28l-4 22H6z', '#D96B43', { shadow: 1, thickness: 1.6, thickColor: '#A84726' }));
+    g.appendChild(f(R(0, 0, 32, 3.5), '#B54D2B'));
+    g.appendChild(l('M9 8h14M10 14h12', '#FFF5DC', 1.4, { opacity: 0.5 }));
+    // Neat pastel folded stack
+    g.appendChild(paperShape(RR(5, -5, 22, 5.5, 1.5), '#BFE5DF', { shadow: 0, rim: true }));
+    g.appendChild(paperShape(RR(6, -10.5, 20, 5.5, 1.5), '#F8D6DC', { shadow: 0, rim: true }));
+    g.appendChild(paperShape(RR(7, -15.5, 18, 5, 1.5), '#FFF3C4', { shadow: 0, rim: true }));
+  } else if (propKey === 'parcel_box') {
+    // Kraft cardboard parcel box with packing tape & white shipping label
+    g.appendChild(paperShape(RR(2, -4, 28, 26, 2), '#D9B27C', { shadow: 1, thickness: 1.8, thickColor: '#B58952' }));
+    g.appendChild(f(R(2, -4, 28, 6), '#E6C590'));
+    g.appendChild(f(R(13.5, -4, 5, 26), '#9E6B35', { opacity: 0.78 }));
+    g.appendChild(f(R(2, 6, 28, 3.5), '#9E6B35', { opacity: 0.45 }));
+    g.appendChild(el('rect', { x: 5, y: 11, width: 7, height: 6, rx: 1, fill: '#FFFDF7' }));
+    g.appendChild(l('M6.5 13h4M6.5 15h3', '#526575', 0.9));
+  } else if (propKey === 'shady_bag') {
+    // Dark navy-purple mysterious paper pouch for night sneak visual clue
+    g.appendChild(paperShape('M5 -4h22l2 28H3z', '#2D1F42', { shadow: 2, thickness: 1.6, thickColor: '#191026' }));
+    g.appendChild(f('M5 -4h22l-2 7H7z', '#4A2E6B'));
+    g.appendChild(f(R(11, 1, 10, 4.5), SHADOWBOX_PALETTE.mustard, { opacity: 0.9 }));
+    g.appendChild(l('M10 -4q6-8 12 0', '#4A2E6B', 2.4));
+  }
+
+  return g;
+}
+
+/**
+ * Attaches or removes a temporary carry prop on an actor's .carry-prop-slot
+ * without rebuilding the actor DOM or using .innerHTML.
+ */
+export function setActorCarryProp(actorEl, propKey = null) {
+  if (!actorEl || typeof actorEl.querySelector !== 'function') return false;
+  const normalized = propKey && CARRY_PROP_KEYS.includes(propKey) ? propKey : '';
+  const slot = actorEl.querySelector('.carry-prop-slot');
+  if (!slot) return false;
+  if (slot.getAttribute('data-carry-prop') === normalized) {
+    return false;
+  }
+  while (slot.firstChild) {
+    slot.removeChild(slot.firstChild);
+  }
+  slot.setAttribute('data-carry-prop', normalized);
+  if (typeof actorEl.setAttribute === 'function') {
+    actorEl.setAttribute('data-carry-prop', normalized);
+  }
+  if (normalized) {
+    const node = createCarryPropNode(normalized);
+    if (node) slot.appendChild(node);
+  }
+  return true;
+}
+
 /** Full-body 100x170 lineless paper-cut character group (origin at feet 50,170) */
 export function createPersonGroup(look, mood = 'main', isChild = false) {
   const wrap = el('g', { transform: 'translate(-50 -170)' });
   wrap.appendChild(buildCharacterLayers(look, mood, isChild));
+  wrap.appendChild(el('g', {
+    class: 'carry-prop-slot',
+    transform: 'translate(62 114)',
+    'data-carry-prop': '',
+  }));
   return wrap;
 }
 

@@ -56,7 +56,7 @@ export const TUTORIAL_STEPS = Object.freeze([
   {
     id: 'explain_hud',
     title: 'ขั้น 5/6: สองกระเป๋า & ความเสี่ยง',
-    body: 'เงินสะอาดจ่ายของไม่เพิ่มเสี่ยง ส่วนซองสายเทาได้ไวแต่เพิ่ม Heat และเสี่ยงโดนเพจแฉ',
+    body: 'เงินสะอาดจ่ายของไม่เพิ่มเสี่ยง ส่วนซองสายเทาได้ไวแต่เพิ่ม เพ่งเล็ง และเสี่ยงโดนเพจแฉ',
     pos: 'bottom',
     hasNextBtn: true,
   },
@@ -282,13 +282,13 @@ function buildWalletToggle(uiState) {
       class: `btn-sage ${uiState.payWallet === 'clean' ? 'active' : ''}`,
       'data-act': 'setWallet',
       'data-wallet': 'clean',
-    }, 'จ่ายเงินสะอาด (Heat +0)'),
+    }, 'จ่ายเงินสะอาด (เพ่งเล็ง +0)'),
     h('button', {
       type: 'button',
       class: `btn-shady ${uiState.payWallet === 'dirty' ? 'active' : ''}`,
       'data-act': 'setWallet',
       'data-wallet': 'dirty',
-    }, 'จ่ายซองเทา (Heat +)')
+    }, 'จ่ายซองเทา (เพ่งเล็ง +)')
   );
   return wrap;
 }
@@ -465,7 +465,13 @@ export function renderSheet(sheetEl, state, uiState) {
     } else {
       const tier = data.catalog.ROOM_TIERS[String(room.level)];
       const hh = room.householdId ? state.households[room.householdId] : null;
-      titleEl.textContent = `ชั้น ${room.floor} · ${tier.label} (ค่าเช่า ${getRoomRent(state, room.id).toLocaleString()}/ด.)`;
+      titleEl.textContent = `ชั้น ${room.floor} · ห้อง Lv.${room.level}`;
+      const rentBar = h('div', { class: 'tag-row' });
+      rentBar.append(
+        h('span', { class: 'tag' }, tier.label),
+        h('span', { class: 'tag', 'data-role': 'room-rent' }, `ค่าเช่า ${getRoomRent(state, room.id).toLocaleString()}/ด.`)
+      );
+      body.appendChild(rentBar);
       body.appendChild(buildWalletToggle(uiState));
 
       if (hh) {
@@ -511,9 +517,9 @@ export function renderSheet(sheetEl, state, uiState) {
           const shadyBox = h('div', { class: 'card-item' });
           shadyBox.appendChild(h('span', { class: 'card-title' }, 'จับโป๊ะสายเทาได้แล้ว เลือกทางจัดการ'));
           shadyBox.append(
-            h('button', { type: 'button', class: 'btn-shady', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'extort' }, 'เรียกเก็บซองปิดปาก (+1,200 เทา, Heat+)'),
-            h('button', { type: 'button', class: 'btn-primary', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'evict' }, 'เชิญออกทันที (Heat -6%)'),
-            h('button', { type: 'button', class: 'btn-sage', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'report' }, 'แจ้งสายตรวจ (+1,000, Heat -14%)')
+            h('button', { type: 'button', class: 'btn-shady', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'extort' }, 'เรียกเก็บซองปิดปาก (+1,200 เทา, เพ่งเล็ง+)'),
+            h('button', { type: 'button', class: 'btn-primary', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'evict' }, 'เชิญออกทันที (เพ่งเล็ง -6%)'),
+            h('button', { type: 'button', class: 'btn-sage', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'report' }, 'แจ้งสายตรวจ (+1,000, เพ่งเล็ง -14%)')
           );
           occCard.appendChild(shadyBox);
         } else if (revealedShady && hh.shadyDealActive) {

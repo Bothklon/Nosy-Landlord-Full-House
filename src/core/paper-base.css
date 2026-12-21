@@ -85,16 +85,6 @@
   to { transform: translateX(var(--go, 1200px)); }
 }
 
-/* Slow passing street vehicles */
-.fx-vehicle {
-  animation: fxVehicle var(--t, 28s) linear var(--d, 0s) infinite;
-}
-
-@keyframes fxVehicle {
-  from { transform: translateX(var(--from, -220px)); }
-  to { transform: translateX(var(--to, 1180px)); }
-}
-
 /* Pause all decorative/actor SVG animations while panning/zooming or when a modal dialog is open */
 #stage.moving *,
 #app:has(~ dialog[open]) #stage * {
@@ -106,8 +96,7 @@
   .waft,
   .neon,
   .zz,
-  .fx-cloud,
-  .fx-vehicle {
+  .fx-cloud {
     animation: none !important;
   }
 }

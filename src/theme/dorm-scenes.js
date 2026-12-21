@@ -4,7 +4,7 @@
  * - Uses src/core/shadowbox-kit.js lineless paperShape() + Multi-Step Cast Shadows
  * - Cleanly splits geometry into L1 (Sky/Far/Street), L2-L3 (Cavities + Back Furniture),
  *   L5 (Deep Navy Perforated Facade, Handrails, F1 Counters, Tables, Roof, Edge Props),
- *   and Live FX (Steam, Lamp Cones, Thai Left-Hand Traffic Vehicles).
+ *   and Live FX (Sidewalk actors, Steam, Lamp Cones).
  */
 
 import {
@@ -43,7 +43,17 @@ export function applyShadowboxTod(rootEl, timeOfDay = 'morning') {
     } else if (kind === 'cavity-unbuilt') {
       node.setAttribute('fill', isNight ? P.unbuiltNight : (isEvening ? '#DECBB8' : '#EFE7D6'));
     } else if (kind === 'shutter-body') {
-      node.setAttribute('fill', isNight ? '#33445C' : (isEvening ? '#C2B7AE' : '#C8D4D2'));
+      node.setAttribute('fill', isNight ? '#26344A' : (isEvening ? '#C2B7AE' : '#C8D4D2'));
+    } else if (kind === 'vacant-card') {
+      node.setAttribute('fill', isNight ? '#1F2D42' : P.creamCore);
+    } else if (kind === 'vacant-card-border') {
+      node.setAttribute('stroke', isNight ? '#4A6382' : P.coral);
+    } else if (kind === 'vacant-card-text') {
+      node.setAttribute('fill', isNight ? '#C8D6E6' : P.coralDark);
+    } else if (kind === 'vacant-tab') {
+      node.setAttribute('fill', isNight ? '#26344A' : P.paperWhite);
+    } else if (kind === 'vacant-tab-text') {
+      node.setAttribute('fill', isNight ? '#B8C9DC' : P.navyDeep);
     } else if (kind === 'unbuilt-text') {
       node.setAttribute('fill', isNight ? '#A8BCD4' : (node.getAttribute('data-day-fill') || P.tealDark));
     } else if (kind === 'unbuilt-stroke') {
@@ -252,8 +262,8 @@ export function buildStreetLayer(bounds, streetY, streetH, bX = 30) {
 
 /**
  * Live FX Layer (#layer-live-fx, pointer-events: none):
+ * - Sidewalk foreground actor container (#street-actors-layer)
  * - Street lamp night cones (.lamp-cone)
- * - Slow passing Thai vehicles (Thai left-hand traffic: Songthaew left on upper lane, Taxi right on lower lane)
  * - Animated steam wisps (.waft) for F1 laundry & noodle shops
  */
 export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTopY) {
@@ -288,54 +298,6 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
       }
     });
   }
-
-  // 3. Slow passing Thai vehicles (Thai Left-Hand Traffic)
-  const travelFrom = -240;
-  const travelTo = bounds.width + 240;
-
-  // Songthaew (coral-cream pickup minibus) on upper lane moving LEFT (facing left)
-  const songthaew = el('g', {
-    class: 'fx-vehicle',
-    'data-lane': 'upper-left',
-    style: `--from:${travelTo}px;--to:${travelFrom}px;--t:32s;--d:-6s`,
-  });
-  const stBody = el('g', { transform: `translate(66 ${streetY + 56}) scale(-1 1)` });
-  [
-    el('ellipse', { cx: 32, cy: 6, rx: 32, ry: 4, fill: P.shadowDeep, opacity: 0.28 }),
-    paperShape('M4-18h38v18H4z', P.coral, { shadow: 1, rim: true }),
-    f('M6-15h34v6H6z', P.paperWhite),
-    paperShape('M42-16h16l6 8v8H42z', P.coralDark, { shadow: 1, rim: false }),
-    f('M45-13h11l4 6H45z', '#CDE6EA'),
-    f('M60-5h4v4h-4z', '#FFE08A'),
-    circle(16, 2, 6, P.navyDeep),
-    circle(16, 2, 2.5, '#D9CFBA'),
-    circle(50, 2, 6, P.navyDeep),
-    circle(50, 2, 2.5, '#D9CFBA'),
-  ].forEach((n) => stBody.appendChild(n));
-  songthaew.appendChild(stBody);
-  fx.appendChild(songthaew);
-
-  // Bangkok Green-Yellow Taxi on lower lane moving RIGHT (facing right)
-  const taxi = el('g', {
-    class: 'fx-vehicle',
-    'data-lane': 'lower-right',
-    style: `--from:${travelFrom}px;--to:${travelTo}px;--t:27s;--d:-18s`,
-  });
-  const txBody = at(0, streetY + 83, 1, [
-    el('ellipse', { cx: 28, cy: 5, rx: 28, ry: 4, fill: P.shadowDeep, opacity: 0.28 }),
-    paperShape('M2-10h52v11H2z', P.leafDark, { shadow: 1, rim: true }),
-    paperShape('M10-18h28l8 8H4z', P.mustard, { shadow: 1, rim: true }),
-    f('M14-15h10v6H14zM26-15h11l5 6H26z', '#CDE6EA'),
-    el('rect', { x: 21, y: -22, width: 10, height: 4, rx: 1, fill: P.paperWhite }),
-    f('M50-8h4v4h-4z', '#FFE08A'),
-    f('M2-8h3v4H2z', P.coral),
-    circle(14, 2, 5.5, P.navyDeep),
-    circle(14, 2, 2.2, '#D9CFBA'),
-    circle(43, 2, 5.5, P.navyDeep),
-    circle(43, 2, 2.2, '#D9CFBA'),
-  ]);
-  taxi.appendChild(txBody);
-  fx.appendChild(taxi);
 
   return fx;
 }
@@ -442,17 +404,21 @@ export function buildRoofLayer(bX, bTop, buildingW) {
 export function buildOuterEdgeProps(bX, bRight, streetY) {
   const g = el('g', { class: 'layer-edge-props' });
 
-  // Left: Thai Soi 9 sign on steel pole planted into sidewalk (clear of building pillar)
-  const soiX = bX - 18;
-  g.appendChild(paperShape(R(soiX - 2, streetY - 22, 4, 42), '#526575', { shadow: 1, rim: false }));
-  g.appendChild(paperShape(RR(soiX - 20, streetY - 34, 40, 19, 3), P.tealDark, { shadow: 2, rim: true, rimColor: P.rimFrame }));
-  g.appendChild(thaiLabel(soiX, streetY - 20.5, 'ซอย 9', { size: 12, fill: P.paperWhite, weight: 800 }));
+  // Left: Thai Soi 9 sign on steel pole tucked close to left wall (never clipped on left edge)
+  const soiX = bX - 14;
+  const soiG = el('g', { class: 'sign-soi9', 'data-sign': 'soi9' });
+  soiG.appendChild(paperShape(R(soiX - 2, streetY - 22, 4, 42), '#526575', { shadow: 1, rim: false }));
+  soiG.appendChild(paperShape(RR(soiX - 19, streetY - 34, 38, 19, 3), P.tealDark, { shadow: 2, rim: true, rimColor: P.rimFrame }));
+  soiG.appendChild(thaiLabel(soiX, streetY - 20.5, 'ซอย 9', { size: 12, fill: P.paperWhite, weight: 800 }));
+  g.appendChild(soiG);
 
   // Left: Bus stop sign further left
-  const busX = bX - 48;
-  g.appendChild(paperShape(R(busX - 2, streetY - 30, 4, 44), '#526575', { shadow: 1, rim: false }));
-  g.appendChild(paperShape(RR(busX - 17, streetY - 46, 34, 21, 3), P.tealMid, { shadow: 2, thickness: 1.2 }));
-  g.appendChild(thaiLabel(busX, streetY - 31.5, 'BUS', { size: 12, fill: P.paperWhite, weight: 800 }));
+  const busX = bX - 54;
+  const busG = el('g', { class: 'sign-bus', 'data-sign': 'bus' });
+  busG.appendChild(paperShape(R(busX - 2, streetY - 30, 4, 44), '#526575', { shadow: 1, rim: false }));
+  busG.appendChild(paperShape(RR(busX - 17, streetY - 46, 34, 21, 3), P.tealMid, { shadow: 2, thickness: 1.2 }));
+  busG.appendChild(thaiLabel(busX, streetY - 31.5, 'BUS', { size: 12, fill: P.paperWhite, weight: 800 }));
+  g.appendChild(busG);
 
   // Right: Vertical rain downspout + sidewalk terracotta planter anchored to bRight
   g.appendChild(paperShape(R(bRight + 3, streetY - 98, 4.5, 98), '#526575', { shadow: 1, rim: true, rimColor: '#8CA3B0', rimOpacity: 0.45 }));
@@ -775,7 +741,7 @@ export function drawVacantRoomScene(parent, rx, ry, rw, rh) {
     g.appendChild(el('rect', { x: 10, y: sy + 1.8, width: rw - 20, height: 1, fill: P.paperWhite, opacity: 0.35 }));
   }
 
-  // Tilted -3 deg Shadowbox card "ว่างให้เช่า" (high contrast in both day & night)
+  // Tilted -3 deg Shadowbox card "ว่างให้เช่า" (dims cleanly to muted navy at night, still legible)
   const cx = rw / 2;
   const cy = rh / 2 + 7;
   const signW = Math.min(108, rw - 24);
@@ -784,6 +750,7 @@ export function drawVacantRoomScene(parent, rx, ry, rw, rh) {
     shadow: 2,
     thickness: 2,
     thickColor: P.peach,
+    mainAttrs: { 'data-sb-tod': 'vacant-card' },
   }));
   signG.appendChild(el('rect', {
     x: cx - signW / 2 + 4,
@@ -794,8 +761,11 @@ export function drawVacantRoomScene(parent, rx, ry, rw, rh) {
     fill: 'none',
     stroke: P.coral,
     'stroke-width': 1.4,
+    'data-sb-tod': 'vacant-card-border',
   }));
-  signG.appendChild(thaiLabel(cx, cy + 5, 'ว่างให้เช่า', { size: 15, fill: P.coralDark, weight: 800 }));
+  const vacTxt = thaiLabel(cx, cy + 5, 'ว่างให้เช่า', { size: 15, fill: P.coralDark, weight: 800 });
+  vacTxt.setAttribute('data-sb-tod', 'vacant-card-text');
+  signG.appendChild(vacTxt);
   g.appendChild(signG);
 
   appendCavityShading(g, 0, 0, rw, rh);
@@ -803,7 +773,7 @@ export function drawVacantRoomScene(parent, rx, ry, rw, rh) {
 }
 
 /**
- * L5: Vacant room solid cream top tab "Lv.x · ว่าง"
+ * L5: Vacant room solid cream top tab "Lv.x · ว่าง" (dims to muted navy at night)
  */
 export function drawVacantRoomOverlayL5(parent, rx, ry, rw, roomLevel) {
   const tabW = Math.min(rw - 16, 86);
@@ -813,13 +783,16 @@ export function drawVacantRoomOverlayL5(parent, rx, ry, rw, roomLevel) {
     shadow: 1,
     thickness: 1.4,
     thickColor: '#D6C6AE',
+    mainAttrs: { 'data-sb-tod': 'vacant-tab' },
   }));
-  parent.appendChild(thaiLabel(rx + rw / 2, tabY + 13.5, `Lv.${roomLevel} · ว่าง`, {
+  const tabLbl = thaiLabel(rx + rw / 2, tabY + 13.5, `Lv.${roomLevel} · ว่าง`, {
     size: 12,
     fill: P.navyDeep,
     weight: 800,
     className: 'room-header-label',
-  }));
+  });
+  tabLbl.setAttribute('data-sb-tod', 'vacant-tab-text');
+  parent.appendChild(tabLbl);
 }
 
 function pickRoomTone(roomId) {
