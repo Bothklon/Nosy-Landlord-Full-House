@@ -1,13 +1,13 @@
 /**
- * Nosy Landlord: Full House — Core Pure JS Engine v0.1.1 (Zero DOM / Zero window)
- * Single Source of Truth for FURN_SLOTS, versions, building, dual-wallet, secret traits,
- * risk penalties (police raids & page exposes), and decoupled lifecycle (4 weeks = 1 age year).
+ * Nosy Landlord: Full House — Core Pure JS Engine v0.2.2 (Zero DOM / Zero window)
+ * Single Source of Truth for FURN_SLOTS, unified cash wallet (state.cash + bribePool),
+ * 3-layer realistic traits, interview system, dorm rules, risk penalties, and decoupled lifecycle.
  */
 
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.1';
+export const GAME_VERSION = '0.2.2';
 export const SAVE_VERSION = 1;
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
@@ -48,6 +48,7 @@ const DEFAULT_DATA = {
   },
   traits: { traits: [], secretTraits: [] },
   arcs: { bubbleTtlMs: 8000, bubbles: [], arcs: [] },
+  interviews: { firstImpressions: { default: 'แต่งตัวเรียบร้อย ยืนรอคุยรายละเอียดสัญญาอย่างใจเย็น' }, topics: [], responses: {} },
   whatsNew: { version: GAME_VERSION, highlights: [] },
 };
 
@@ -59,6 +60,7 @@ export function initGameData(loaded) {
     catalog: loaded.catalog || DEFAULT_DATA.catalog,
     traits: loaded.traits || DEFAULT_DATA.traits,
     arcs: loaded.arcs || DEFAULT_DATA.arcs,
+    interviews: loaded.interviews || DEFAULT_DATA.interviews,
     whatsNew: loaded.whatsNew || DEFAULT_DATA.whatsNew,
   };
   return activeData;
@@ -97,36 +99,48 @@ export function hasAnyNaN(obj) {
   return false;
 }
 
-export function getDirtySpendHeat(cost) {
-  const c = Math.max(0, safeNum(cost, 0));
-  if (c <= 0) return 0;
-  return Math.min(6, Math.max(1, Math.round(c / 4500)));
+export function getTraitMeta(traitId) {
+  return (activeData.traits?.traits || []).find((t) => t.id === traitId) || null;
 }
 
-function spendFromWallet(next, cost, wallet = 'clean', { applyDirtyHeat = true, allowFallback = false } = {}) {
-  const c = Math.max(0, safeNum(cost, 0));
-  if (c <= 0) return { ok: true, walletUsed: wallet === 'dirty' ? 'dirty' : 'clean', heatAdded: 0 };
+export function getSecretTraitMeta(secretId) {
+  return (activeData.traits?.secretTraits || []).find((s) => s.id === secretId) || null;
+}
 
-  let use = wallet === 'dirty' ? 'dirty' : 'clean';
-  if (use === 'clean' && next.cleanCash < c) {
-    if (allowFallback && next.dirtyCash >= c) use = 'dirty';
-    else return { ok: false, error: 'INSUFFICIENT_CLEAN_CASH' };
-  } else if (use === 'dirty' && next.dirtyCash < c) {
-    if (allowFallback && next.cleanCash >= c) use = 'clean';
-    else return { ok: false, error: 'INSUFFICIENT_DIRTY_CASH' };
-  }
+export function isShadySecret(secretId) {
+  if (!secretId) return false;
+  const meta = getSecretTraitMeta(secretId);
+  return meta ? meta.kind === 'shady' : false;
+}
 
-  let heatAdded = 0;
-  if (use === 'clean') {
-    next.cleanCash = Math.round(next.cleanCash - c);
-  } else {
-    next.dirtyCash = Math.round(next.dirtyCash - c);
-    if (applyDirtyHeat) {
-      heatAdded = getDirtySpendHeat(c);
-      next.heat = clamp(next.heat + heatAdded, 0, 100);
-    }
+export function isRuleBreakerSecret(secretId) {
+  if (!secretId) return false;
+  const meta = getSecretTraitMeta(secretId);
+  return meta ? meta.kind === 'rule_breaker' : false;
+}
+
+export function getMoveInPropForPerson(person) {
+  if (!person) return null;
+  if (person.secretTrait === 'secret_pet') return 'pet_cage_covered';
+  if (isShadySecret(person.secretTrait) || person.secretTrait === 'secret_hoarder') return 'black_tape_box';
+  const tr = Array.isArray(person.traits) ? person.traits : [];
+  if (tr.includes('noisy')) return 'big_speaker';
+  if (tr.includes('home_cook')) return 'cooking_pot';
+  return null;
+}
+
+export function hasLandlordSense(state) {
+  return safeNum(state?.stats?.shadyReveals, 0) + safeNum(state?.stats?.bubblesResolved, 0) >= 4;
+}
+
+export function spendCash(next, cost) {
+  const c = Math.max(0, Math.round(safeNum(cost, 0)));
+  if (c <= 0) return { ok: true };
+  if (safeNum(next.cash, 0) < c) {
+    return { ok: false, error: 'INSUFFICIENT_CASH' };
   }
-  return { ok: true, walletUsed: use, heatAdded };
+  next.cash = Math.round(next.cash - c);
+  return { ok: true };
 }
 
 function nextId(state, prefix) {
@@ -153,15 +167,23 @@ export function createInitialState(seed = 20261221) {
     hrRngState: hr.getState(),
     seq: 10,
     week: 1,
-    cleanCash: 12000,
-    dirtyCash: 0,
+    cash: 12000,
+    bribePool: 0,
+    monthlyBribeIncome: 0,
+    monthlyF1Income: 0,
+    monthlyFineIncome: 0,
     heat: 0,
     pageRisk: 0,
     ratingPenaltyWeeks: 0,
     buildingWidth: baseW,
+    dormRules: {
+      allowPets: false,
+      quietHours: false,
+      strictScreen: false,
+    },
     floors: [
-      { floor: 1, kind: 'hub', hasStairs: true, hasElevator: false, wing: false, slots: baseW, amenities: Array(baseW).fill(null) },
-      { floor: 2, kind: 'residential', hasStairs: false, hasElevator: false, wing: false, slots: baseW },
+      { floor: 1, kind: 'hub', hasStairs: true, hasElevator: false, slots: baseW, amenities: Array(baseW).fill(null) },
+      { floor: 2, kind: 'residential', hasStairs: false, hasElevator: false, slots: baseW },
     ],
     rooms: {},
     households: {},
@@ -173,10 +195,12 @@ export function createInitialState(seed = 20261221) {
     recentBubbles: [],
     pendingEvent: null,
     lastMonthlyReport: null,
+    chatNotices: [],
     logs: [],
     stats: {
       totalRentCollected: 0,
-      totalDirtyCollected: 0,
+      totalBribeCollected: 0,
+      totalFinesCollected: 0,
       marriages: 0,
       births: 0,
       age20Stayed: 0,
@@ -196,6 +220,41 @@ export function createInitialState(seed = 20261221) {
 
 function pushLog(state, text, kind = 'info') {
   state.logs = [{ week: state.week, kind, text: String(text || '') }, ...(state.logs || [])].slice(0, 40);
+}
+
+function pushChatNotice(state, kind, text) {
+  const entry = {
+    id: nextId(state, 'msg'),
+    week: state.week,
+    kind: String(kind || 'info'),
+    text: String(text || ''),
+    read: false,
+  };
+  state.chatNotices = [entry, ...(state.chatNotices || [])].slice(0, 30);
+}
+
+export function markChatNoticesRead(state) {
+  const next = cloneState(state);
+  next.chatNotices = (next.chatNotices || []).map((m) => ({ ...m, read: true }));
+  return { ok: true, state: next };
+}
+
+export function setDormRule(state, ruleKey, value) {
+  if (!['allowPets', 'quietHours', 'strictScreen'].includes(ruleKey)) {
+    return { ok: false, error: 'INVALID_RULE', state };
+  }
+  const next = cloneState(state);
+  if (!next.dormRules || typeof next.dormRules !== 'object') {
+    next.dormRules = { allowPets: false, quietHours: false, strictScreen: false };
+  }
+  next.dormRules[ruleKey] = Boolean(value);
+  const labels = {
+    allowPets: 'อนุญาตสัตว์เลี้ยง',
+    quietHours: 'งดเสียงหลัง 4 ทุ่ม',
+    strictScreen: 'ตรวจประวัติเข้ม',
+  };
+  pushLog(next, `ปรับกฎหอพัก "${labels[ruleKey]}" → ${next.dormRules[ruleKey] ? 'เปิดใช้' : 'ปิด'}`, 'info');
+  return { ok: true, state: next };
 }
 
 export function getFloorObj(state, floorNum) {
@@ -265,10 +324,10 @@ export function canPlaceRoom(state, floorNum, slot, level = 1) {
   return { ok: true, tier };
 }
 
-export function buildFloor(state, wallet = 'clean') {
+export function buildFloor(state) {
   const next = cloneState(state);
   const cost = getFloorUnlockCost(next);
-  const pay = spendFromWallet(next, cost, wallet);
+  const pay = spendCash(next, cost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
   const nextFloorNum = next.floors.length + 1;
@@ -279,17 +338,16 @@ export function buildFloor(state, wallet = 'clean') {
     kind: 'residential',
     hasStairs: false,
     hasElevator: false,
-    wing: false,
     slots: width,
   });
   pushLog(next, `ต่อเติมชั้น ${nextFloorNum} สำเร็จ ต้องสร้างบันไดก่อนวางห้อง`, 'build');
-  return { ok: true, state: next, floor: nextFloorNum, cost, heatAdded: pay.heatAdded };
+  return { ok: true, state: next, floor: nextFloorNum, cost };
 }
 
-export function expandBuildingWidth(state, wallet = 'clean') {
+export function expandBuildingWidth(state) {
   const next = cloneState(state);
   const cost = getSideExpandCost(next);
-  const pay = spendFromWallet(next, cost, wallet);
+  const pay = spendCash(next, cost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
   const nextW = getBuildingWidth(next) + 1;
@@ -302,10 +360,10 @@ export function expandBuildingWidth(state, wallet = 'clean') {
     }
   }
   pushLog(next, `ขยายตึกด้านข้างเป็น ${nextW} ช่อง/ชั้น ทุกชั้นเรียบร้อย`, 'build');
-  return { ok: true, state: next, buildingWidth: nextW, cost, heatAdded: pay.heatAdded };
+  return { ok: true, state: next, buildingWidth: nextW, cost };
 }
 
-export function buildStairs(state, floorNum, wallet = 'clean') {
+export function buildStairs(state, floorNum) {
   const next = cloneState(state);
   const floorObj = getFloorObj(next, floorNum);
   if (!floorObj || floorObj.kind !== 'residential') return { ok: false, error: 'INVALID_FLOOR', state };
@@ -316,15 +374,15 @@ export function buildStairs(state, floorNum, wallet = 'clean') {
   }
 
   const cost = getStairCost(floorNum);
-  const pay = spendFromWallet(next, cost, wallet);
+  const pay = spendCash(next, cost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
   floorObj.hasStairs = true;
   pushLog(next, `สร้างบันไดเชื่อมชั้น ${floorNum} แล้ว พร้อมวางห้องพัก`, 'build');
-  return { ok: true, state: next, cost, heatAdded: pay.heatAdded };
+  return { ok: true, state: next, cost };
 }
 
-export function buildF1Amenity(state, slotIndex, amenityId, wallet = 'clean') {
+export function buildF1Amenity(state, slotIndex, amenityId) {
   const next = cloneState(state);
   const f1 = getFloorObj(next, 1);
   const cap = f1 ? getFloorCapacity(f1, next) : 0;
@@ -335,20 +393,35 @@ export function buildF1Amenity(state, slotIndex, amenityId, wallet = 'clean') {
   const item = (activeData.catalog.F1_AMENITIES || []).find((a) => a.id === amenityId);
   if (!item) return { ok: false, error: 'UNKNOWN_AMENITY', state };
 
-  const pay = spendFromWallet(next, item.cost, wallet);
+  const pay = spendCash(next, item.cost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
   f1.amenities[slotIndex] = item.id;
   pushLog(next, `ติดตั้ง ${item.name} ที่ชั้น 1 ช่อง ${slotIndex + 1}`, 'build');
-  return { ok: true, state: next, amenity: item, heatAdded: pay.heatAdded };
+  return { ok: true, state: next, amenity: item };
 }
 
-export function buildRoom(state, floorNum, slot, level = 1, wallet = 'clean') {
+export function demolishF1Amenity(state, slotIndex) {
+  const next = cloneState(state);
+  const f1 = getFloorObj(next, 1);
+  const cap = f1 ? getFloorCapacity(f1, next) : 0;
+  if (!f1 || slotIndex < 0 || slotIndex >= cap) return { ok: false, error: 'INVALID_F1_SLOT', state };
+  const currentId = f1.amenities?.[slotIndex];
+  if (!currentId) return { ok: false, error: 'F1_SLOT_EMPTY', state };
+  const item = (activeData.catalog.F1_AMENITIES || []).find((a) => a.id === currentId);
+  const refund = Math.round(safeNum(item?.cost, 0) * 0.5);
+  f1.amenities[slotIndex] = null;
+  next.cash = Math.round(next.cash + refund);
+  pushLog(next, `รื้อ ${item?.name || currentId} ชั้น 1 ช่อง ${slotIndex + 1} (คืนเงิน ${refund.toLocaleString()})`, 'build');
+  return { ok: true, state: next, refund, removedId: currentId };
+}
+
+export function buildRoom(state, floorNum, slot, level = 1) {
   const next = cloneState(state);
   const check = canPlaceRoom(next, floorNum, slot, level);
   if (!check.ok) return { ok: false, error: check.error, state };
 
-  const pay = spendFromWallet(next, check.tier.buildCost, wallet);
+  const pay = spendCash(next, check.tier.buildCost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
   const roomId = nextId(next, 'rm');
@@ -362,13 +435,17 @@ export function buildRoom(state, floorNum, slot, level = 1, wallet = 'clean') {
     furniture: makeEmptyFurniture(),
     lastClueWeek: 0,
     lastInspectedWeek: 0,
+    wearScore: 0,
   };
   pushLog(next, `สร้าง ${check.tier.label} ชั้น ${floorNum} ช่อง ${slot + 1} แล้ว`, 'build');
   ensureApplicantsForVacancy(next);
-  return { ok: true, state: next, roomId, cost: check.tier.buildCost, heatAdded: pay.heatAdded };
+  return { ok: true, state: next, roomId, cost: check.tier.buildCost };
 }
 
-export function upgradeRoom(state, roomId, wallet = 'clean') {
+/**
+ * Upgrade room Lv.1 -> Lv.2 -> Lv.3: tries expanding right first, then left if right is blocked.
+ */
+export function upgradeRoom(state, roomId) {
   const next = cloneState(state);
   const room = next.rooms[roomId];
   if (!room) return { ok: false, error: 'ROOM_NOT_FOUND', state };
@@ -377,30 +454,53 @@ export function upgradeRoom(state, roomId, wallet = 'clean') {
   if (!tier) return { ok: false, error: 'MAX_ROOM_LEVEL', state };
 
   const floorObj = getFloorObj(next, room.floor);
-  const cap = getFloorCapacity(floorObj);
-  if (room.slot + tier.width > cap) return { ok: false, error: 'OUT_OF_SLOTS', state };
+  const cap = getFloorCapacity(floorObj, next);
   const occupied = getOccupiedSlots(next, room.floor, roomId);
-  for (let i = 0; i < tier.width; i += 1) {
-    if (occupied.has(room.slot + i)) return { ok: false, error: 'ADJACENT_SLOT_OCCUPIED', state };
+  const needed = tier.width - room.width;
+
+  const canFitAt = (startSlot) => {
+    if (startSlot < 0 || startSlot + tier.width > cap) return false;
+    for (let i = 0; i < tier.width; i += 1) {
+      if (occupied.has(startSlot + i)) return false;
+    }
+    return true;
+  };
+
+  let targetSlot = null;
+  if (canFitAt(room.slot)) {
+    targetSlot = room.slot;
+  } else if (canFitAt(room.slot - needed)) {
+    targetSlot = room.slot - needed;
   }
 
-  const pay = spendFromWallet(next, tier.upgradeCost, wallet);
+  if (targetSlot === null) {
+    return { ok: false, error: 'ADJACENT_SLOT_OCCUPIED', state };
+  }
+
+  const pay = spendCash(next, tier.upgradeCost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
+  room.slot = targetSlot;
   room.level = tier.level;
   room.width = tier.width;
   pushLog(next, `ขยายห้องชั้น ${room.floor} เป็น ${tier.label} (จุ ${tier.maxOccupants} คน)`, 'build');
-  return { ok: true, state: next, room, cost: tier.upgradeCost, heatAdded: pay.heatAdded };
+  return { ok: true, state: next, room, cost: tier.upgradeCost };
 }
 
-function revealRoomShadyResidents(state, room) {
+function revealRoomSecretsAndTraits(state, room, revealAllNormal = false) {
   if (!room?.householdId) return [];
   const hh = state.households[room.householdId];
   if (!hh) return [];
   const revealed = [];
   for (const pid of hh.memberIds) {
     const p = state.persons[pid];
-    if (p && p.status === 'active' && p.secretTrait && !p.hiddenRevealed) {
+    if (!p || p.status !== 'active') continue;
+    if (revealAllNormal) {
+      const set = new Set(Array.isArray(p.revealedTraits) ? p.revealedTraits : []);
+      for (const t of p.traits || []) set.add(t);
+      p.revealedTraits = Array.from(set);
+    }
+    if (p.secretTrait && !p.hiddenRevealed) {
       p.hiddenRevealed = true;
       state.stats.shadyReveals = safeNum(state.stats.shadyReveals, 0) + 1;
       revealed.push(p);
@@ -409,7 +509,7 @@ function revealRoomShadyResidents(state, room) {
   return revealed;
 }
 
-export function buyFurniture(state, roomId, furnId, wallet = 'clean') {
+export function buyFurniture(state, roomId, furnId) {
   const next = cloneState(state);
   const room = next.rooms[roomId];
   if (!room) return { ok: false, error: 'ROOM_NOT_FOUND', state };
@@ -417,7 +517,7 @@ export function buyFurniture(state, roomId, furnId, wallet = 'clean') {
   if (!item || !FURN_SLOTS.includes(item.slot)) return { ok: false, error: 'UNKNOWN_FURNITURE', state };
   if (room.furniture[item.slot] === item.id) return { ok: false, error: 'ALREADY_INSTALLED', state };
 
-  const pay = spendFromWallet(next, item.cost, wallet);
+  const pay = spendCash(next, item.cost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
   room.furniture[item.slot] = item.id;
@@ -425,16 +525,18 @@ export function buyFurniture(state, roomId, furnId, wallet = 'clean') {
 
   let revealed = [];
   if (item.id === 'sec_cctv') {
-    revealed = revealRoomShadyResidents(next, room);
+    revealed = revealRoomSecretsAndTraits(next, room, false);
     if (revealed.length > 0) {
-      pushLog(next, `กล้อง CCTV จับภาพผิดปกติในห้องชั้น ${room.floor} ได้แล้ว!`, 'event');
+      const msg = `กล้อง CCTV จับภาพผิดปกติในห้องชั้น ${room.floor} ได้แล้ว!`;
+      pushLog(next, msg, 'event');
+      pushChatNotice(next, 'reveal', msg);
     }
   }
-  return { ok: true, state: next, item, heatAdded: pay.heatAdded, revealedCount: revealed.length };
+  return { ok: true, state: next, item, revealedCount: revealed.length };
 }
 
 /**
- * Player action: Knock & inspect room (1x per week per room) to uncover hidden secret traits.
+ * Player action: Knock & inspect room (1x per week per room) to uncover hidden traits/secrets.
  */
 export function inspectRoom(state, roomId) {
   const next = cloneState(state);
@@ -448,12 +550,24 @@ export function inspectRoom(state, roomId) {
   if (!hh) return { ok: false, error: 'ROOM_EMPTY', state };
   room.lastInspectedWeek = next.week;
 
-  const hiddenShady = hh.memberIds
+  // Reveal at least 1 unrevealed normal trait on inspect
+  for (const pid of hh.memberIds) {
+    const p = next.persons[pid];
+    if (!p || p.status !== 'active') continue;
+    const rev = new Set(Array.isArray(p.revealedTraits) ? p.revealedTraits : []);
+    const hiddenNormal = (p.traits || []).find((t) => !rev.has(t));
+    if (hiddenNormal) {
+      rev.add(hiddenNormal);
+      p.revealedTraits = Array.from(rev);
+    }
+  }
+
+  const hiddenSecrets = hh.memberIds
     .map((pid) => next.persons[pid])
     .filter((p) => p && p.status === 'active' && p.secretTrait && !p.hiddenRevealed);
 
-  if (hiddenShady.length === 0) {
-    pushLog(next, `เคาะตรวจห้องชั้น ${room.floor} แล้ว ไม่พบสิ่งผิดปกติ`, 'info');
+  if (hiddenSecrets.length === 0) {
+    pushLog(next, `เคาะตรวจห้องชั้น ${room.floor} แล้ว ไม่พบสิ่งผิดปกติเพิ่มเติม`, 'info');
     return { ok: true, state: next, found: false };
   }
 
@@ -465,8 +579,11 @@ export function inspectRoom(state, roomId) {
   next.rngState = rand.getState();
 
   if (caught) {
-    const revealed = revealRoomShadyResidents(next, room);
-    pushLog(next, `จับโป๊ะห้องชั้น ${room.floor} สำเร็จ! พบพฤติกรรมสายเทา`, 'event');
+    const revealed = revealRoomSecretsAndTraits(next, room, true);
+    const firstSecret = getSecretTraitMeta(revealed[0]?.secretTrait);
+    const msg = `จับโป๊ะห้องชั้น ${room.floor} สำเร็จ! พบพฤติกรรม "${firstSecret?.name || 'แอบซ่อน'}"`;
+    pushLog(next, msg, 'event');
+    pushChatNotice(next, 'reveal', msg);
     return { ok: true, state: next, found: true, revealedIds: revealed.map((p) => p.id) };
   }
 
@@ -478,8 +595,44 @@ export function inspectRoom(state, roomId) {
   return { ok: true, state: next, found: false };
 }
 
+export function hasBindingEvidence(state, roomId) {
+  const room = state.rooms?.[roomId];
+  if (!room?.householdId) return false;
+  const hh = state.households?.[room.householdId];
+  if (!hh) return false;
+  return hh.memberIds.some((pid) => {
+    const p = state.persons?.[pid];
+    return p && p.status === 'active' && Array.isArray(p.interviewNotes) && p.interviewNotes.length > 0 && p.secretTrait && p.hiddenRevealed;
+  });
+}
+
 /**
- * Player decision after revealing a shady resident: 'extort' | 'evict' | 'report'
+ * Cancel active bribe deal on a room with 4-week lockout before re-extorting.
+ */
+export function cancelShadyDeal(state, roomId) {
+  const next = cloneState(state);
+  const room = next.rooms[roomId];
+  if (!room || !room.householdId) return { ok: false, error: 'ROOM_EMPTY', state };
+  const hh = next.households[room.householdId];
+  if (!hh || !hh.shadyDealActive) return { ok: false, error: 'NO_ACTIVE_DEAL', state };
+
+  hh.shadyDealActive = false;
+  hh.shadyDecision = 'stopped';
+  hh.shadyDealCooldownUntil = next.week + 4;
+  for (const pid of hh.memberIds) {
+    const p = next.persons[pid];
+    if (p && p.status === 'active') p.mood = clamp(p.mood - 12, 0, 100);
+  }
+  next.pageRisk = clamp(next.pageRisk + 4, 0, 100);
+  const msg = `ยุติรับสินบนห้องชั้น ${room.floor} (อารมณ์ -12%, เพจแฉ +4%)`;
+  pushLog(next, msg, 'event');
+  pushChatNotice(next, 'info', msg);
+  return { ok: true, state: next };
+}
+
+/**
+ * Player decision after revealing a shady or rule-breaker resident:
+ * 'extort' | 'evict' | 'report' | 'fine' | 'evict_breach'
  */
 export function decideShadyResident(state, roomId, action) {
   const next = cloneState(state);
@@ -488,39 +641,84 @@ export function decideShadyResident(state, roomId, action) {
   const hh = next.households[room.householdId];
   if (!hh) return { ok: false, error: 'ROOM_EMPTY', state };
 
-  const revealedShady = hh.memberIds
+  const revealedSecret = hh.memberIds
     .map((pid) => next.persons[pid])
     .find((p) => p && p.status === 'active' && p.secretTrait && p.hiddenRevealed);
-  if (!revealedShady) return { ok: false, error: 'SHADY_NOT_REVEALED', state };
+  if (!revealedSecret) return { ok: false, error: 'SHADY_NOT_REVEALED', state };
+
+  const secretMeta = getSecretTraitMeta(revealedSecret.secretTrait);
+  const isShady = secretMeta?.kind === 'shady';
+  const hasEvidence = hasBindingEvidence(next, roomId);
+  const stubbornBonus = hh.memberIds.some((pid) => (next.persons[pid]?.traits || []).includes('stubborn')) ? 3 : 0;
 
   if (action === 'extort') {
+    if (!isShady) return { ok: false, error: 'NOT_SHADY_RESIDENT', state };
+    if (safeNum(hh.shadyDealCooldownUntil, 0) > next.week) {
+      return { ok: false, error: 'DEAL_LOCKED', state };
+    }
     hh.shadyDealActive = true;
     hh.shadyDecision = 'extort';
-    next.dirtyCash = Math.round(next.dirtyCash + 1200);
-    next.stats.totalDirtyCollected += 1200;
+    next.cash = Math.round(next.cash + 1200);
+    next.bribePool = Math.round(safeNum(next.bribePool, 0) + 1200);
+    next.monthlyBribeIncome = Math.round(safeNum(next.monthlyBribeIncome, 0) + 1200);
+    next.stats.totalBribeCollected = safeNum(next.stats.totalBribeCollected, 0) + 1200;
     next.heat = clamp(next.heat + 6, 0, 100);
     next.pageRisk = clamp(next.pageRisk + 2, 0, 100);
-    pushLog(next, `เปิดดีลซองปิดปากกับห้องชั้น ${room.floor} (+1,200 เทา, Heat +6%)`, 'event');
+    pushLog(next, `เปิดรับสินบนจากห้องชั้น ${room.floor} (+1,200, เพ่งเล็ง +6%)`, 'event');
+    return { ok: true, state: next, action };
+  }
+
+  if (action === 'fine') {
+    if (!hasEvidence && !isRuleBreakerSecret(revealedSecret.secretTrait)) {
+      return { ok: false, error: 'NO_CONTRACT_FINE_BASIS', state };
+    }
+    next.cash = Math.round(next.cash + 800);
+    next.monthlyFineIncome = Math.round(safeNum(next.monthlyFineIncome, 0) + 800);
+    next.stats.totalFinesCollected = safeNum(next.stats.totalFinesCollected, 0) + 800;
+    for (const pid of hh.memberIds) {
+      const p = next.persons[pid];
+      if (p && p.status === 'active') p.mood = clamp(p.mood - 10, 0, 100);
+    }
+    // Clear rule-breaker secret once fined if it's not a pet under allowPets
+    if (isRuleBreakerSecret(revealedSecret.secretTrait)) {
+      revealedSecret.secretTrait = null;
+      revealedSecret.hiddenRevealed = false;
+      room.lastClueWeek = 0;
+    }
+    const msg = `ปรับตามสัญญาห้องชั้น ${room.floor} (+800 บาท)`;
+    pushLog(next, msg, 'event');
+    pushChatNotice(next, 'fine', msg);
+    return { ok: true, state: next, action };
+  }
+
+  if (action === 'evict_breach') {
+    if (!hasEvidence) return { ok: false, error: 'NO_BINDING_EVIDENCE', state };
+    vacateHousehold(next, hh.id, 'evicted', 'ถูกเชิญออกฐานผิดคำให้การตามสัญญา');
+    if (isShady) next.heat = clamp(next.heat - 6, 0, 100);
+    next.stats.earlyMoveOuts += 1;
+    pushLog(next, `เชิญห้องชั้น ${room.floor} ออกฐานผิดคำพูด (เพจแฉ +0%)`, 'event');
+    ensureApplicantsForVacancy(next);
     return { ok: true, state: next, action };
   }
 
   if (action === 'evict') {
-    vacateHousehold(next, hh.id, 'evicted', 'ถูกเชิญออกหลังเจ้าของหอจับโป๊ะสายเทา');
-    next.heat = clamp(next.heat - 6, 0, 100);
-    next.pageRisk = clamp(next.pageRisk + 1, 0, 100);
+    vacateHousehold(next, hh.id, 'evicted', 'ถูกเชิญออกหลังเจ้าของหอจับโป๊ะ');
+    if (isShady) next.heat = clamp(next.heat - 6, 0, 100);
+    next.pageRisk = clamp(next.pageRisk + 1 + stubbornBonus, 0, 100);
     next.stats.earlyMoveOuts += 1;
-    pushLog(next, `เชิญผู้เช่าสายเทาห้องชั้น ${room.floor} ออกทันที (Heat -6%)`, 'event');
+    pushLog(next, `เชิญผู้เช่าห้องชั้น ${room.floor} ออกทันที${isShady ? ' (เพ่งเล็ง -6%)' : ''}`, 'event');
     ensureApplicantsForVacancy(next);
     return { ok: true, state: next, action };
   }
 
   if (action === 'report') {
+    if (!isShady) return { ok: false, error: 'NOT_SHADY_RESIDENT', state };
     vacateHousehold(next, hh.id, 'arrested', 'ถูกแจ้งสายตรวจมาคุมตัวออกจากหอ');
     next.heat = clamp(next.heat - 14, 0, 100);
-    next.cleanCash = Math.round(next.cleanCash + 1000);
-    next.pageRisk = clamp(next.pageRisk + 3, 0, 100);
+    next.cash = Math.round(next.cash + 1000);
+    next.pageRisk = clamp(next.pageRisk + 3 + stubbornBonus, 0, 100);
     next.stats.earlyMoveOuts += 1;
-    pushLog(next, `แจ้งสายตรวจจัดการห้องชั้น ${room.floor} (Heat -14%, รางวัล +1,000)`, 'event');
+    pushLog(next, `แจ้งสายตรวจจัดการห้องชั้น ${room.floor} (เพ่งเล็ง -14%, รางวัล +1,000)`, 'event');
     ensureApplicantsForVacancy(next);
     return { ok: true, state: next, action };
   }
@@ -528,17 +726,86 @@ export function decideShadyResident(state, roomId, action) {
   return { ok: false, error: 'INVALID_SHADY_ACTION', state };
 }
 
+function pickFirstImpression(traits, secretTrait) {
+  const map = activeData.interviews?.firstImpressions || {};
+  if (secretTrait && map[secretTrait]) return map[secretTrait];
+  for (const t of traits || []) {
+    if (map[t]) return map[t];
+  }
+  return map.default || 'แต่งตัวเรียบร้อย ยืนรอคุยรายละเอียดสัญญาอย่างใจเย็น';
+}
+
 function generateApplicant(state, hrRng) {
   const names = activeData.catalog.NAMES;
   const first = hrRng.pick(names.first) || 'ต้น';
   const last = hrRng.pick(names.last) || 'สุขใจ';
-  const job = hrRng.pick(activeData.catalog.JOBS) || DEFAULT_DATA.catalog.JOBS[0];
-  const normalTraits = activeData.traits.traits || [];
-  const t1 = normalTraits.length ? hrRng.pick(normalTraits).id : null;
-  const t2 = normalTraits.length > 1 && hrRng.chance(0.45) ? hrRng.pick(normalTraits).id : null;
-  const traits = Array.from(new Set([t1, t2].filter(Boolean)));
-  const secrets = activeData.traits.secretTraits || [];
-  const secretTrait = secrets.length > 0 && hrRng.chance(0.22) ? hrRng.pick(secrets).id : null;
+  const allNormal = activeData.traits.traits || [];
+  const habits = allNormal.filter((t) => t.layer === 'roomHabit');
+  const socials = allNormal.filter((t) => t.layer === 'socialTrait');
+  const rules = state.dormRules || {};
+
+  // Word-of-Mouth referral (20% chance when there is a happy resident mood >= 75)
+  const happyResidents = Object.values(state.persons || {}).filter((p) => p && p.status === 'active' && p.mood >= 75);
+  let referredBy = null;
+  let referrer = null;
+  if (happyResidents.length > 0 && hrRng.chance(0.2)) {
+    referrer = hrRng.pick(happyResidents);
+    referredBy = { personId: referrer.id, name: referrer.name };
+  }
+
+  // Layer 1: roomHabit (quietHours boosts 'quiet')
+  let habitId = null;
+  if (habits.length > 0) {
+    if (rules.quietHours && hrRng.chance(0.35) && habits.some((h) => h.id === 'quiet')) {
+      habitId = 'quiet';
+    } else if (referrer && (referrer.traits || []).includes('noisy') && hrRng.chance(0.45)) {
+      habitId = 'noisy';
+    } else {
+      habitId = hrRng.pick(habits).id;
+    }
+  } else if (allNormal.length > 0) {
+    habitId = hrRng.pick(allNormal).id;
+  }
+
+  // Layer 2: socialTrait
+  let socialId = null;
+  if (socials.length > 0) {
+    socialId = hrRng.pick(socials).id;
+  } else if (allNormal.length > 1 && hrRng.chance(0.45)) {
+    socialId = hrRng.pick(allNormal).id;
+  }
+  const traits = Array.from(new Set([habitId, socialId].filter(Boolean)));
+
+  // Job selection: night_owl prefers night shift (preferShift wired!)
+  const jobs = activeData.catalog.JOBS || DEFAULT_DATA.catalog.JOBS;
+  const habitMeta = getTraitMeta(habitId);
+  let job = null;
+  if (habitMeta?.preferShift) {
+    const preferredJobs = jobs.filter((j) => j.shift === habitMeta.preferShift);
+    if (preferredJobs.length > 0 && hrRng.chance(0.75)) {
+      job = hrRng.pick(preferredJobs);
+    }
+  }
+  if (!job) job = hrRng.pick(jobs) || DEFAULT_DATA.catalog.JOBS[0];
+
+  // Layer 3: secretTrait (rule_breaker ~22% | shady ~18%, reduced 45% under strictScreen)
+  const allSecrets = activeData.traits.secretTraits || [];
+  const ruleBreakers = allSecrets.filter((s) => s.kind === 'rule_breaker');
+  const shadys = allSecrets.filter((s) => s.kind === 'shady');
+  let shadyChance = 0.18;
+  if (rules.strictScreen) shadyChance *= 0.55;
+  if (referrer && isShadySecret(referrer.secretTrait)) shadyChance = Math.min(0.5, shadyChance + 0.25);
+
+  let secretTrait = null;
+  const roll = hrRng.next();
+  if (shadys.length > 0 && roll < shadyChance) {
+    secretTrait = hrRng.pick(shadys).id;
+  } else if (ruleBreakers.length > 0 && roll < shadyChance + 0.22) {
+    secretTrait = hrRng.pick(ruleBreakers).id;
+  }
+
+  const revealedTraits = referredBy && traits.length > 0 ? [traits[0]] : [];
+  const patience = traits.includes('stubborn') ? 2 : 3;
 
   return {
     id: nextId(state, 'app'),
@@ -548,8 +815,17 @@ function generateApplicant(state, hrRng) {
     shift: job.shift,
     look: generateRandomLook(hrRng),
     traits,
+    revealedTraits,
     secretTrait,
-    publicHint: secretTrait ? (secrets.find((s) => s.id === secretTrait)?.publicHint || '') : '',
+    firstImpression: pickFirstImpression(traits, secretTrait),
+    publicHint: '',
+    referredBy,
+    patience,
+    askedTopics: [],
+    interviewLog: [],
+    interviewNotes: [],
+    lastTell: null,
+    negotiatedDeposit: false,
     depositOffer: 1000 + hrRng.int(0, 5) * 200,
     expiresWeek: state.week + 4,
   };
@@ -589,7 +865,9 @@ function ensureApplicantsForVacancy(state) {
   const vacant = getVacantRooms(state);
   if (vacant.length === 0) return;
   const hrRng = createHrRng(state.hrRngState);
-  const baseDesired = Math.min(4, Math.max(2, vacant.length + 1));
+  let baseDesired = Math.min(4, Math.max(2, vacant.length + 1));
+  if (state.dormRules?.allowPets && hrRng.chance(0.15)) baseDesired = Math.min(5, baseDesired + 1);
+  if (state.dormRules?.strictScreen) baseDesired = Math.max(1, baseDesired - 1);
   const desired = safeNum(state.ratingPenaltyWeeks, 0) > 0 ? Math.max(1, baseDesired - 2) : baseDesired;
   while (state.applicants.length < desired) {
     state.applicants.push(generateApplicant(state, hrRng));
@@ -601,10 +879,150 @@ export function refreshApplicants(state) {
   const next = cloneState(state);
   const vacant = getVacantRooms(next);
   if (vacant.length === 0) return { ok: false, error: 'NO_VACANT_ROOMS', state };
-  // Preserve active local-child special queue entries while refreshing regular applicants
   next.applicants = (next.applicants || []).filter((a) => a.isLocalChild && safeNum(a.expiresWeek, 0) >= next.week);
   ensureApplicantsForVacancy(next);
   return { ok: true, state: next };
+}
+
+/**
+ * Interview an applicant on one of 4 conversational topics:
+ * 'work_schedule' | 'occupants_pets' | 'room_habits' | 'past_dorm'
+ */
+export function askInterviewQuestion(state, applicantId, topicId) {
+  const next = cloneState(state);
+  const idx = (next.applicants || []).findIndex((a) => a.id === applicantId);
+  if (idx === -1) return { ok: false, error: 'APPLICANT_NOT_FOUND', state };
+  const app = next.applicants[idx];
+  if (!Array.isArray(app.askedTopics)) app.askedTopics = [];
+  if (!Array.isArray(app.interviewLog)) app.interviewLog = [];
+  if (!Array.isArray(app.interviewNotes)) app.interviewNotes = [];
+  if (!Array.isArray(app.revealedTraits)) app.revealedTraits = [];
+
+  if (app.askedTopics.includes(topicId)) {
+    return { ok: false, error: 'TOPIC_ALREADY_ASKED', state };
+  }
+
+  const respBank = activeData.interviews?.responses?.[topicId];
+  if (!respBank) return { ok: false, error: 'UNKNOWN_TOPIC', state };
+
+  // Match secretTrait first, then normal traits, else default
+  let chosen = null;
+  if (app.secretTrait && respBank[app.secretTrait]) {
+    chosen = respBank[app.secretTrait];
+  } else {
+    for (const t of app.traits || []) {
+      if (respBank[t]) {
+        chosen = respBank[t];
+        break;
+      }
+    }
+  }
+  if (!chosen) chosen = respBank.default || { text: 'อยู่เรียบง่าย ไม่มีปัญหาอะไรแน่นอน', tell: null, isLie: false };
+
+  app.askedTopics.push(topicId);
+  if (chosen.revealTrait && (app.traits || []).includes(chosen.revealTrait) && !app.revealedTraits.includes(chosen.revealTrait)) {
+    app.revealedTraits.push(chosen.revealTrait);
+  }
+  if (chosen.note && !app.interviewNotes.includes(chosen.note)) {
+    app.interviewNotes.push(chosen.note);
+  }
+
+  const senseActive = hasLandlordSense(next);
+  let tell = chosen.tell || null;
+  if (!tell && chosen.isLie && senseActive) tell = 'shifty';
+
+  const askedCount = app.askedTopics.length;
+  const maxPatience = safeNum(app.patience, 3);
+  const hrRng = createHrRng(next.hrRngState);
+  let walkedOut = false;
+
+  if (askedCount > maxPatience) {
+    const isStubborn = (app.traits || []).includes('stubborn');
+    const isShady = isShadySecret(app.secretTrait);
+    if (isStubborn) {
+      walkedOut = true;
+    } else if (!isShady && hrRng.chance(0.55)) {
+      walkedOut = true;
+    } else if (isShady && !tell) {
+      tell = 'sweat';
+    }
+  }
+  next.hrRngState = hrRng.getState();
+
+  app.lastTell = tell;
+  const entry = {
+    topicId,
+    text: chosen.text,
+    tell,
+    isLie: Boolean(chosen.isLie),
+    highlighted: Boolean(chosen.isLie && senseActive),
+    note: chosen.note || null,
+  };
+  app.interviewLog.push(entry);
+
+  if (walkedOut) {
+    next.applicants.splice(idx, 1);
+    const msg = `${app.name} รู้สึกอึดอัดที่ถูกซักหลายข้อ จึงขอตัวไม่เช่าห้อง`;
+    pushLog(next, msg, 'tenant');
+    pushChatNotice(next, 'interview', msg);
+    return { ok: true, state: next, walkedOut: true, entry };
+  }
+
+  return { ok: true, state: next, walkedOut: false, entry };
+}
+
+/**
+ * Negotiate deposit during interview: mode = 'raise' (+500) | 'lower' (-300)
+ */
+export function negotiateApplicantDeposit(state, applicantId, mode = 'raise') {
+  const next = cloneState(state);
+  const idx = (next.applicants || []).findIndex((a) => a.id === applicantId);
+  if (idx === -1) return { ok: false, error: 'APPLICANT_NOT_FOUND', state };
+  const app = next.applicants[idx];
+  if (app.negotiatedDeposit) return { ok: false, error: 'ALREADY_NEGOTIATED', state };
+
+  app.negotiatedDeposit = true;
+  if (!Array.isArray(app.askedTopics)) app.askedTopics = [];
+  if (!app.askedTopics.includes('deposit_negotiate')) app.askedTopics.push('deposit_negotiate');
+  if (!Array.isArray(app.interviewLog)) app.interviewLog = [];
+
+  const hrRng = createHrRng(next.hrRngState);
+  const hardBargain = (app.traits || []).includes('frugal') || (app.traits || []).includes('stubborn');
+  let walkedOut = false;
+  let text = '';
+  let tell = null;
+
+  if (mode === 'raise') {
+    if (hardBargain && hrRng.chance(0.65)) {
+      walkedOut = true;
+      text = 'มัดจำแพงไป ขอไปดูหออื่นก่อน';
+      tell = 'awkward';
+    } else if (hrRng.chance(0.7)) {
+      app.depositOffer = Math.round(safeNum(app.depositOffer, 1000) + 500);
+      text = 'ได้ เพิ่มมัดจำให้อีก 500 เพื่อความสบายใจทั้งสองฝ่าย';
+      tell = isShadySecret(app.secretTrait) ? 'shifty' : null;
+    } else {
+      text = 'งบตึงมาก ขอจ่ายมัดจำเท่าเดิมก่อนนะ';
+      tell = 'awkward';
+    }
+  } else {
+    app.depositOffer = Math.max(400, Math.round(safeNum(app.depositOffer, 1000) - 300));
+    text = 'ลดมัดจำให้ตั้ง 300 ขอบใจมาก สัญญาว่าจะดูแลห้องอย่างดี';
+    tell = null;
+  }
+
+  next.hrRngState = hrRng.getState();
+  app.lastTell = tell;
+  const entry = { topicId: 'deposit_negotiate', text, tell, isLie: false, highlighted: false, note: null };
+  app.interviewLog.push(entry);
+
+  if (walkedOut) {
+    next.applicants.splice(idx, 1);
+    const msg = `${app.name} ถอยไม่เช่าหลังขอเพิ่มมัดจำ +500`;
+    pushLog(next, msg, 'tenant');
+    return { ok: true, state: next, walkedOut: true, entry };
+  }
+  return { ok: true, state: next, walkedOut: false, entry };
 }
 
 export function acceptApplicant(state, applicantId, roomId) {
@@ -623,17 +1041,18 @@ export function acceptApplicant(state, applicantId, roomId) {
   let personId = null;
 
   if (app.isLocalChild && app.existingPersonId && next.persons[app.existingPersonId]) {
-    // Reuse existing person to preserve id, parentIds, look, traits, secretTrait, hiddenRevealed, age, jobId, shift
     const existing = next.persons[app.existingPersonId];
     personId = existing.id;
     existing.householdId = hhId;
     existing.relationToHead = 'head';
     existing.status = 'active';
     existing.age20Resolved = true;
+    existing.moveInWeek = next.week;
+    existing.moveInProp = getMoveInPropForPerson(existing);
     next.stats.age20RentedLocal = safeNum(next.stats.age20RentedLocal, 0) + 1;
   } else {
     personId = nextId(next, 'p');
-    next.persons[personId] = {
+    const newPerson = {
       id: personId,
       name: app.name,
       age: app.age,
@@ -643,6 +1062,9 @@ export function acceptApplicant(state, applicantId, roomId) {
       shift: app.shift,
       look: app.look,
       traits: [...(app.traits || [])],
+      revealedTraits: [...(app.revealedTraits || [])],
+      interviewNotes: [...(app.interviewNotes || [])],
+      depositPaid: safeNum(app.depositOffer, 0),
       secretTrait: app.secretTrait || null,
       hiddenRevealed: false,
       mood: 76,
@@ -652,8 +1074,13 @@ export function acceptApplicant(state, applicantId, roomId) {
       parentIds: Array.isArray(app.parentIds) ? [...app.parentIds] : [],
       age20Resolved: app.age >= 20,
       status: 'active',
+      moveInWeek: next.week,
+      moveInProp: null,
     };
+    newPerson.moveInProp = getMoveInPropForPerson(newPerson);
+    next.persons[personId] = newPerson;
   }
+
   next.households[hhId] = {
     id: hhId,
     roomId,
@@ -661,13 +1088,14 @@ export function acceptApplicant(state, applicantId, roomId) {
     rentArrears: 0,
     shadyDealActive: false,
     shadyDecision: null,
+    shadyDealCooldownUntil: 0,
     createdWeek: next.week,
   };
   room.householdId = hhId;
   room.lastClueWeek = 0;
   room.lastInspectedWeek = 0;
   const deposit = safeNum(app.depositOffer, 0);
-  next.cleanCash = Math.round(next.cleanCash + deposit);
+  next.cash = Math.round(next.cash + deposit);
   pushLog(
     next,
     app.isLocalChild
@@ -675,9 +1103,12 @@ export function acceptApplicant(state, applicantId, roomId) {
       : `${app.name} ย้ายเข้าห้องชั้น ${room.floor} (+${deposit} เงินมัดจำ)`,
     'tenant'
   );
+  if (Array.isArray(app.interviewNotes) && app.interviewNotes.length > 0) {
+    pushChatNotice(next, 'note', `บันทึกคำให้การ ${app.name} (ชั้น ${room.floor}): ${app.interviewNotes[0]}`);
+  }
 
   if (room.furniture?.security === 'sec_cctv') {
-    revealRoomShadyResidents(next, room);
+    revealRoomSecretsAndTraits(next, room, false);
   }
   return { ok: true, state: next, personId, householdId: hhId };
 }
@@ -717,8 +1148,24 @@ export function getRoomRent(state, roomId) {
   }
   const hh = room.householdId ? state.households[room.householdId] : null;
   if (hh) {
-    const extraAdults = hh.memberIds.filter((pid) => (state.persons[pid]?.age || 0) >= 20).length - 1;
+    const members = hh.memberIds.map((pid) => state.persons[pid]).filter((p) => p && p.status === 'active');
+    const extraAdults = members.filter((p) => (p.age || 0) >= 20).length - 1;
     if (extraAdults > 0) rent += extraAdults * 350;
+
+    // Wire tidy.rentMod (1.04) from traits.json!
+    let rentMod = 1;
+    for (const m of members) {
+      for (const tId of m.traits || []) {
+        const tm = getTraitMeta(tId);
+        if (tm?.rentMod && tm.rentMod > rentMod) rentMod = tm.rentMod;
+      }
+      // Wire dormRules.allowPets + secret_pet petRentBonus (+250)
+      if (state.dormRules?.allowPets && m.secretTrait === 'secret_pet') {
+        const sm = getSecretTraitMeta('secret_pet');
+        rent += safeNum(sm?.petRentBonus, 250);
+      }
+    }
+    rent *= rentMod;
   }
   return Math.round(rent);
 }
@@ -765,39 +1212,28 @@ export function evictHousehold(state, roomId) {
   if (!room || !room.householdId) return { ok: false, error: 'ROOM_EMPTY', state };
   const hh = next.households[room.householdId];
   const head = hh ? next.persons[hh.memberIds[0]] : null;
+  const stubbornBonus = hh && hh.memberIds.some((pid) => (next.persons[pid]?.traits || []).includes('stubborn')) ? 3 : 0;
   vacateHousehold(next, room.householdId, 'evicted', 'ถูกเจ้าของหอเชิญย้ายออก');
-  next.pageRisk = clamp(next.pageRisk + 4, 0, 100);
+  next.pageRisk = clamp(next.pageRisk + 4 + stubbornBonus, 0, 100);
   next.stats.earlyMoveOuts += 1;
   pushLog(next, `เชิญครัวเรือน ${head?.name || ''} ออกจากชั้น ${room.floor}`, 'crisis');
   ensureApplicantsForVacancy(next);
   return { ok: true, state: next };
 }
 
-/**
- * Checks whether two persons are blood relatives (parent-child, siblings, grandparent-grandchild).
- */
 export function areRelated(state, pA, pB) {
   if (!pA || !pB) return false;
   if (pA.id === pB.id) return true;
   const aParents = Array.isArray(pA.parentIds) ? pA.parentIds : [];
   const bParents = Array.isArray(pB.parentIds) ? pB.parentIds : [];
-
-  // Parent-child
   if (aParents.includes(pB.id) || bParents.includes(pA.id)) return true;
-  // Siblings / half-siblings (share any parent)
   if (aParents.length > 0 && aParents.some((pid) => bParents.includes(pid))) return true;
-  // Grandparent-grandchild
   const aGrand = aParents.flatMap((pid) => state.persons[pid]?.parentIds || []);
   const bGrand = bParents.flatMap((pid) => state.persons[pid]?.parentIds || []);
   if (aGrand.includes(pB.id) || bGrand.includes(pA.id)) return true;
-
   return false;
 }
 
-/**
- * Age-20 autonomous family decision: 'stay' | 'rent_local' | 'move_out'
- * Condition: p.age >= 20 && !p.age20Resolved
- */
 export function handleAge20Decision(state, personId, forcedChoice = null, rngObj = null, lifeNotices = null) {
   const person = state.persons[personId];
   if (!person || person.status !== 'active' || person.age < 20 || person.age20Resolved) {
@@ -809,7 +1245,12 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
   const rng = rngObj || createHrRng(state.hrRngState);
 
   if (!person.jobId) {
-    const job = rng.pick(activeData.catalog.JOBS) || DEFAULT_DATA.catalog.JOBS[0];
+    const jobs = activeData.catalog.JOBS || DEFAULT_DATA.catalog.JOBS;
+    const preferNight = (person.traits || []).includes('night_owl');
+    const nightJobs = jobs.filter((j) => j.shift === 'night');
+    const job = (preferNight && nightJobs.length > 0 && rng.chance(0.75))
+      ? rng.pick(nightJobs)
+      : (rng.pick(jobs) || DEFAULT_DATA.catalog.JOBS[0]);
     person.jobId = job.id;
     person.shift = job.shift;
   }
@@ -846,13 +1287,13 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
       rentArrears: 0,
       shadyDealActive: false,
       shadyDecision: null,
+      shadyDealCooldownUntil: 0,
       createdWeek: state.week,
     };
     targetRoom.householdId = newHhId;
     state.stats.age20RentedLocal += 1;
     msg = `${person.name} อายุครบ 20 ปี ขอเช่าห้องว่างชั้น ${targetRoom.floor} แยกครอบครัวในหอนี้`;
   } else if (decision === 'rent_local' && vacantRooms.length === 0) {
-    // Queue in state.applicants as special "ลูกหลานในหอ" entry for 6 weeks instead of instant move_out
     if (hh) hh.memberIds = hh.memberIds.filter((id) => id !== personId);
     person.householdId = null;
     person.relationToHead = 'head';
@@ -870,9 +1311,16 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
       shift: person.shift,
       look: person.look ? { ...person.look } : null,
       traits: [...(person.traits || [])],
+      revealedTraits: [...(person.revealedTraits || person.traits || [])],
       secretTrait: person.secretTrait || null,
+      firstImpression: 'ลูกหลานในหอ รอห้องว่างเพื่อแยกครอบครัว',
       publicHint: 'ลูกหลานในหอ รอห้องว่างเพื่อแยกครอบครัว',
       parentIds: [...(person.parentIds || [])],
+      patience: 4,
+      askedTopics: [],
+      interviewLog: [],
+      interviewNotes: [],
+      negotiatedDeposit: false,
       depositOffer: 500,
       expiresWeek: state.week + 6,
     });
@@ -894,9 +1342,6 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
   return resultDecision;
 }
 
-/**
- * Age-70 natural passing + room inheritance to remaining household members.
- */
 export function handleAge70Passing(state, personId, lifeNotices = null) {
   const person = state.persons[personId];
   if (!person || person.status !== 'active' || person.age < 70) return null;
@@ -934,7 +1379,6 @@ export function handleAge70Passing(state, personId, lifeNotices = null) {
 export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
   const activePersons = Object.values(state.persons).filter((p) => p.status === 'active');
 
-  // 1. Romance -> Marriage merge (with blood-relation guard, mood guard, age gap guard, tuned rate)
   const singles = activePersons.filter(
     (p) => !p.partnerId && p.age >= 20 && p.age <= 55 && p.mood >= 55 && p.householdId
   );
@@ -949,8 +1393,16 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
     if (candidates.length > 0) {
       const b = hrRng.pick(candidates);
       let chance = 0.035;
-      if (a.traits.includes('romantic') || b.traits.includes('romantic')) chance += 0.03;
-      if (a.traits.includes('gossip') || b.traits.includes('gossip')) chance += 0.015;
+      // Wire romanceBonus directly from traits.json
+      const seenBonus = new Set();
+      for (const tid of [...(a.traits || []), ...(b.traits || [])]) {
+        if (seenBonus.has(tid)) continue;
+        const tm = getTraitMeta(tid);
+        if (tm?.romanceBonus) {
+          chance += safeNum(tm.romanceBonus, 0);
+          seenBonus.add(tid);
+        }
+      }
 
       if (hrRng.chance(chance)) {
         const hhA = state.households[a.householdId];
@@ -983,7 +1435,6 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
     }
   }
 
-  // 2. Childbirth in married households
   for (const hh of Object.values(state.households)) {
     const room = hh.roomId ? state.rooms[hh.roomId] : null;
     if (!room) continue;
@@ -1012,6 +1463,9 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
         shift: 'morning',
         look,
         traits,
+        revealedTraits: [],
+        interviewNotes: [],
+        depositPaid: 0,
         secretTrait,
         hiddenRevealed: false,
         mood: 85,
@@ -1021,6 +1475,8 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
         parentIds: [head.id, partner.id],
         age20Resolved: false,
         status: 'active',
+        moveInWeek: 0,
+        moveInProp: null,
       };
       hh.memberIds.push(childId);
       state.stats.births += 1;
@@ -1032,31 +1488,36 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
 }
 
 export function getChoiceAvailability(state, choice) {
-  const cleanCost = choice.cleanCash < 0 ? Math.abs(choice.cleanCash) : 0;
-  const dirtyCost = choice.dirtyCash < 0 ? Math.abs(choice.dirtyCash) : 0;
-  const totalAvail = safeNum(state.cleanCash, 0) + safeNum(state.dirtyCash, 0);
-  if (cleanCost > 0 && state.cleanCash < cleanCost && totalAvail < cleanCost) return false;
-  if (dirtyCost > 0 && state.dirtyCash < dirtyCost && totalAvail < dirtyCost) return false;
+  const cashCost = (choice.cleanCash < 0 ? Math.abs(choice.cleanCash) : 0)
+    + (choice.dirtyCash < 0 ? Math.abs(choice.dirtyCash) : 0)
+    + (choice.cash < 0 ? Math.abs(choice.cash) : 0);
+  if (cashCost > 0 && safeNum(state.cash, 0) < cashCost) return false;
   return true;
 }
 
 function applyChoiceEffects(next, choice, targetRoomId = null, hrRng = null, lifeNotices = null) {
-  if (choice.cleanCash > 0) next.cleanCash = Math.round(next.cleanCash + choice.cleanCash);
-  if (choice.cleanCash < 0) {
-    const cost = Math.abs(choice.cleanCash);
-    const pay = spendFromWallet(next, cost, 'clean', { allowFallback: true });
-    if (!pay.ok) next.cleanCash = Math.max(0, next.cleanCash - Math.min(next.cleanCash, cost));
+  const cleanDelta = safeNum(choice.cleanCash, 0) + safeNum(choice.cleanBonus, 0) + safeNum(choice.cash, 0);
+  const bribeDelta = safeNum(choice.dirtyCash, 0);
+
+  if (cleanDelta > 0) {
+    next.cash = Math.round(next.cash + cleanDelta);
+  } else if (cleanDelta < 0) {
+    const cost = Math.abs(cleanDelta);
+    const pay = spendCash(next, cost);
+    if (!pay.ok) next.cash = Math.max(0, next.cash - Math.min(next.cash, cost));
   }
-  if (choice.cleanBonus > 0) next.cleanCash = Math.round(next.cleanCash + choice.cleanBonus);
-  if (choice.dirtyCash > 0) {
-    next.dirtyCash = Math.round(next.dirtyCash + choice.dirtyCash);
-    next.stats.totalDirtyCollected += choice.dirtyCash;
+
+  if (bribeDelta > 0) {
+    next.cash = Math.round(next.cash + bribeDelta);
+    next.bribePool = Math.round(safeNum(next.bribePool, 0) + bribeDelta);
+    next.monthlyBribeIncome = Math.round(safeNum(next.monthlyBribeIncome, 0) + bribeDelta);
+    next.stats.totalBribeCollected = safeNum(next.stats.totalBribeCollected, 0) + bribeDelta;
+  } else if (bribeDelta < 0) {
+    const cost = Math.abs(bribeDelta);
+    const pay = spendCash(next, cost);
+    if (!pay.ok) next.cash = Math.max(0, next.cash - Math.min(next.cash, cost));
   }
-  if (choice.dirtyCash < 0) {
-    const cost = Math.abs(choice.dirtyCash);
-    const pay = spendFromWallet(next, cost, 'dirty', { allowFallback: true });
-    if (!pay.ok) next.dirtyCash = Math.max(0, next.dirtyCash - Math.min(next.dirtyCash, cost));
-  }
+
   if (Number.isFinite(choice.heat)) next.heat = clamp(next.heat + choice.heat, 0, 100);
   if (Number.isFinite(choice.pageRisk)) next.pageRisk = clamp(next.pageRisk + choice.pageRisk, 0, 100);
   if (Number.isFinite(choice.mood)) {
@@ -1129,26 +1590,33 @@ export function resolvePoliceRaid(state, choiceIndex) {
   const ev = next.pendingEvent;
   if (!ev || ev.type !== 'police_raid') return { ok: false, error: 'NO_PENDING_RAID', state };
 
+  const pool = Math.max(0, Math.round(safeNum(next.bribePool, 0)));
   if (choiceIndex === 0) {
     const fine = 3500;
-    const pay = spendFromWallet(next, fine, 'clean', { allowFallback: true });
-    if (!pay.ok) next.cleanCash = 0;
-    const seized = Math.round(next.dirtyCash * 0.5);
-    next.dirtyCash = Math.max(0, next.dirtyCash - seized);
+    const pay = spendCash(next, fine);
+    if (!pay.ok) next.cash = 0;
+    const seized = Math.min(next.cash, Math.round(pool * 0.5));
+    next.cash = Math.max(0, Math.round(next.cash - seized));
+    next.bribePool = Math.max(0, Math.round(pool - Math.round(pool * 0.5)));
     next.heat = clamp(next.heat - 35, 0, 100);
-    pushLog(next, `จ่ายค่าปรับตรวจค้นและโดนยึดซองเทา ${seized.toLocaleString()} (Heat -35%)`, 'crisis');
+    const msg = `จ่ายค่าปรับตรวจค้นและโดนยึดยอดสินบน ${seized.toLocaleString()} (เพ่งเล็ง -35%)`;
+    pushLog(next, msg, 'crisis');
+    pushChatNotice(next, 'crisis', msg);
   } else {
-    const seized = Math.round(next.dirtyCash * 0.8);
-    next.dirtyCash = Math.max(0, next.dirtyCash - seized);
+    const seized = Math.min(next.cash, Math.round(pool * 0.8));
+    next.cash = Math.max(0, Math.round(next.cash - seized));
+    next.bribePool = Math.max(0, Math.round(pool - Math.round(pool * 0.8)));
     const shadyHh = Object.values(next.households).find((h) => h.shadyDealActive)
-      || Object.values(next.households).find((h) => h.memberIds.some((pid) => next.persons[pid]?.secretTrait));
+      || Object.values(next.households).find((h) => h.memberIds.some((pid) => isShadySecret(next.persons[pid]?.secretTrait)));
     if (shadyHh) {
       vacateHousehold(next, shadyHh.id, 'arrested', 'ถูกสายตรวจบุกจับคาห้อง');
       next.stats.earlyMoveOuts += 1;
     }
     next.heat = clamp(next.heat - 45, 0, 100);
     next.pageRisk = clamp(next.pageRisk + 8, 0, 100);
-    pushLog(next, `สายตรวจบุกจับผู้เช่าสายเทาและยึดเงินร้อน ${seized.toLocaleString()} (Heat -45%)`, 'crisis');
+    const msg = `สายตรวจบุกจับผู้เช่าสายเทาและยึดยอดสินบน ${seized.toLocaleString()} (เพ่งเล็ง -45%)`;
+    pushLog(next, msg, 'crisis');
+    pushChatNotice(next, 'crisis', msg);
   }
 
   next.pendingEvent = null;
@@ -1163,8 +1631,8 @@ export function resolvePageExpose(state, choiceIndex) {
 
   if (choiceIndex === 0) {
     const cost = 1800;
-    const pay = spendFromWallet(next, cost, 'clean', { allowFallback: true });
-    if (!pay.ok) next.cleanCash = 0;
+    const pay = spendCash(next, cost);
+    if (!pay.ok) next.cash = 0;
     next.pageRisk = clamp(next.pageRisk - 30, 0, 100);
     next.ratingPenaltyWeeks = 0;
     for (const p of Object.values(next.persons)) {
@@ -1206,12 +1674,20 @@ export function computeMonthlyUpkeep(state) {
   const rooms = Object.values(state.rooms || {});
   const roomCount = rooms.length;
   let furnCount = 0;
+  let hiddenRoommateUpkeep = 0;
   for (const r of rooms) {
     for (const slot of FURN_SLOTS) {
       if (r.furniture?.[slot]) furnCount += 1;
     }
+    const hh = r.householdId ? state.households?.[r.householdId] : null;
+    if (hh && hh.memberIds.some((pid) => state.persons?.[pid]?.secretTrait === 'secret_roommate')) {
+      const sm = getSecretTraitMeta('secret_roommate');
+      hiddenRoommateUpkeep += safeNum(sm?.hiddenUpkeep, 180);
+    }
   }
-  const roomUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 700) + furnCount * safeNum(cfg.upkeepPerFurniture, 310);
+  const roomUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 700)
+    + furnCount * safeNum(cfg.upkeepPerFurniture, 310)
+    + hiddenRoommateUpkeep;
   const repairCost = safeNum(cfg.monthlyRepairBase, 350)
     + roomCount * safeNum(cfg.monthlyRepairPerRoom, 140)
     + extraCols * 180;
@@ -1220,6 +1696,65 @@ export function computeMonthlyUpkeep(state) {
     roomUpkeep,
     repairCost,
     total: floorUpkeep + roomUpkeep + repairCost,
+  };
+}
+
+/**
+ * Projects full monthly cashflow for the Monthly Account modal & HUD alert.
+ */
+export function computeMonthlyPreview(state) {
+  let rentTotal = 0;
+  let bribeProjected = 0;
+  let activeBribeRooms = 0;
+  let heatPerWeekProjected = 0;
+
+  for (const room of Object.values(state.rooms || {})) {
+    if (!room.householdId) continue;
+    const hh = state.households?.[room.householdId];
+    if (!hh) continue;
+    rentTotal += getRoomRent(state, room.id);
+    if (hh.shadyDealActive) {
+      activeBribeRooms += 1;
+      for (const pid of hh.memberIds) {
+        const p = state.persons?.[pid];
+        if (p && p.status === 'active' && isShadySecret(p.secretTrait)) {
+          const sm = getSecretTraitMeta(p.secretTrait);
+          const offer = safeNum(sm?.weeklyBribeOffer, 1400);
+          bribeProjected += Math.round(offer * 0.6 * 4);
+          heatPerWeekProjected += safeNum(sm?.heatPerWeek, 3) * 0.6;
+        }
+      }
+    }
+  }
+  if (activeBribeRooms >= 2) {
+    heatPerWeekProjected += (activeBribeRooms - 1) * 1.1;
+  }
+
+  const f1 = getFloorObj(state, 1);
+  let f1Weekly = 0;
+  if (f1 && Array.isArray(f1.amenities)) {
+    for (const aId of f1.amenities) {
+      if (!aId) continue;
+      const item = (activeData.catalog.F1_AMENITIES || []).find((a) => a.id === aId);
+      if (item) f1Weekly += safeNum(item.weeklyIncome, 0);
+    }
+  }
+  const f1Monthly = f1Weekly * 4;
+  const upkeep = computeMonthlyUpkeep(state);
+  const netNormal = Math.round(rentTotal + f1Monthly - upkeep.total);
+  const netWithBribe = Math.round(netNormal + bribeProjected);
+  const willShortfall = safeNum(state.cash, 0) + netNormal < 0;
+
+  return {
+    rentTotal: Math.round(rentTotal),
+    f1Monthly: Math.round(f1Monthly),
+    bribeProjected: Math.round(bribeProjected),
+    upkeep,
+    netNormal,
+    netWithBribe,
+    willShortfall,
+    activeBribeRooms,
+    heatPerWeekProjected: Number(heatPerWeekProjected.toFixed(1)),
   };
 }
 
@@ -1254,13 +1789,27 @@ export function tickWeek(state) {
     });
   }
   if (f1Income > 0) {
-    next.cleanCash = Math.round(next.cleanCash + f1Income);
+    next.cash = Math.round(next.cash + f1Income);
+    next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + f1Income);
   }
   if (f1PageReduce > 0) {
     next.pageRisk = clamp(next.pageRisk - f1PageReduce, 0, 100);
   }
 
-  // 2. Weekly resident aging (4 weeks = 1 year), mood, CCTV reveal, secret traits, night clues
+  // Count gossip presence per floor for clueBoost
+  const gossipFloors = new Set();
+  for (const r of Object.values(next.rooms || {})) {
+    if (!r.householdId) continue;
+    const hh = next.households[r.householdId];
+    if (hh && hh.memberIds.some((pid) => (next.persons[pid]?.traits || []).includes('gossip'))) {
+      gossipFloors.add(r.floor);
+    }
+  }
+
+  // 2. Weekly resident aging, mood, 3-layer trait effects, CCTV reveal, bribes & clues
+  let activeBribeRooms = 0;
+  const countedBribeHh = new Set();
+
   const activeIds = Object.keys(next.persons).filter((id) => next.persons[id]?.status === 'active');
   for (const pid of activeIds) {
     const p = next.persons[pid];
@@ -1279,15 +1828,26 @@ export function tickWeek(state) {
       handleAge20Decision(next, pid, null, hrRng, lifeNotices);
     }
 
+    // Gradual natural discovery of 1 hidden normal trait over time (~12%/week)
+    const revSet = new Set(Array.isArray(p.revealedTraits) ? p.revealedTraits : []);
+    const unrevealed = (p.traits || []).find((t) => !revSet.has(t));
+    if (unrevealed && rand.chance(0.12)) {
+      revSet.add(unrevealed);
+      p.revealedTraits = Array.from(revSet);
+    }
+
     const hh = p.householdId ? next.households[p.householdId] : null;
     const room = hh?.roomId ? next.rooms[hh.roomId] : null;
     let moodDelta = f1Mood > 0 ? 1 : 0;
+
     if (room) {
       if (room.furniture?.security === 'sec_cctv' && p.secretTrait && !p.hiddenRevealed) {
         p.hiddenRevealed = true;
         next.stats.shadyReveals = safeNum(next.stats.shadyReveals, 0) + 1;
-        const msg = `กล้อง CCTV จับโป๊ะ ${p.name} ชั้น ${room.floor} ได้แล้ว!`;
+        const sm = getSecretTraitMeta(p.secretTrait);
+        const msg = `กล้อง CCTV จับโป๊ะ ${p.name} ชั้น ${room.floor} (${sm?.name || 'ผิดปกติ'}) ได้แล้ว!`;
         pushLog(next, msg, 'event');
+        pushChatNotice(next, 'reveal', msg);
         lifeNotices.push({ kind: 'reveal', text: msg });
       }
       for (const slot of FURN_SLOTS) {
@@ -1299,44 +1859,85 @@ export function tickWeek(state) {
         if (item?.pageRiskReduce) next.pageRisk = clamp(next.pageRisk - item.pageRiskReduce * 0.25, 0, 100);
       }
     }
+
     for (const tId of p.traits || []) {
-      const tm = (activeData.traits.traits || []).find((t) => t.id === tId);
-      if (tm?.moodDelta) moodDelta += tm.moodDelta * 0.5;
-      if (tm?.pageRiskDelta && rand.chance(0.16)) {
+      const tm = getTraitMeta(tId);
+      if (!tm) continue;
+      if (tm.moodDelta) moodDelta += tm.moodDelta * 0.5;
+      if (tm.pageRiskDelta && tm.pageRiskDelta > 0 && rand.chance(0.16)) {
         next.pageRisk = clamp(next.pageRisk + tm.pageRiskDelta, 0, 100);
+      } else if (tm.pageRiskDelta && tm.pageRiskDelta < 0) {
+        next.pageRisk = clamp(next.pageRisk + tm.pageRiskDelta, 0, 100);
+      }
+      // Wire superstitious.amuletBonus (+5) & amuletPageReduce when decor_amulet is installed!
+      if (tm.amuletBonus && room?.furniture?.decor === 'decor_amulet') {
+        moodDelta += safeNum(tm.amuletBonus, 5);
+        next.pageRisk = clamp(next.pageRisk - safeNum(tm.amuletPageReduce, 0.4), 0, 100);
+      }
+      // Wire tidy.needsBasicFurn
+      if (tm.needsBasicFurn && room && !room.furniture?.bed && !room.furniture?.cooling) {
+        moodDelta -= 1;
+      }
+      // Wire wearPerWeek (messy / home_cook)
+      if (tm.wearPerWeek && room) {
+        room.wearScore = Number((safeNum(room.wearScore, 0) + tm.wearPerWeek).toFixed(1));
       }
     }
     p.mood = clamp(p.mood + moodDelta - 0.5, 0, 100);
 
-    // Secret shady trait behavior:
-    // - If shadyDealActive === false: only leaves night clues & tiny ambient heat (NO auto dirtyCash!)
-    // - If shadyDealActive === true: landlord receives weekly dirtyCash + heat + pageRisk
+    // Layer 3: secretTrait behavior (shady vs rule_breaker)
     if (p.secretTrait && room) {
-      const sm = (activeData.traits.secretTraits || []).find((s) => s.id === p.secretTrait);
-      if (hh?.shadyDealActive) {
-        if (sm && rand.chance(0.6)) {
-          const offer = safeNum(sm.weeklyDirtyOffer, 1200);
-          next.dirtyCash = Math.round(next.dirtyCash + offer);
-          next.stats.totalDirtyCollected += offer;
-          next.heat = clamp(next.heat + safeNum(sm.heatPerWeek, 3), 0, 100);
-          next.pageRisk = clamp(next.pageRisk + safeNum(sm.pageRiskPerWeek, 1), 0, 100);
+      const sm = getSecretTraitMeta(p.secretTrait);
+      const clueChance = 0.45 + (gossipFloors.has(room.floor) ? 0.18 : 0);
+      if (sm?.kind === 'shady') {
+        if (hh?.shadyDealActive) {
+          if (!countedBribeHh.has(hh.id)) {
+            countedBribeHh.add(hh.id);
+            activeBribeRooms += 1;
+          }
+          if (rand.chance(0.6)) {
+            const offer = safeNum(sm.weeklyBribeOffer, 1400);
+            next.cash = Math.round(next.cash + offer);
+            next.bribePool = Math.round(safeNum(next.bribePool, 0) + offer);
+            next.monthlyBribeIncome = Math.round(safeNum(next.monthlyBribeIncome, 0) + offer);
+            next.stats.totalBribeCollected = safeNum(next.stats.totalBribeCollected, 0) + offer;
+            next.heat = clamp(next.heat + safeNum(sm.heatPerWeek, 3), 0, 100);
+            next.pageRisk = clamp(next.pageRisk + safeNum(sm.pageRiskPerWeek, 1.5), 0, 100);
+            room.lastClueWeek = next.week;
+            roomOutputs[room.id] = { label: `+${offer} สินบน`, kind: 'dirty' };
+          }
+        } else if (rand.chance(clueChance)) {
           room.lastClueWeek = next.week;
-          roomOutputs[room.id] = { label: `+${offer} เทา`, kind: 'dirty' };
+          next.heat = clamp(next.heat + 0.38, 0, 100);
         }
-      } else if (rand.chance(0.45)) {
-        room.lastClueWeek = next.week;
-        next.heat = clamp(next.heat + 0.38, 0, 100);
+      } else if (sm?.kind === 'rule_breaker') {
+        if (sm.wearPerWeek) {
+          room.wearScore = Number((safeNum(room.wearScore, 0) + sm.wearPerWeek).toFixed(1));
+        }
+        if (sm.pageRiskPerWeek && rand.chance(0.4)) {
+          next.pageRisk = clamp(next.pageRisk + sm.pageRiskPerWeek, 0, 100);
+        }
+        const isPetAllowed = p.secretTrait === 'secret_pet' && Boolean(next.dormRules?.allowPets);
+        if (!isPetAllowed && rand.chance(clueChance * 0.7)) {
+          room.lastClueWeek = next.week;
+        }
       }
     }
   }
 
-  // Natural heat & pageRisk decay (scales modestly with building occupancy so 5+ col dorms stay balanced)
+  // Multi-bribe heat multiplier when >= 2 active bribe rooms simultaneously
+  if (activeBribeRooms >= 2) {
+    const extraHeat = (activeBribeRooms - 1) * 1.1;
+    next.heat = clamp(next.heat + extraHeat, 0, 100);
+  }
+
+  // Natural heat & pageRisk decay
   const heatDecay = 1.35 + Math.min(0.6, activeIds.length * 0.02);
   const pageDecay = 0.85 + Math.min(0.45, activeIds.length * 0.018);
   next.heat = clamp(Math.round((next.heat - heatDecay) * 10) / 10, 0, 100);
   next.pageRisk = clamp(Math.round((next.pageRisk - pageDecay) * 10) / 10, 0, 100);
 
-  // 3. Romance & births (blood-relation guarded)
+  // 3. Romance & births
   tryBuildingRomanceAndBirths(next, hrRng, lifeNotices);
 
   // 4. Monthly Rent Collection (every 4 weeks) + Progressive Upkeep + Early Move-Out
@@ -1364,11 +1965,15 @@ export function tickWeek(state) {
       const head = members[0];
       const job = (activeData.catalog.JOBS || []).find((j) => j.id === head.jobId);
       let rel = safeNum(job?.reliability, 0.9);
-      if (head.traits.includes('frugal')) rel = Math.min(0.99, rel + 0.08);
-      if (avgMood < 30) rel -= 0.25;
+      for (const tId of head.traits || []) {
+        const tm = getTraitMeta(tId);
+        if (tm?.reliabilityBonus) rel += safeNum(tm.reliabilityBonus, 0);
+      }
+      rel = clamp(rel, 0.25, 0.99);
+      if (avgMood < 30) rel = Math.max(0.25, rel - 0.25);
 
       const rent = getRoomRent(next, room.id);
-      if (rand.chance(Math.max(0.25, rel))) {
+      if (rand.chance(rel)) {
         rentTotal += rent;
         hh.rentArrears = Math.max(0, hh.rentArrears - 1);
         roomOutputs[room.id] = { label: `+${rent}`, kind: 'clean' };
@@ -1376,9 +1981,14 @@ export function tickWeek(state) {
         hh.rentArrears += 1;
         unpaidCount += 1;
         roomOutputs[room.id] = { label: 'ค้างค่าเช่า', kind: 'warn' };
+        if ((head.traits || []).includes('pay_later')) {
+          pushChatNotice(next, 'rent', `${head.name} (ชั้น ${room.floor}) ทักขอผัดค่าเช่ารอบนี้`);
+        }
       }
 
-      if (hh.rentArrears >= 2 || avgMood <= 12) {
+      const isStubborn = members.some((m) => (m.traits || []).includes('stubborn'));
+      const moodQuitThreshold = isStubborn ? 5 : 12;
+      if (hh.rentArrears >= 2 || avgMood <= moodQuitThreshold) {
         const crisisReason = hh.rentArrears >= 2 ? 'ค้างค่าเช่าสะสม ย้ายออกก่อนกำหนด' : 'อารมณ์พังต่อเนื่อง ขอย้ายออก';
         vacateHousehold(next, hh.id, 'crisis', crisisReason);
         next.stats.earlyMoveOuts += 1;
@@ -1387,32 +1997,43 @@ export function tickWeek(state) {
     }
 
     const upkeepInfo = computeMonthlyUpkeep(next);
-    const netClean = rentTotal - upkeepInfo.total;
-    next.cleanCash = Math.round(Math.max(0, next.cleanCash + netClean));
+    const netRentMinusUpkeep = rentTotal - upkeepInfo.total;
+    next.cash = Math.round(Math.max(0, next.cash + netRentMinusUpkeep));
     next.stats.totalRentCollected += rentTotal;
 
     const occupiedCount = Object.keys(next.households).length;
-    if (next.cleanCash < 1000 && next.dirtyCash < 1000 && occupiedCount === 0) {
-      next.cleanCash += 3500;
+    if (next.cash < 1000 && occupiedCount === 0) {
+      next.cash += 3500;
       pushLog(next, 'ได้เงินอุดหนุนซ่อมหอพักฉุกเฉิน +3,500', 'info');
     }
+
+    const f1Monthly = Math.round(safeNum(next.monthlyF1Income, 0));
+    const bribeMonthly = Math.round(safeNum(next.monthlyBribeIncome, 0));
+    const fineMonthly = Math.round(safeNum(next.monthlyFineIncome, 0));
+    const netTotal = Math.round(rentTotal + f1Monthly + bribeMonthly + fineMonthly - upkeepInfo.total);
 
     monthlyReport = {
       month: Math.floor(next.week / 4),
       week: next.week,
       rentTotal,
+      f1Monthly,
+      bribeMonthly,
+      fineMonthly,
       upkeep: upkeepInfo.total,
       repairCost: upkeepInfo.repairCost,
-      netClean,
+      netTotal,
       unpaidCount,
       occupiedRooms: occupiedCount,
       totalRooms: roomList.length,
-      cleanCash: next.cleanCash,
-      dirtyCash: next.dirtyCash,
+      cash: next.cash,
+      bribePool: next.bribePool,
       heat: Math.round(next.heat),
       pageRisk: Math.round(next.pageRisk),
     };
     next.lastMonthlyReport = monthlyReport;
+    next.monthlyF1Income = 0;
+    next.monthlyBribeIncome = 0;
+    next.monthlyFineIncome = 0;
   }
 
   // 5. High-Risk Punishment Events (Police Raid on heat >= 75/95, Page Expose on pageRisk >= 75)
@@ -1421,10 +2042,10 @@ export function tickWeek(state) {
     next.pendingEvent = {
       type: 'police_raid',
       title: 'สายตรวจบุกตรวจค้นหอพัก!',
-      text: `ระดับ Heat พุ่งถึง ${Math.round(next.heat)}% รถสายตรวจจอดเรียงหน้าตึกขอตรวจทะเบียนห้องเช่าทันที`,
+      text: `ระดับเพ่งเล็งพุ่งถึง ${Math.round(next.heat)}% รถสายตรวจจอดเรียงหน้าตึกขอตรวจทะเบียนห้องเช่าทันที`,
       choices: [
-        { label: 'ยอมจ่ายค่าปรับ (-3,500 & ยึดซองเทา 50%)', cleanCash: -3500 },
-        { label: 'ให้ค้นห้องสายเทา (ยึดซองเทา 80% & จับคนผิด)', cleanCash: 0 },
+        { label: 'ยอมจ่ายค่าปรับ (-3,500 & ยึดยอดสินบน 50%)', cash: -3500 },
+        { label: 'ให้ค้นห้องสายเทา (ยึดยอดสินบน 80% & จับคนผิด)', cash: 0 },
       ],
     };
     pushLog(next, 'สายตรวจบุกตรวจค้นหอพัก!', 'crisis');
@@ -1435,14 +2056,14 @@ export function tickWeek(state) {
       title: 'เพจดังแฉหอพักขึ้นฟีด!',
       text: `ความเสี่ยงเพจแฉแตะ ${Math.round(next.pageRisk)}% โพสต์รีวิวติดลบเริ่มแชร์ว่อนซอย ใบสมัครกำลังจะหดหาย`,
       choices: [
-        { label: 'ขอคุยก่อน (-1,800 · เพจแฉ -30%)', cleanCash: -1800 },
-        { label: 'เชิญตามสบาย (รีวิวตก 4 สัปดาห์)', cleanCash: 0 },
+        { label: 'ขอคุยก่อน (-1,800 · เพจแฉ -30%)', cash: -1800 },
+        { label: 'เชิญตามสบาย (รีวิวตก 4 สัปดาห์)', cash: 0 },
       ],
     };
     pushLog(next, 'เพจดังแฉหอพักขึ้นฟีด!', 'crisis');
   }
 
-  // 6. Mini-Arc trigger (if no pendingEvent)
+  // 6. Mini-Arc trigger
   if (!next.pendingEvent && Object.keys(next.households).length > 0) {
     if (next.activeArc && next.week >= next.activeArc.nextTriggerWeek) {
       const arc = (activeData.arcs.arcs || []).find((a) => a.id === next.activeArc.arcId);
@@ -1478,7 +2099,7 @@ export function tickWeek(state) {
     }
   }
 
-  // 7. Keep applicants topped up for vacant rooms
+  // 7. Keep applicants topped up
   ensureApplicantsForVacancy(next);
 
   next.rngState = rand.getState();

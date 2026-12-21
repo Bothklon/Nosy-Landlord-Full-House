@@ -70,21 +70,32 @@ export function inheritLook(parentA, parentB, rng) {
 }
 
 export function inheritTraits(parentA, parentB, traitsData, rng) {
-  const normalPool = (traitsData?.traits || []).map((t) => t.id);
+  const allNormal = traitsData?.traits || [];
+  const normalPool = allNormal.map((t) => t.id);
+  const habitIds = allNormal.filter((t) => t.layer === 'roomHabit').map((t) => t.id);
+  const socialIds = allNormal.filter((t) => t.layer === 'socialTrait').map((t) => t.id);
+
   const parentPool = [
     ...(Array.isArray(parentA?.traits) ? parentA.traits : []),
     ...(Array.isArray(parentB?.traits) ? parentB.traits : []),
   ].filter((id) => normalPool.includes(id));
 
   const chosen = new Set();
-  if (parentPool.length > 0) {
-    chosen.add(rng.pick(parentPool));
-  }
-  if (normalPool.length > 0 && (chosen.size === 0 || rng.chance(0.55))) {
-    const second = rng.chance(0.5) && parentPool.length > 0
-      ? rng.pick(parentPool)
-      : rng.pick(normalPool);
-    if (second) chosen.add(second);
+  if (habitIds.length > 0 && socialIds.length > 0) {
+    const parentHabits = parentPool.filter((id) => habitIds.includes(id));
+    const parentSocials = parentPool.filter((id) => socialIds.includes(id));
+    const h = parentHabits.length > 0 && rng.chance(0.7) ? rng.pick(parentHabits) : rng.pick(habitIds);
+    const s = parentSocials.length > 0 && rng.chance(0.7) ? rng.pick(parentSocials) : rng.pick(socialIds);
+    if (h) chosen.add(h);
+    if (s) chosen.add(s);
+  } else {
+    if (parentPool.length > 0) chosen.add(rng.pick(parentPool));
+    if (normalPool.length > 0 && (chosen.size === 0 || rng.chance(0.55))) {
+      const second = rng.chance(0.5) && parentPool.length > 0
+        ? rng.pick(parentPool)
+        : rng.pick(normalPool);
+      if (second) chosen.add(second);
+    }
   }
 
   let secretTrait = null;

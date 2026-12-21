@@ -2,70 +2,178 @@
   "traits": [
     {
       "id": "tidy",
+      "layer": "roomHabit",
       "name": "รักสะอาด",
-      "desc": "ห้องเนี้ยบกว่าหอตัวอย่าง อารมณ์นิ่ง ของไม่ค่อยพัง",
+      "desc": "ห้องเนี้ยบกว่าหอตัวอย่าง ยอมจ่ายค่าเช่าเพิ่มเล็กน้อยแต่ไม่ชอบห้องโล่งเกินไป",
       "moodDelta": 2,
-      "rentMod": 1.04
+      "rentMod": 1.04,
+      "needsBasicFurn": true
     },
     {
-      "id": "gossip",
-      "name": "สายเมาท์",
-      "desc": "ข่าวไวกว่าเน็ตหอ ชงคนอื่นจีบกันเก่ง แต่เสี่ยงพาเรื่องขึ้นเพจแฉ",
-      "moodDelta": 1,
-      "romanceBonus": 0.05,
-      "pageRiskDelta": 1
-    },
-    {
-      "id": "frugal",
-      "name": "สายประหยัด",
-      "desc": "เก็บทุกบาท จ่ายค่าเช่าตรงเป๊ะแทบไม่เคยเบี้ยว",
+      "id": "messy",
+      "layer": "roomHabit",
+      "name": "สายหมกขยะ",
+      "desc": "ไม่เรื่องมากเรื่องเฟอร์นิเจอร์ แต่ห้องโทรมไวและมีกลิ่นอับง่าย",
       "moodDelta": 0,
-      "reliabilityBonus": 0.08
+      "wearPerWeek": 1.2,
+      "smellRisk": true
+    },
+    {
+      "id": "quiet",
+      "layer": "roomHabit",
+      "name": "รักสงบ",
+      "desc": "อยู่เงียบเรียบร้อย ช่วยลดโอกาสมีดราม่า แต่แพ้เสียงดัง",
+      "moodDelta": 1,
+      "pageRiskDelta": -0.2,
+      "noiseSensitive": true
+    },
+    {
+      "id": "noisy",
+      "layer": "roomHabit",
+      "name": "สายปาร์ตี้",
+      "desc": "อารมณ์ดีง่าย เปิดลำโพงสนุกทั้งคืนจนข้างห้องอาจบ่น",
+      "moodDelta": 2,
+      "noiseMaker": true
     },
     {
       "id": "night_owl",
-      "name": "นกฮูกกลางคืน",
-      "desc": "ตาสว่างตอนเที่ยงคืน ขาประจำตู้บะหมี่ชั้น 1",
+      "layer": "roomHabit",
+      "name": "นกฮูกตื่นดึก",
+      "desc": "ตาสว่างตอนเที่ยงคืน มักทำงานกะดึกและแวะตู้บะหมี่ชั้น 1",
       "moodDelta": 1,
       "preferShift": "night"
     },
     {
-      "id": "romantic",
-      "name": "สายโรแมนติก",
-      "desc": "สบตาหน้าบันไดก็ใจสั่น มีลุ้นพบรักสร้างครอบครัวในหอ",
-      "moodDelta": 2,
-      "romanceBonus": 0.08
+      "id": "home_cook",
+      "layer": "roomHabit",
+      "name": "สายตั้งครัวในห้อง",
+      "desc": "ผัดกะเพราหอมฟุ้งทุกเย็น อารมณ์ดีแต่ห้องโทรมเร็วขึ้นเล็กน้อย",
+      "moodDelta": 1,
+      "wearPerWeek": 0.6,
+      "smellRisk": true
+    },
+    {
+      "id": "frugal",
+      "layer": "socialTrait",
+      "name": "สายประหยัด",
+      "desc": "เก็บทุกบาท จ่ายค่าเช่าตรงเป๊ะแต่ต่อรองมัดจำยาก",
+      "moodDelta": 0,
+      "reliabilityBonus": 0.08,
+      "hardBargain": true
+    },
+    {
+      "id": "pay_later",
+      "layer": "socialTrait",
+      "name": "สายหมุนเงิน",
+      "desc": "เงินเข้าช้ากว่ากำหนดบ่อย มีโอกาสขอผัดค่าเช่าสิ้นเดือน",
+      "moodDelta": 0,
+      "reliabilityBonus": -0.06,
+      "deferRentChance": 0.25
+    },
+    {
+      "id": "stubborn",
+      "layer": "socialTrait",
+      "name": "หัวแข็งไม่ยอมคน",
+      "desc": "อยู่ทนไม่ค่อยย้ายออกเอง แต่ถ้ามีเรื่องหรือเชิญออกจะปั่นเพจแฉหนักกว่าปกติ",
+      "moodDelta": 0,
+      "stayStubborn": true,
+      "evictPageRiskBonus": 3
+    },
+    {
+      "id": "gossip",
+      "layer": "socialTrait",
+      "name": "สายเมาท์",
+      "desc": "ข่าวไวกว่าเน็ตหอ ชงคนจีบกันเก่งและหูตาไวเรื่องห้องสายเทา แต่เสี่ยงพาเรื่องขึ้นเพจแฉ",
+      "moodDelta": 1,
+      "romanceBonus": 0.03,
+      "pageRiskDelta": 1,
+      "clueBoost": 0.18
     },
     {
       "id": "superstitious",
+      "layer": "socialTrait",
       "name": "สายมูตัวจริง",
-      "desc": "เชื่อฤกษ์ยามและเครื่องราง ห้องไหนติดยันต์จะอารมณ์ดีเป็นพิเศษ",
+      "desc": "เชื่อฤกษ์ยามและเครื่องราง ห้องไหนติดยันต์จะอารมณ์ดีเป็นพิเศษและช่วยกันดราม่า",
       "moodDelta": 1,
-      "amuletBonus": 5
+      "amuletBonus": 5,
+      "amuletPageReduce": 0.4
+    },
+    {
+      "id": "romantic",
+      "layer": "socialTrait",
+      "name": "สายโรแมนติก",
+      "desc": "สบตาหน้าบันไดก็ใจสั่น มีลุ้นพบรักสร้างครอบครัวในหอ",
+      "moodDelta": 2,
+      "romanceBonus": 0.06
     }
   ],
   "secretTraits": [
     {
+      "id": "secret_pet",
+      "kind": "rule_breaker",
+      "name": "แอบเลี้ยงสัตว์",
+      "publicHint": "มีเสียงก๊อกแก๊กและรอยขนสัตว์ติดหน้าประตูห้องบ่อย ๆ",
+      "nightClue": "ได้ยินเสียงร้องเบา ๆ กับรอยอุ้งเท้าหน้าห้อง",
+      "clueIcon": "paw",
+      "wearPerWeek": 1.5,
+      "petRentBonus": 250,
+      "inheritChance": 0.2
+    },
+    {
+      "id": "secret_roommate",
+      "kind": "rule_breaker",
+      "name": "แอบพาคนมาหารห้อง",
+      "publicHint": "รองเท้าหน้าห้องมีหลายคู่ทั้งที่แจ้งว่าอยู่คนเดียว",
+      "nightClue": "ค่าน้ำไฟพุ่งผิดปกติและมีคนเข้าออกห้องนี้ประจำ",
+      "clueIcon": "shoes",
+      "hiddenUpkeep": 180,
+      "inheritChance": 0.1
+    },
+    {
+      "id": "secret_hoarder",
+      "kind": "rule_breaker",
+      "name": "แอบสต็อกของหน้าห้อง",
+      "publicHint": "ลังพัสดุเริ่มล้นออกมานอกประตูจนทางเดินแคบลง",
+      "nightClue": "กองลังสินค้าวางเรียงชิดผนังโถงทางเดิน",
+      "clueIcon": "box",
+      "pageRiskPerWeek": 0.8,
+      "inheritChance": 0.15
+    },
+    {
       "id": "powder_dealer",
+      "kind": "shady",
       "name": "สายขายแป้ง",
       "publicHint": "ตีสองทีไร มีไรเดอร์มารับพัสดุถุงเล็กหน้าหอทุกที",
       "nightClue": "ถุงแป้งสีขาววางเรียงหน้าห้องตอนตีสอง พร้อมรอยผงจาง ๆ",
       "clueIcon": "bag",
-      "weeklyDirtyOffer": 1400,
+      "weeklyBribeOffer": 1400,
       "heatPerWeek": 3,
       "pageRiskPerWeek": 2,
       "inheritChance": 0.35
     },
     {
       "id": "secret_gamble",
+      "kind": "shady",
       "name": "โต๊ะบอลห้องเช่า",
       "publicHint": "ดึก ๆ มีคนแปลกหน้าแวะเคาะประตู บอกขอยืมน้ำแข็งแทบทุกคืน",
       "nightClue": "เสียงเขย่าถ้วยไฮโลกับเสียงเฮเบา ๆ ลอดใต้ประตูตอนเที่ยงคืน",
       "clueIcon": "dice",
-      "weeklyDirtyOffer": 1700,
-      "heatPerWeek": 4,
-      "pageRiskPerWeek": 1,
+      "weeklyBribeOffer": 1700,
+      "heatPerWeek": 3.5,
+      "pageRiskPerWeek": 2.5,
       "inheritChance": 0.35
+    },
+    {
+      "id": "mule_account",
+      "kind": "shady",
+      "name": "แก๊งบัญชีม้า",
+      "publicHint": "พกซิมการ์ดกับสมุดบัญชีเป็นปึก คุยโทรศัพท์เสียงเครียดหน้าบันได",
+      "nightClue": "แสงจอมือถือเรียงเป็นแถวในห้องพร้อมเสียงแจ้งเตือนโอนเงินรัว ๆ",
+      "clueIcon": "phone",
+      "weeklyBribeOffer": 2000,
+      "heatPerWeek": 4.5,
+      "pageRiskPerWeek": 1.5,
+      "inheritChance": 0.3
     }
   ]
 }

@@ -1,6 +1,7 @@
 /**
  * Save / Load / Defensive Migration / Transfer Code (NLFH1.)
  * Single Source of Truth: imports FURN_SLOTS, SAVE_VERSION, GAME_VERSION from engine.js
+ * Backward-compatible migration from v0.1.x / v0.2.1 (cleanCash + dirtyCash -> cash, removes floor.wing)
  * localStorage prefix: nlfh_
  */
 
@@ -42,15 +43,33 @@ function base64ToUtf8(b64) {
 }
 
 /**
- * Defensive state normalizer (v0.1.0 -> v0.1.1 safe migration):
+ * Defensive state normalizer (v0.1.0..v0.2.1 -> v0.2.2 safe migration):
+ * - Combines legacy cleanCash + dirtyCash -> cash when cash is missing
+ * - Strips legacy floor.wing cleanly
  * - Prevents NaN / Infinity across all numeric fields
  * - Enforces FURN_SLOTS from engine.js (Single Source of Truth)
- * - Migrates legacy age20Decided -> age20Resolved and adds hiddenRevealed: false
  */
 export function normalizeState(raw) {
   const base = createInitialState(safeNum(raw?.seed, 20261221));
   if (!raw || typeof raw !== 'object') return base;
   const maxAgeWeeks = Math.max(0, getWeeksPerAgeYear() - 1);
+
+  // Unified cash migration (v0.2.1 cleanCash + dirtyCash -> v0.2.2 cash)
+  let migratedCash = base.cash;
+  if (raw.cash !== undefined && Number.isFinite(Number(raw.cash))) {
+    migratedCash = Math.max(0, Math.round(Number(raw.cash)));
+  } else if (raw.cleanCash !== undefined || raw.dirtyCash !== undefined) {
+    const cleanPart = Math.max(0, safeNum(raw.cleanCash, 0));
+    const dirtyPart = Math.max(0, safeNum(raw.dirtyCash, 0));
+    migratedCash = Math.round(cleanPart + dirtyPart);
+  }
+
+  let migratedBribePool = 0;
+  if (raw.bribePool !== undefined && Number.isFinite(Number(raw.bribePool))) {
+    migratedBribePool = Math.max(0, Math.round(Number(raw.bribePool)));
+  } else if (raw.dirtyCash !== undefined && Number.isFinite(Number(raw.dirtyCash))) {
+    migratedBribePool = Math.max(0, Math.round(Number(raw.dirtyCash)));
+  }
 
   const out = {
     ...base,
@@ -62,14 +81,22 @@ export function normalizeState(raw) {
     hrRngState: safeNum(raw.hrRngState, base.hrRngState) >>> 0,
     seq: Math.max(10, Math.floor(safeNum(raw.seq, base.seq))),
     week: Math.max(1, Math.floor(safeNum(raw.week, 1))),
-    cleanCash: Math.max(0, Math.round(safeNum(raw.cleanCash, base.cleanCash))),
-    dirtyCash: Math.max(0, Math.round(safeNum(raw.dirtyCash, 0))),
+    cash: migratedCash,
+    bribePool: migratedBribePool,
+    monthlyBribeIncome: Math.max(0, Math.round(safeNum(raw.monthlyBribeIncome, 0))),
+    monthlyF1Income: Math.max(0, Math.round(safeNum(raw.monthlyF1Income, 0))),
+    monthlyFineIncome: Math.max(0, Math.round(safeNum(raw.monthlyFineIncome, 0))),
     heat: clamp(safeNum(raw.heat, 0), 0, 100),
     pageRisk: clamp(safeNum(raw.pageRisk, 0), 0, 100),
     ratingPenaltyWeeks: Math.max(0, Math.floor(safeNum(raw.ratingPenaltyWeeks, 0))),
+    dormRules: {
+      allowPets: Boolean(raw.dormRules?.allowPets),
+      quietHours: Boolean(raw.dormRules?.quietHours),
+      strictScreen: Boolean(raw.dormRules?.strictScreen),
+    },
   };
 
-  // Building width (migrate legacy 3-slot saves cleanly to minimum 5 slots, preserving wider expansions)
+  // Building width (migrate legacy 3-slot saves cleanly to minimum 5 slots)
   const minWidth = Math.max(5, Math.floor(safeNum(base.buildingWidth, 5)));
   let detectedWidth = Math.max(minWidth, Math.floor(safeNum(raw.buildingWidth, 0)));
   if (Array.isArray(raw.floors)) {
@@ -87,7 +114,7 @@ export function normalizeState(raw) {
   }
   out.buildingWidth = detectedWidth;
 
-  // Floors
+  // Floors (strips legacy floor.wing cleanly)
   if (Array.isArray(raw.floors) && raw.floors.length >= 1) {
     out.floors = raw.floors.map((f, idx) => {
       const floorNum = Math.max(1, Math.floor(safeNum(f?.floor, idx + 1)));
@@ -97,7 +124,6 @@ export function normalizeState(raw) {
         kind,
         hasStairs: floorNum === 1 ? true : Boolean(f?.hasStairs),
         hasElevator: Boolean(f?.hasElevator),
-        wing: Boolean(f?.wing),
         slots: detectedWidth,
       };
       if (kind === 'hub') {
@@ -130,6 +156,7 @@ export function normalizeState(raw) {
         furniture: furn,
         lastClueWeek: Math.max(0, Math.floor(safeNum(r.lastClueWeek, 0))),
         lastInspectedWeek: Math.max(0, Math.floor(safeNum(r.lastInspectedWeek, 0))),
+        wearScore: Math.max(0, safeNum(r.wearScore, 0)),
       };
     }
   }
@@ -146,12 +173,13 @@ export function normalizeState(raw) {
         rentArrears: Math.max(0, Math.floor(safeNum(h.rentArrears, 0))),
         shadyDealActive: Boolean(h.shadyDealActive),
         shadyDecision: typeof h.shadyDecision === 'string' ? h.shadyDecision : null,
+        shadyDealCooldownUntil: Math.max(0, Math.floor(safeNum(h.shadyDealCooldownUntil, 0))),
         createdWeek: Math.max(1, Math.floor(safeNum(h.createdWeek, 1))),
       };
     }
   }
 
-  // Persons (supports v0.1.0 -> v0.1.1 migration)
+  // Persons
   out.persons = {};
   if (raw.persons && typeof raw.persons === 'object') {
     for (const [pid, p] of Object.entries(raw.persons)) {
@@ -159,6 +187,10 @@ export function normalizeState(raw) {
       const resolved20 = typeof p.age20Resolved === 'boolean'
         ? p.age20Resolved
         : Boolean(p.age20Decided);
+      const traits = Array.isArray(p.traits) ? p.traits.filter((x) => typeof x === 'string') : [];
+      const revealedTraits = Array.isArray(p.revealedTraits)
+        ? p.revealedTraits.filter((x) => typeof x === 'string')
+        : [];
       out.persons[pid] = {
         id: typeof p.id === 'string' ? p.id : pid,
         name: typeof p.name === 'string' ? p.name : 'ลูกบ้าน',
@@ -168,7 +200,10 @@ export function normalizeState(raw) {
         jobId: typeof p.jobId === 'string' ? p.jobId : null,
         shift: ['morning', 'evening', 'night'].includes(p.shift) ? p.shift : 'morning',
         look: p.look && typeof p.look === 'object' ? { ...p.look } : null,
-        traits: Array.isArray(p.traits) ? p.traits.filter((x) => typeof x === 'string') : [],
+        traits,
+        revealedTraits,
+        interviewNotes: Array.isArray(p.interviewNotes) ? p.interviewNotes.filter((x) => typeof x === 'string') : [],
+        depositPaid: Math.max(0, Math.round(safeNum(p.depositPaid, 0))),
         secretTrait: typeof p.secretTrait === 'string' ? p.secretTrait : null,
         hiddenRevealed: Boolean(p.hiddenRevealed),
         mood: clamp(safeNum(p.mood, 70), 0, 100),
@@ -178,6 +213,8 @@ export function normalizeState(raw) {
         parentIds: Array.isArray(p.parentIds) ? p.parentIds.filter((x) => typeof x === 'string') : [],
         age20Resolved: resolved20,
         status: ['active', 'waiting_room', 'alumni', 'passed'].includes(p.status) ? p.status : 'active',
+        moveInWeek: Math.max(0, Math.floor(safeNum(p.moveInWeek, 0))),
+        moveInProp: typeof p.moveInProp === 'string' ? p.moveInProp : null,
       };
     }
   }
@@ -203,8 +240,19 @@ export function normalizeState(raw) {
         shift: ['morning', 'evening', 'night'].includes(a.shift) ? a.shift : 'morning',
         look: a.look && typeof a.look === 'object' ? { ...a.look } : null,
         traits: Array.isArray(a.traits) ? a.traits.filter((x) => typeof x === 'string') : [],
+        revealedTraits: Array.isArray(a.revealedTraits) ? a.revealedTraits.filter((x) => typeof x === 'string') : [],
         secretTrait: typeof a.secretTrait === 'string' ? a.secretTrait : null,
+        firstImpression: typeof a.firstImpression === 'string' ? a.firstImpression : '',
         publicHint: typeof a.publicHint === 'string' ? a.publicHint : '',
+        referredBy: a.referredBy && typeof a.referredBy === 'object'
+          ? { personId: String(a.referredBy.personId || ''), name: String(a.referredBy.name || '') }
+          : null,
+        patience: clamp(Math.floor(safeNum(a.patience, 3)), 1, 5),
+        askedTopics: Array.isArray(a.askedTopics) ? a.askedTopics.filter((x) => typeof x === 'string') : [],
+        interviewLog: Array.isArray(a.interviewLog) ? a.interviewLog.slice(0, 10) : [],
+        interviewNotes: Array.isArray(a.interviewNotes) ? a.interviewNotes.filter((x) => typeof x === 'string') : [],
+        lastTell: typeof a.lastTell === 'string' ? a.lastTell : null,
+        negotiatedDeposit: Boolean(a.negotiatedDeposit),
         depositOffer: Math.max(0, Math.round(safeNum(a.depositOffer, 0))),
         expiresWeek: Math.max(1, Math.floor(safeNum(a.expiresWeek, out.week + 4))),
       };
@@ -217,17 +265,31 @@ export function normalizeState(raw) {
       }
       return baseApp;
     }) : [];
+
   out.activeArc = raw.activeArc && typeof raw.activeArc === 'object' ? { ...raw.activeArc } : null;
   out.completedArcs = Array.isArray(raw.completedArcs) ? raw.completedArcs.filter((x) => typeof x === 'string') : [];
   out.recentBubbles = Array.isArray(raw.recentBubbles) ? raw.recentBubbles.filter((x) => typeof x === 'string') : [];
   out.pendingEvent = raw.pendingEvent && typeof raw.pendingEvent === 'object' ? structuredClone(raw.pendingEvent) : null;
   out.lastMonthlyReport = raw.lastMonthlyReport && typeof raw.lastMonthlyReport === 'object' ? { ...raw.lastMonthlyReport } : null;
+  out.chatNotices = Array.isArray(raw.chatNotices)
+    ? raw.chatNotices.slice(0, 30).map((m) => ({
+      id: String(m?.id || ''),
+      week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
+      kind: String(m?.kind || 'info'),
+      text: String(m?.text || ''),
+      read: Boolean(m?.read),
+    }))
+    : [];
   out.logs = Array.isArray(raw.logs) ? raw.logs.slice(0, 40) : [];
 
   out.stats = { ...base.stats };
   if (raw.stats && typeof raw.stats === 'object') {
     for (const k of Object.keys(base.stats)) {
-      out.stats[k] = Math.max(0, safeNum(raw.stats[k], 0));
+      if (k === 'totalBribeCollected' && raw.stats.totalBribeCollected === undefined && raw.stats.totalDirtyCollected !== undefined) {
+        out.stats[k] = Math.max(0, safeNum(raw.stats.totalDirtyCollected, 0));
+      } else {
+        out.stats[k] = Math.max(0, safeNum(raw.stats[k], 0));
+      }
     }
   }
 
@@ -308,7 +370,7 @@ export function clearLocal(customStorage = null) {
 
 export function loadMeta(customStorage = null) {
   const store = getStorage(customStorage);
-  const fallback = { lastSeenVersion: '', bestWeek: 0, bestCleanCash: 0 };
+  const fallback = { lastSeenVersion: '', bestWeek: 0, bestCash: 0 };
   if (!store) return fallback;
   try {
     const raw = store.getItem(META_KEY);

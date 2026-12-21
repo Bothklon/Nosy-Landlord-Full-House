@@ -29,7 +29,15 @@ function getRoomClueText(state, roomObj) {
     .find((p) => p && p.secretTrait);
   if (!shadyP) return null;
   if (shadyP.hiddenRevealed) {
-    return shadyP.secretTrait === 'powder_dealer' ? 'สายขายแป้ง!' : 'โต๊ะบอลดึก!';
+    const clueMap = {
+      powder_dealer: 'สายขายแป้ง!',
+      secret_gamble: 'โต๊ะบอลดึก!',
+      mule_account: 'แก๊งบัญชีม้า!',
+      secret_pet: 'แอบเลี้ยงสัตว์!',
+      secret_roommate: 'แอบหารห้อง!',
+      secret_hoarder: 'สต็อกของล้น!',
+    };
+    return clueMap[shadyP.secretTrait] || 'จับโป๊ะแล้ว!';
   }
   return 'น่าสงสัยดึก!';
 }

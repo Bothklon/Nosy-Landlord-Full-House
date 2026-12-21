@@ -10,6 +10,8 @@ import {
   buyFurniture,
   inspectRoom,
   decideShadyResident,
+  cancelShadyDeal,
+  isShadySecret,
   acceptApplicant,
   resolveBubble,
   resolveArcChoice,
@@ -27,8 +29,8 @@ initGameData(data);
 function runSuite(label, runs, weeksPerRun, seedOffset) {
   let nanRuns = 0;
   let softlockRuns = 0;
-  let totalClean = 0;
-  let totalDirty = 0;
+  let totalCash = 0;
+  let totalBribeCollected = 0;
   let totalRooms = 0;
   let totalFloors = 0;
   let totalMarriages = 0;
@@ -52,10 +54,10 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     for (let w = 0; w < weeksPerRun; w += 1) {
       // Resolve pending events (police_raid, page_expose, arc)
       if (s.pendingEvent?.type === 'police_raid') {
-        const res = resolvePoliceRaid(s, s.cleanCash >= 4000 ? 0 : 1);
+        const res = resolvePoliceRaid(s, s.cash >= 4000 ? 0 : 1);
         if (res.ok) s = res.state;
       } else if (s.pendingEvent?.type === 'page_expose') {
-        const res = resolvePageExpose(s, s.cleanCash >= 2500 ? 0 : 1);
+        const res = resolvePageExpose(s, s.cash >= 2500 ? 0 : 1);
         if (res.ok) s = res.state;
       } else if (s.pendingEvent?.type === 'arc') {
         const choices = s.pendingEvent.episode?.choices || [];
@@ -73,7 +75,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         }
       }
 
-      // Inspect suspicious rooms & decide shady deals
+      // Inspect suspicious rooms, decide shady/rule-breaker deals, and cancel bribe if heat is high
       for (const rm of Object.values(s.rooms)) {
         if (!rm.householdId) continue;
         const hh = s.households[rm.householdId];
@@ -82,17 +84,29 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
           const insp = inspectRoom(s, rm.id);
           if (insp.ok) s = insp.state;
         }
-        const revealed = hh.memberIds.some((pid) => s.persons[pid]?.secretTrait && s.persons[pid]?.hiddenRevealed);
-        if (revealed && !hh.shadyDealActive) {
-          const act = botRng.next() < shadyBias ? 'extort' : (botRng.chance(0.5) ? 'report' : 'evict');
-          const dec = decideShadyResident(s, rm.id, act);
+        const revealedPerson = hh.memberIds
+          .map((pid) => s.persons[pid])
+          .find((p) => p && p.status === 'active' && p.secretTrait && p.hiddenRevealed);
+        if (revealedPerson && isShadySecret(revealedPerson.secretTrait)) {
+          if (hh.shadyDealActive && s.heat >= 68 && botRng.chance(0.5)) {
+            const cRes = cancelShadyDeal(s, rm.id);
+            if (cRes.ok) s = cRes.state;
+          } else if (!hh.shadyDealActive) {
+            const act = (s.heat < 65 && botRng.next() < shadyBias)
+              ? 'extort'
+              : (botRng.chance(0.5) ? 'report' : 'evict');
+            const dec = decideShadyResident(s, rm.id, act);
+            if (dec.ok) s = dec.state;
+          }
+        } else if (revealedPerson) {
+          const dec = decideShadyResident(s, rm.id, 'fine');
           if (dec.ok) s = dec.state;
         }
       }
 
       // Build stairs on residential floors without stairs
       for (const f of s.floors) {
-        if (f.kind === 'residential' && !f.hasStairs && s.cleanCash >= 2600) {
+        if (f.kind === 'residential' && !f.hasStairs && s.cash >= 2600) {
           const res = buildStairs(s, f.floor);
           if (res.ok) s = res.state;
         }
@@ -101,7 +115,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
       // Build F1 amenities
       const f1 = s.floors[0];
       const emptyF1 = f1.amenities.findIndex((a) => !a);
-      if (emptyF1 !== -1 && s.cleanCash >= 4500 && botRng.chance(0.3)) {
+      if (emptyF1 !== -1 && s.cash >= 4500 && botRng.chance(0.3)) {
         const am = data.catalog.F1_AMENITIES[emptyF1 % data.catalog.F1_AMENITIES.length];
         const res = buildF1Amenity(s, emptyF1, am.id);
         if (res.ok) s = res.state;
@@ -111,7 +125,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
       for (const f of s.floors) {
         if (f.kind !== 'residential' || !f.hasStairs) continue;
         for (let slot = 0; slot < f.slots; slot += 1) {
-          if (s.cleanCash >= 3800) {
+          if (s.cash >= 3800) {
             const res = buildRoom(s, f.floor, slot, 1);
             if (res.ok) {
               s = res.state;
@@ -132,17 +146,16 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
 
       // Buy furniture or upgrade rooms
       const roomList = Object.values(s.rooms);
-      if (roomList.length > 0 && s.cleanCash >= 4200 && botRng.chance(0.3)) {
+      if (roomList.length > 0 && s.cash >= 4200 && botRng.chance(0.3)) {
         const rm = botRng.pick(roomList);
         const furn = botRng.pick(data.catalog.FURNITURE);
         if (rm && furn) {
-          const wallet = s.dirtyCash >= furn.cost && botRng.next() < shadyBias ? 'dirty' : 'clean';
-          const res = buyFurniture(s, rm.id, furn.id, wallet);
+          const res = buyFurniture(s, rm.id, furn.id);
           if (res.ok) s = res.state;
         }
       }
 
-      if (roomList.length > 0 && s.cleanCash >= 8500 && botRng.chance(0.12)) {
+      if (roomList.length > 0 && s.cash >= 8500 && botRng.chance(0.12)) {
         const rm = botRng.pick(roomList);
         if (rm && rm.level < 3) {
           const res = upgradeRoom(s, rm.id);
@@ -151,7 +164,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
       }
 
       // Expand floor when wealthy
-      if (s.cleanCash >= 13000 && s.floors.length < 5) {
+      if (s.cash >= 13000 && s.floors.length < 5) {
         const res = buildFloor(s);
         if (res.ok) s = res.state;
       }
@@ -162,11 +175,10 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     }
 
     if (hasAnyNaN(s)) nanRuns += 1;
-    const totalCash = s.cleanCash + s.dirtyCash;
-    if (totalCash < 1000 && Object.keys(s.households).length === 0) softlockRuns += 1;
+    if (s.cash < 1000 && Object.keys(s.households).length === 0) softlockRuns += 1;
 
-    totalClean += s.cleanCash;
-    totalDirty += s.dirtyCash;
+    totalCash += s.cash;
+    totalBribeCollected += s.stats.totalBribeCollected || 0;
     totalRooms += Object.keys(s.rooms).length;
     totalFloors += s.floors.length;
     totalMarriages += s.stats.marriages;
@@ -182,10 +194,11 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     maxHeatSum += peakHeat;
   }
 
+  const monthsPerRun = Math.max(1, weeksPerRun / 4);
   console.log(`\n=== ${label} (${runs} runs × ${weeksPerRun} weeks / ${Math.round(weeksPerRun / 4)} in-game years) ===`);
   console.log(`NaN Rate:        ${((nanRuns / runs) * 100).toFixed(2)}% (${nanRuns}/${runs})`);
   console.log(`Softlock Rate:   ${((softlockRuns / runs) * 100).toFixed(2)}% (${softlockRuns}/${runs})`);
-  console.log(`Avg Clean Cash:  ${Math.round(totalClean / runs).toLocaleString()} | Avg Dirty Cash: ${Math.round(totalDirty / runs).toLocaleString()}`);
+  console.log(`Avg Cash:        ${Math.round(totalCash / runs).toLocaleString()} | Avg Bribe/mo: ${Math.round(totalBribeCollected / runs / monthsPerRun).toLocaleString()}`);
   console.log(`Avg Floors:      ${(totalFloors / runs).toFixed(2)} | Avg Rooms: ${(totalRooms / runs).toFixed(2)} | Avg Peak Heat: ${(maxHeatSum / runs).toFixed(1)}%`);
   console.log(`Risk Events:     policeRaids=${totalPoliceRaids} | pageExposes=${totalPageExposes} | shadyReveals=${totalShadyReveals}`);
   console.log(`Life Cycle:      marriages=${totalMarriages} (${(totalMarriages / runs).toFixed(2)}/run) | births=${totalBirths} (${(totalBirths / runs).toFixed(2)}/run)`);

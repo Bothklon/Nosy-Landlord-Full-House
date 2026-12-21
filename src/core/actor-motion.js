@@ -310,29 +310,31 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       let a = actors.get(desc.id);
 
       if (!a) {
-        // Initial spawn: ALWAYS start inside own room (never warp to sidewalk on boot)
+        // Initial spawn: if newly moved in with a first-day carry prop, walk in from sidewalk up to room!
         const commuteSide = rng.chance(0.5) ? 'left' : 'right';
         const bootStagger = desc.isWorking
           ? (timeOfDay === 'morning' ? (300 + rng.int(0, 1900)) : (300 + rng.int(0, 2700)))
           : 0;
+        const doMoveIn = Boolean(desc.justMovedIn && desc.moveInProp && !desc.isWorking);
         a = {
           id: desc.id,
-          x: desc.homePos.x,
-          y: desc.homePos.y,
-          floor: desc.floor,
-          zone: 'room',
+          roomId: desc.roomId,
+          x: doMoveIn ? desc.frontDoorX : desc.homePos.x,
+          y: doMoveIn ? desc.streetY : desc.homePos.y,
+          floor: doMoveIn ? 0 : desc.floor,
+          zone: doMoveIn ? 'street' : 'room',
           facing: 1,
           bobPhase: 0,
           opacity: 1,
           hidden: false,
-          carryProp: null,
+          carryProp: doMoveIn ? desc.moveInProp : null,
           waypoints: [],
-          state: 'room_idle',
-          mode: 'idle',
+          state: doMoveIn ? 'move_in' : 'room_idle',
+          mode: doMoveIn ? 'move_in' : 'idle',
           speedMul: 1,
           commuteSide,
           desiredWorking: Boolean(desc.isWorking),
-          staggerDelayMs: bootStagger,
+          staggerDelayMs: doMoveIn ? 0 : bootStagger,
           corridorPhase: null,
           corridorTimerMs: 0,
           corridorTarget: null,
@@ -342,13 +344,37 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
           sneakCooldownMs: nextSneakDelayMs(),
           nightSettled: false,
         };
-        if (desc.isWorking) {
+        if (doMoveIn) {
+          const moveInRoute = buildCommuteInRoute(state, a, desc);
+          moveInRoute.push({ kind: 'drop_prop' });
+          setWaypoints(a, moveInRoute, 'move_in', 0.9);
+        } else if (desc.isWorking) {
           const route = buildCommuteOutRoute(state, a, desc);
           setWaypoints(a, route, 'commute_out', 1);
         }
         actors.set(desc.id, a);
         applyActorDom(desc.id, a);
         return;
+      }
+
+      // Existing actor moved / swapped to a different room -> reset coordinates immediately!
+      if (a.roomId !== desc.roomId) {
+        a.roomId = desc.roomId;
+        a.x = desc.homePos.x;
+        a.y = desc.homePos.y;
+        a.floor = desc.floor;
+        a.zone = 'room';
+        a.waypoints = [];
+        a.corridorPhase = null;
+        a.corridorTimerMs = 0;
+        a.corridorTarget = null;
+        a.waitTimerMs = 0;
+        a.opacity = 1;
+        a.hidden = false;
+        a.state = 'room_idle';
+        a.mode = 'idle';
+        a.nightSettled = false;
+        applyActorDom(desc.id, a);
       }
 
       // Existing actor: detect shift transition
@@ -671,6 +697,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     const parentLayer = dom?.outer?.parentNode?.getAttribute?.('id') || null;
     return {
       id: a.id,
+      roomId: a.roomId,
       x: a.x,
       y: a.y,
       floor: a.floor,

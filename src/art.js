@@ -14,6 +14,7 @@
 import { el, rect, thaiLabel, createShadowboxDefs } from './scene-kit.js';
 import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
+import { isShadySecret, getMoveInPropForPerson } from './engine.js';
 import {
   applyShadowboxTod,
   buildBackdropLayer,
@@ -495,7 +496,9 @@ export function createDormMotionAdapter() {
             homePos,
             workPos,
             isWorking: isPersonWorkingAt(p, timeOfDay),
-            hasSecretTrait: Boolean(p.secretTrait),
+            hasSecretTrait: isShadySecret(p.secretTrait),
+            justMovedIn: Boolean(p.moveInWeek && p.moveInWeek === state.week),
+            moveInProp: p.moveInProp || getMoveInPropForPerson(p),
             floor: roomObj.floor,
             slot: roomObj.slot,
             roomId: roomObj.id,
@@ -738,8 +741,16 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
       const shadyP = members.find((p) => p.secretTrait);
       if (shadyP) {
+        const clueMap = {
+          powder_dealer: 'สายขายแป้ง!',
+          secret_gamble: 'โต๊ะบอลดึก!',
+          mule_account: 'แก๊งบัญชีม้า!',
+          secret_pet: 'แอบเลี้ยงสัตว์!',
+          secret_roommate: 'แอบหารห้อง!',
+          secret_hoarder: 'สต็อกของล้น!',
+        };
         const clueText = shadyP.hiddenRevealed
-          ? (shadyP.secretTrait === 'powder_dealer' ? 'สายขายแป้ง!' : 'โต๊ะบอลดึก!')
+          ? (clueMap[shadyP.secretTrait] || 'จับโป๊ะแล้ว!')
           : 'น่าสงสัยดึก!';
         roomHit.appendChild(createNightClueBadge(rx, ry, rw, clueText));
       }

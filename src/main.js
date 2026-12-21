@@ -12,11 +12,17 @@ import {
   expandBuildingWidth,
   buildStairs,
   buildF1Amenity,
+  demolishF1Amenity,
   buildRoom,
   upgradeRoom,
   buyFurniture,
   inspectRoom,
   decideShadyResident,
+  cancelShadyDeal,
+  setDormRule,
+  askInterviewQuestion,
+  negotiateApplicantDeposit,
+  markChatNoticesRead,
   acceptApplicant,
   rejectApplicant,
   refreshApplicants,
@@ -108,7 +114,6 @@ const uiState = {
   monthlyReport: null,
   lifeNotice: null,
   lifeQueue: [],
-  payWallet: 'clean',
   tutorialStep: null,
   activeBubble: null,
   nextBubbleCooldownMs: null,
@@ -264,9 +269,53 @@ function handleAction(target) {
     fitCamera(cameraMode === 'play' ? 'fitAll' : 'play');
     return;
   }
-  if (act === 'setWallet') {
-    uiState.payWallet = target.dataset.wallet === 'dirty' ? 'dirty' : 'clean';
+  if (act === 'openAccount') {
+    uiState.modal = { kind: 'account' };
     renderAll();
+    return;
+  }
+  if (act === 'openChat') {
+    const res = markChatNoticesRead(state);
+    if (res.ok) {
+      state = res.state;
+      saveLocal(state);
+    }
+    uiState.modal = { kind: 'chat' };
+    renderAll();
+    return;
+  }
+  if (act === 'openInterview') {
+    uiState.modal = { kind: 'interview', appId: target.dataset.appId, roomId: target.dataset.roomId || null };
+    renderAll();
+    return;
+  }
+  if (act === 'askInterview') {
+    const res = askInterviewQuestion(state, target.dataset.appId, target.dataset.topic);
+    if (!res.ok) return showToast('ถามหัวข้อนี้ไปแล้ว');
+    if (res.walkedOut) {
+      uiState.modal = { kind: 'applicants', roomId: target.dataset.roomId || null };
+      commit(res.state, 'ผู้สมัครรู้สึกอึดอัดและขอถอนตัว');
+    } else {
+      commit(res.state);
+    }
+    return;
+  }
+  if (act === 'negotiateDeposit') {
+    const res = negotiateApplicantDeposit(state, target.dataset.appId, target.dataset.mode);
+    if (!res.ok) return showToast('ต่อรองมัดจำไปแล้ว');
+    if (res.walkedOut) {
+      uiState.modal = { kind: 'applicants', roomId: target.dataset.roomId || null };
+      commit(res.state, 'ผู้สมัครไม่ตกลงและขอถอนตัว');
+    } else {
+      commit(res.state);
+    }
+    return;
+  }
+  if (act === 'toggleDormRule') {
+    const key = target.dataset.rule;
+    const cur = Boolean(state.dormRules?.[key]);
+    const res = setDormRule(state, key, !cur);
+    if (res.ok) commit(res.state, 'อัปเดตกฎหอพักเรียบร้อย');
     return;
   }
   if (act === 'cycleSpeed') {
@@ -363,55 +412,62 @@ function handleAction(target) {
 
   // Gameplay actions
   if (act === 'confirmBuildStairs') {
-    const res = buildStairs(state, Number(target.dataset.floor), uiState.payWallet);
-    if (!res.ok) return showToast('เงินในกระเป๋าที่เลือกไม่พอสร้างบันได');
+    const res = buildStairs(state, Number(target.dataset.floor));
+    if (!res.ok) return showToast('เงินหอไม่พอสร้างบันได');
     uiState.modal = null;
     advanceTutorialIf('build_stairs', 'build_room');
     commit(res.state, 'สร้างบันไดเรียบร้อย');
     return;
   }
   if (act === 'confirmBuildRoom') {
-    const res = buildRoom(state, Number(target.dataset.floor), Number(target.dataset.slot), Number(target.dataset.level), uiState.payWallet);
-    if (!res.ok) return showToast('สร้างห้องไม่ได้ (เช็กพื้นที่หรือเงินในกระเป๋า)');
+    const res = buildRoom(state, Number(target.dataset.floor), Number(target.dataset.slot), Number(target.dataset.level));
+    if (!res.ok) return showToast('สร้างห้องไม่ได้ (เช็กพื้นที่หรือเงินหอ)');
     uiState.modal = null;
     advanceTutorialIf('build_room', 'accept_tenant');
     commit(res.state, 'สร้างห้องพักเรียบร้อย มีใบสมัครเข้ามาแล้ว!');
     return;
   }
   if (act === 'confirmBuildF1') {
-    const res = buildF1Amenity(state, Number(target.dataset.slot), target.dataset.amenity, uiState.payWallet);
-    if (!res.ok) return showToast('เงินไม่พอติดตั้งสิ่งอำนวยความสะดวก');
+    const res = buildF1Amenity(state, Number(target.dataset.slot), target.dataset.amenity);
+    if (!res.ok) return showToast('เงินหอไม่พอติดตั้งสิ่งอำนวยความสะดวก');
     uiState.modal = null;
     advanceTutorialIf('build_f1', null);
     commit(res.state, 'ติดตั้งโซนส่วนกลางชั้น 1 เรียบร้อย');
     return;
   }
+  if (act === 'demolishF1') {
+    const res = demolishF1Amenity(state, Number(target.dataset.slot));
+    if (!res.ok) return showToast('รื้อร้านไม่สำเร็จ');
+    uiState.modal = null;
+    commit(res.state, `รื้อร้านแล้ว คืนเงิน +${res.refund.toLocaleString()} บาท`);
+    return;
+  }
   if (act === 'confirmBuildFloor') {
-    const res = buildFloor(state, uiState.payWallet);
-    if (!res.ok) return showToast('เงินไม่พอต่อเติมชั้นใหม่');
+    const res = buildFloor(state);
+    if (!res.ok) return showToast('เงินหอไม่พอต่อเติมชั้นใหม่');
     uiState.modal = null;
     commit(res.state, `ต่อเติมชั้น ${res.floor} สำเร็จ!`);
     fitCamera(cameraMode);
     return;
   }
   if (act === 'confirmExpandWidth') {
-    const res = expandBuildingWidth(state, uiState.payWallet);
-    if (!res.ok) return showToast('เงินไม่พอขยายตึกด้านข้าง');
+    const res = expandBuildingWidth(state);
+    if (!res.ok) return showToast('เงินหอไม่พอขยายตึกด้านข้าง');
     uiState.modal = null;
     commit(res.state, `ขยายตึกเป็น ${res.buildingWidth} ช่อง/ชั้น สำเร็จ!`);
     applyCamera();
     return;
   }
   if (act === 'confirmUpgradeRoom') {
-    const res = upgradeRoom(state, target.dataset.roomId, uiState.payWallet);
-    if (!res.ok) return showToast('ขยายห้องไม่ได้ (ช่องข้าง ๆ ไม่ว่างหรือเงินไม่พอ)');
+    const res = upgradeRoom(state, target.dataset.roomId);
+    if (!res.ok) return showToast('ขยายห้องไม่ได้ (ช่องข้าง ๆ ไม่ว่างหรือเงินหอไม่พอ)');
     commit(res.state, 'ขยายห้องเรียบร้อย!');
     return;
   }
   if (act === 'confirmBuyFurn') {
-    const res = buyFurniture(state, target.dataset.roomId, target.dataset.furnId, uiState.payWallet);
-    if (!res.ok) return showToast('เงินในกระเป๋าที่เลือกไม่พอ');
-    commit(res.state, res.revealedCount > 0 ? 'ติดกล้องแล้ว จับโป๊ะสายเทาในห้องได้ทันที!' : 'ติดตั้งเฟอร์นิเจอร์แล้ว');
+    const res = buyFurniture(state, target.dataset.roomId, target.dataset.furnId);
+    if (!res.ok) return showToast('เงินหอไม่พอซื้อเฟอร์นิเจอร์');
+    commit(res.state, res.revealedCount > 0 ? 'ติดกล้องแล้ว จับโป๊ะในห้องได้ทันที!' : 'ติดตั้งเฟอร์นิเจอร์แล้ว');
     return;
   }
   if (act === 'inspectRoom') {
@@ -422,9 +478,15 @@ function handleAction(target) {
   }
   if (act === 'decideShady') {
     const res = decideShadyResident(state, target.dataset.roomId, target.dataset.shadyAct);
-    if (!res.ok) return showToast('ยังไม่ได้จับโป๊ะสายเทาในห้องนี้');
-    if (target.dataset.shadyAct !== 'extort') uiState.modal = null;
-    commit(res.state, 'ดำเนินการกับผู้เช่าสายเทาเรียบร้อย');
+    if (!res.ok) return showToast('ยังดำเนินการไม่ได้ในตอนนี้');
+    if (['evict', 'report', 'evict_breach'].includes(target.dataset.shadyAct)) uiState.modal = null;
+    commit(res.state, 'ดำเนินการเรียบร้อย');
+    return;
+  }
+  if (act === 'cancelShadyDeal') {
+    const res = cancelShadyDeal(state, target.dataset.roomId);
+    if (!res.ok) return showToast('ไม่มีดีลสินบนที่กำลังเปิดอยู่');
+    commit(res.state, 'ยุติรับสินบนเรียบร้อย');
     return;
   }
   if (act === 'acceptApplicant') {

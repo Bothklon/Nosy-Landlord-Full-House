@@ -18,11 +18,19 @@ import {
   expandBuildingWidth,
   buildStairs,
   buildF1Amenity,
+  demolishF1Amenity,
   buildRoom,
   upgradeRoom,
   buyFurniture,
   inspectRoom,
   decideShadyResident,
+  cancelShadyDeal,
+  setDormRule,
+  askInterviewQuestion,
+  negotiateApplicantDeposit,
+  computeMonthlyPreview,
+  getRoomRent,
+  getMoveInPropForPerson,
   acceptApplicant,
   rejectApplicant,
   tickWeek,
@@ -59,6 +67,7 @@ import {
   createPersonGroup,
   createBustSvg,
   CARRY_PROP_KEYS,
+  VISUAL_TELL_KEYS,
   createCarryPropNode,
   setActorCarryProp,
 } from '../src/avatar.js';
@@ -103,7 +112,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.1');
+  assert.equal(GAME_VERSION, '0.2.2');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -150,7 +159,7 @@ test('building rules: stairs required before room, F1 amenities weekly income, r
   assert.equal(s.rooms[rmId].level, 1);
   assert.ok(s.applicants.length > 0, 'vacant room should generate applicants');
 
-  s.cleanCash += 20000;
+  s.cash += 20000;
   res = upgradeRoom(s, rmId);
   assert.equal(res.ok, true);
   s = res.state;
@@ -199,7 +208,7 @@ test('time controller: 1x=180s, 2x=90s, 4x=45s, 8x=22.5s and Smart Auto-Pause', 
 
 test('4 weeks = 1 age year & age >= 20 autonomous family decision (stay/rent_local/move_out)', () => {
   let s = createInitialState(202);
-  s.cleanCash = 30000;
+  s.cash = 30000;
   s = buildStairs(s, 2).state;
   const r1 = buildRoom(s, 2, 0, 1);
   s = r1.state;
@@ -240,7 +249,7 @@ test('4 weeks = 1 age year & age >= 20 autonomous family decision (stay/rent_loc
 
 test('age-70 passing: heir inherits room and deceased enters alumni; last resident vacates room', () => {
   let s = createInitialState(303);
-  s.cleanCash = 20000;
+  s.cash = 20000;
   s = buildStairs(s, 2).state;
   const r1 = buildRoom(s, 2, 0, 1);
   s = r1.state;
@@ -273,7 +282,7 @@ test('age-70 passing: heir inherits room and deceased enters alumni; last reside
 
 test('hiddenRevealed + inspectRoom + sec_cctv + decideShadyResident (extort/evict/report)', () => {
   let s = createInitialState(606);
-  s.cleanCash = 30000;
+  s.cash = 30000;
   s = buildStairs(s, 2).state;
   const r1 = buildRoom(s, 2, 0, 1);
   s = r1.state;
@@ -299,13 +308,14 @@ test('hiddenRevealed + inspectRoom + sec_cctv + decideShadyResident (extort/evic
   assert.equal(s.persons[pid].hiddenRevealed, true);
   assert.equal(inspectRoom(s, r1.roomId).error, 'ALREADY_INSPECTED_THIS_WEEK');
 
-  // Decide extort -> activates shadyDealActive & grants dirtyCash
+  // Decide extort -> activates shadyDealActive & grants bribe into cash + bribePool
   const ext = decideShadyResident(s, r1.roomId, 'extort');
   assert.equal(ext.ok, true);
   assert.equal(ext.state.households[hhId].shadyDealActive, true);
-  assert.ok(ext.state.dirtyCash >= 1200);
+  assert.ok(ext.state.bribePool >= 1200);
+  assert.equal(ext.state.cash, s.cash + 1200);
 
-  // Decide report -> vacates household, reduces heat, awards cleanCash
+  // Decide report -> vacates household, reduces heat, awards cash
   s.heat = 40;
   const rep = decideShadyResident(s, r1.roomId, 'report');
   assert.equal(rep.ok, true);
@@ -314,7 +324,7 @@ test('hiddenRevealed + inspectRoom + sec_cctv + decideShadyResident (extort/evic
 
   // CCTV auto-reveals unrevealed secretTrait immediately on install
   let s2 = createInitialState(607);
-  s2.cleanCash = 30000;
+  s2.cash = 30000;
   s2 = buildStairs(s2, 2).state;
   const r2 = buildRoom(s2, 2, 0, 1);
   s2 = r2.state;
@@ -329,8 +339,8 @@ test('hiddenRevealed + inspectRoom + sec_cctv + decideShadyResident (extort/evic
 
 test('high heat triggers police_raid and high pageRisk triggers page_expose', () => {
   let s = createInitialState(707);
-  s.cleanCash = 20000;
-  s.dirtyCash = 4000;
+  s.cash = 20000;
+  s.bribePool = 4000;
   s.heat = 98;
   const t1 = tickWeek(s);
   s = t1.state;
@@ -339,10 +349,10 @@ test('high heat triggers police_raid and high pageRisk triggers page_expose', ()
   const resRaid = resolvePoliceRaid(s, 0);
   assert.equal(resRaid.ok, true);
   assert.ok(resRaid.state.heat < 70);
-  assert.ok(resRaid.state.dirtyCash < 4000);
+  assert.ok(resRaid.state.bribePool < 4000);
 
   let s2 = createInitialState(708);
-  s2.cleanCash = 20000;
+  s2.cash = 20000;
   s2.pageRisk = 80;
   const t2 = tickWeek(s2);
   s2 = t2.state;
@@ -390,8 +400,8 @@ test('save round-trip & v0.1.0 -> v0.1.1 migration preserve fields with zero NaN
   assert.equal(TRANSFER_PREFIX, 'NLFH1.');
 
   let s = createInitialState(404);
-  s.cleanCash = 18500;
-  s.dirtyCash = 2400;
+  s.cash = 18500;
+  s.bribePool = 2400;
   s.heat = 17;
   s.pageRisk = 9;
   s = buildStairs(s, 2).state;
@@ -422,8 +432,8 @@ test('save round-trip & v0.1.0 -> v0.1.1 migration preserve fields with zero NaN
   assert.equal(legacy.heat, 100);
 });
 
-test('data integrity: 12 bubbles, 4 3-episode arcs, 2 secret traits, secular Thai tone', () => {
-  assert.equal(data.traits.secretTraits.length, 2);
+test('data integrity: 12 bubbles, 4 3-episode arcs, 6 secret traits, secular Thai tone', () => {
+  assert.equal(data.traits.secretTraits.length, 6);
   assert.equal(data.arcs.bubbles.length, 12);
   assert.equal(data.arcs.arcs.length, 4);
   for (const arc of data.arcs.arcs) {
@@ -436,7 +446,7 @@ test('data integrity: 12 bubbles, 4 3-episode arcs, 2 secret traits, secular Tha
 
 test('Paper Glide waypoints from F2 and F3 pass through stairwell (DIM.stairW) with zero diagonal clipping', () => {
   let s = createInitialState(909);
-  s.cleanCash = 80000;
+  s.cash = 80000;
   s = buildStairs(s, 2).state;
   const rF2 = buildRoom(s, 2, 2, 1);
   s = rF2.state;
@@ -595,7 +605,7 @@ test('redraw controller preserves <g id="world"> DOM across morning/evening/nigh
 
 test('camera clamp prevents dragging building off-screen and zoomAroundPoint preserves focal point', () => {
   let s = createInitialState(911);
-  s.cleanCash = 80000;
+  s.cash = 80000;
   s = buildFloor(s).state;
   s = buildFloor(s).state; // 4 floors so height exceeds viewport when zoomed in
   const bounds = getWorldBounds(s);
@@ -694,7 +704,7 @@ test('2D Building Grid: starts at 5 slots, expands 5->6->7, supports F1 slot 5+,
   assert.equal(s.floors[1].slots, 5);
 
   // Place F1 amenity in slot 5 (index 4)
-  s.cleanCash = 80000;
+  s.cash = 80000;
   const f1Slot5 = buildF1Amenity(s, 4, 'coin_laundry');
   assert.equal(f1Slot5.ok, true);
   s = f1Slot5.state;
@@ -821,7 +831,7 @@ test('Phase B: V4 avatar-base supports broom prop, child foot baseline (translat
 
 test('Phase B: dorm scene renders 5+ F1 slots, distinct sec_cctv vs sec_deadbolt, .far skyline, and width=6000 street', () => {
   let s = createInitialState(960);
-  s.cleanCash = 120000;
+  s.cash = 120000;
   s = buildStairs(s, 2).state;
   s = buildF1Amenity(s, 0, 'coin_laundry').state;
   s = buildF1Amenity(s, 1, 'vending_noodle').state;
@@ -901,7 +911,7 @@ test('Phase B: dorm scene renders 5+ F1 slots, distinct sec_cctv vs sec_deadbolt
 
 test('Phase C: diagonal 8-step stair route from F2/F3 stays inside stairwell and never clips room walls', () => {
   let s = createInitialState(970);
-  s.cleanCash = 90000;
+  s.cash = 90000;
   s = buildStairs(s, 2).state;
   s = buildFloor(s).state;
   s = buildStairs(s, 3).state;
@@ -936,7 +946,7 @@ test('Phase C: diagonal 8-step stair route from F2/F3 stays inside stairwell and
 
 test('Phase C: actor-motion initial spawn stays in room, flips scaleX by dx, pauses cleanly, and resumes from same point', () => {
   let s = createInitialState(971);
-  s.cleanCash = 80000;
+  s.cash = 80000;
   s = buildStairs(s, 2).state;
   const r1 = buildRoom(s, 2, 1, 1);
   s = r1.state;
@@ -1035,7 +1045,7 @@ test('Phase C: actor-motion initial spawn stays in room, flips scaleX by dx, pau
 
 test('Phase C: redraw.js partial-patches mood, lastClueWeek, and hiddenRevealed without rebuilding <g id="world">', () => {
   let s = createInitialState(972);
-  s.cleanCash = 80000;
+  s.cash = 80000;
   s = buildStairs(s, 2).state;
   const r1 = buildRoom(s, 2, 0, 1);
   s = r1.state;
@@ -1120,7 +1130,7 @@ test('Phase C: redraw.js partial-patches mood, lastClueWeek, and hiddenRevealed 
 
 test('v0.1.3: local-child queue (rent_local with no vacant room) preserves existingPersonId & parentIds, expires cleanly, and round-trips save.js', () => {
   let s = createInitialState(980);
-  s.cleanCash = 40000;
+  s.cash = 40000;
   s = buildStairs(s, 2).state;
   const r1 = buildRoom(s, 2, 0, 1);
   s = r1.state;
@@ -1273,7 +1283,7 @@ test('v0.2.0: layer-baker clampBakeScale enforces iOS limits (<=3200px side, <=8
 
 test('v0.2.0: <g id="world"> preserves strict 5-Layer Sandwich DOM order', () => {
   let s = createInitialState(990);
-  s.cleanCash = 80000;
+  s.cash = 80000;
   s = buildStairs(s, 2).state;
   const r1 = buildRoom(s, 2, 0, 1);
   s = r1.state;
@@ -1375,7 +1385,7 @@ test('v0.2.0: every genetics.js trait renders cleanly in lineless createPersonGr
 
 test('v0.2.1: zero street vehicles in rendered scene and CSS, and zero "Heat" in Thai UI strings', () => {
   let s = createInitialState(995);
-  s.cleanCash = 80000;
+  s.cash = 80000;
   s = buildStairs(s, 2).state;
 
   const prevDoc = globalThis.document;
@@ -1476,6 +1486,10 @@ test('v0.2.1: 5 Shadowbox carry props render cleanly & setActorCarryProp attache
       'laundry_folded',
       'parcel_box',
       'shady_bag',
+      'pet_cage_covered',
+      'big_speaker',
+      'cooking_pot',
+      'black_tape_box',
     ]);
 
     const personG = createPersonGroup({}, 'main', false);
@@ -1503,7 +1517,7 @@ test('v0.2.1: 5 Shadowbox carry props render cleanly & setActorCarryProp attache
 
 test('v0.2.1: back-corridor warp from slot=3, door 99/1 layer swap, off_map hide/return, and pause freeze', () => {
   let s = createInitialState(996);
-  s.cleanCash = 90000;
+  s.cash = 90000;
   s = buildStairs(s, 2).state;
   const rFar = buildRoom(s, 2, 3, 1); // far room slot=3
   s = rFar.state;
@@ -1662,4 +1676,265 @@ test('v0.2.1: back-corridor warp from slot=3, door 99/1 layer swap, off_map hide
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('v0.2.2: legacy v0.2.1 save migration combines cleanCash+dirtyCash -> cash, strips floor.wing, zero NaN', () => {
+  const legacyV021 = {
+    v: 1,
+    gameVersion: '0.2.1',
+    week: 14,
+    cleanCash: 15400,
+    dirtyCash: 3600,
+    heat: 22,
+    pageRisk: 11,
+    floors: [
+      { floor: 1, kind: 'hub', hasStairs: true, wing: true, slots: 5, amenities: ['coin_laundry', null, null, null, null] },
+      { floor: 2, kind: 'residential', hasStairs: true, wing: false, slots: 5 },
+    ],
+    stats: { totalRentCollected: 9000, totalDirtyCollected: 4800 },
+  };
+  const migrated = normalizeState(legacyV021);
+  assert.equal(hasAnyNaN(migrated), false);
+  assert.equal(migrated.cash, 19000);
+  assert.equal(migrated.bribePool, 3600);
+  assert.equal(migrated.stats.totalBribeCollected, 4800);
+  for (const fl of migrated.floors) {
+    assert.equal('wing' in fl, false, 'floor.wing must be stripped on migration');
+  }
+  assert.deepEqual(migrated.dormRules, { allowPets: false, quietHours: false, strictScreen: false });
+});
+
+test('v0.2.2: 100% forbidden vocabulary guard across src/ui.js, src/engine.js, data/*.json, and index.html', () => {
+  const forbidden = [
+    'Heat', 'Risk', 'Clean', 'Dirty', 'Swap', 'Buff', 'Debuff', 'Cooldown', 'Synergy',
+    "What's New", 'ซองเทา', 'ครับ', 'ค่ะ', 'คะ', 'โยม',
+  ];
+  const files = [
+    'src/ui.js',
+    'src/engine.js',
+    'index.html',
+    'data/catalog.json',
+    'data/traits.json',
+    'data/arcs.json',
+    'data/interviews.json',
+    'data/whatsNew.json',
+  ];
+  const allowedCodeTokens = new Set([
+    'clean', 'dirty', 'heat', 'pageRisk', 'cleanCash', 'dirtyCash',
+    'INSUFFICIENT_CLEAN_CASH', 'INSUFFICIENT_DIRTY_CASH',
+  ]);
+  for (const rel of files) {
+    const raw = readFileSync(resolve(rootDir, rel), 'utf8');
+    const lines = raw.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
+      const literals = [];
+      if (rel.endsWith('.json')) {
+        for (const m of line.matchAll(/:\s*"([^"]+)"/g)) literals.push(m[1]);
+        for (const m of line.matchAll(/^\s*"([^"]+)"/g)) literals.push(m[1]);
+      } else if (rel.endsWith('.html')) {
+        literals.push(line.replace(/<[^>]+>/g, ' '));
+      } else {
+        for (const m of line.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)) {
+          const s = m[2];
+          if (allowedCodeTokens.has(s)) continue;
+          // Skip template expressions ${...} inside backticks so JS identifiers like state.heat don't false-positive
+          const cleaned = s.replace(/\$\{[^}]*\}/g, '');
+          if (!cleaned.trim()) continue;
+          literals.push(cleaned);
+        }
+      }
+      for (const lit of literals) {
+        for (const term of forbidden) {
+          const re = /^[A-Za-z' ]+$/.test(term)
+            ? new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+            : new RegExp(term);
+          assert.equal(
+            re.test(lit),
+            false,
+            `Forbidden term "${term}" found in ${rel}:${idx + 1} -> "${lit}"`
+          );
+        }
+      }
+    });
+  }
+  const uiJs = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  assert.equal(uiJs.includes("rel.status === 'passed'"), true, 'ui.js must check rel.status === passed');
+  assert.equal(uiJs.includes("'deceased'"), false, 'ui.js must not check deceased');
+});
+
+test('v0.2.2: 3-layer traits wired (tidy.rentMod, superstitious.amuletBonus, night_owl.preferShift), cancelShadyDeal 4w lockout, left upgradeRoom, demolishF1Amenity 50%', () => {
+  let s = createInitialState(1001);
+  s.cash = 80000;
+  s = buildStairs(s, 2).state;
+  const rLeft = buildRoom(s, 2, 1, 1);
+  s = rLeft.state;
+  // Block right side of slot 1 by building at slot 2 -> upgradeRoom must expand LEFT into slot 0!
+  const rBlock = buildRoom(s, 2, 2, 1);
+  s = rBlock.state;
+  const upLeft = upgradeRoom(s, rLeft.roomId);
+  assert.equal(upLeft.ok, true, 'upgradeRoom must expand left when right is occupied');
+  s = upLeft.state;
+  assert.equal(s.rooms[rLeft.roomId].slot, 0);
+  assert.equal(s.rooms[rLeft.roomId].width, 2);
+  assert.equal(s.rooms[rLeft.roomId].level, 2);
+
+  // demolishF1Amenity refunds 50%
+  s = buildF1Amenity(s, 0, 'coin_laundry').state;
+  const beforeDemolish = s.cash;
+  const dem = demolishF1Amenity(s, 0);
+  assert.equal(dem.ok, true);
+  assert.equal(dem.refund, 1200);
+  assert.equal(dem.state.cash, beforeDemolish + 1200);
+  assert.equal(dem.state.floors[0].amenities[0], null);
+  s = dem.state;
+
+  // tidy.rentMod (1.04) wired into getRoomRent
+  const acc = acceptApplicant(s, s.applicants[0].id, rBlock.roomId);
+  s = acc.state;
+  const pid = acc.personId;
+  s.persons[pid].traits = [];
+  s.persons[pid].secretTrait = null;
+  const baseRent = getRoomRent(s, rBlock.roomId);
+  s.persons[pid].traits = ['tidy'];
+  const tidyRent = getRoomRent(s, rBlock.roomId);
+  assert.equal(tidyRent, Math.round(baseRent * 1.04), 'tidy.rentMod must increase rent by 1.04x');
+
+  // superstitious.amuletBonus (+5) wired when decor_amulet is installed
+  s = buyFurniture(s, rBlock.roomId, 'decor_amulet').state;
+  s.persons[pid].traits = ['superstitious'];
+  s.persons[pid].mood = 60;
+  const afterAmulet = tickWeek(s).state;
+  assert.ok(afterAmulet.persons[pid].mood >= 64, 'superstitious + decor_amulet must boost mood significantly');
+
+  // cancelShadyDeal + 4-week lockout
+  s.persons[pid].secretTrait = 'mule_account';
+  s.persons[pid].hiddenRevealed = true;
+  const ext = decideShadyResident(s, rBlock.roomId, 'extort');
+  assert.equal(ext.ok, true);
+  s = ext.state;
+  const preview = computeMonthlyPreview(s);
+  assert.equal(preview.activeBribeRooms, 1);
+  assert.ok(preview.bribeProjected > 0);
+
+  const cancel = cancelShadyDeal(s, rBlock.roomId);
+  assert.equal(cancel.ok, true);
+  s = cancel.state;
+  assert.equal(s.households[acc.householdId].shadyDealActive, false);
+  assert.equal(decideShadyResident(s, rBlock.roomId, 'extort').error, 'DEAL_LOCKED');
+
+  // dormRules toggle
+  const ruleRes = setDormRule(s, 'allowPets', true);
+  assert.equal(ruleRes.ok, true);
+  assert.equal(ruleRes.state.dormRules.allowPets, true);
+});
+
+test('v0.2.2: interview system (<=2 line replies, binding testimony -> fine/evict_breach, patience walkout, bust visual tells, 4 move-in props)', () => {
+  // Check all interview replies stay concise (<= 95 chars)
+  for (const bank of Object.values(data.interviews.responses)) {
+    for (const item of Object.values(bank)) {
+      assert.ok(item.text.length <= 95, `Interview reply too long (${item.text.length}): ${item.text}`);
+    }
+  }
+
+  let s = createInitialState(1002);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const app = s.applicants[0];
+  app.secretTrait = 'secret_pet';
+  app.traits = ['noisy', 'stubborn'];
+  app.patience = 2;
+
+  const q1 = askInterviewQuestion(s, app.id, 'occupants_pets');
+  assert.equal(q1.ok, true);
+  assert.equal(q1.walkedOut, false);
+  assert.equal(q1.entry.tell, 'sweat');
+  assert.ok(q1.entry.note, 'lying about pet must record binding interviewNote');
+  s = q1.state;
+
+  // Accept after interview -> preserves interviewNotes & assigns moveInProp='pet_cage_covered'
+  const acc = acceptApplicant(structuredClone(s), app.id, r1.roomId);
+  assert.equal(acc.ok, true);
+  const movedPerson = acc.state.persons[acc.personId];
+  assert.ok(movedPerson.interviewNotes.length >= 1);
+  assert.equal(getMoveInPropForPerson(movedPerson), 'pet_cage_covered');
+  assert.equal(movedPerson.moveInProp, 'pet_cage_covered');
+
+  // Catch secret_pet -> fine (+800) & evict_breach (pageRisk +0%)
+  movedPerson.hiddenRevealed = true;
+  const fined = decideShadyResident(acc.state, r1.roomId, 'fine');
+  assert.equal(fined.ok, true);
+  assert.equal(fined.state.cash, acc.state.cash + 800);
+
+  const pageBefore = acc.state.pageRisk;
+  const evicted = decideShadyResident(acc.state, r1.roomId, 'evict_breach');
+  assert.equal(evicted.ok, true);
+  assert.equal(evicted.state.pageRisk, pageBefore, 'evict_breach must add +0% pageRisk');
+
+  // Stubborn applicant walks out when pushed past patience (question 3 > patience 2)
+  const q2 = askInterviewQuestion(s, app.id, 'room_habits');
+  s = q2.state;
+  const q3 = askInterviewQuestion(s, app.id, 'past_dorm');
+  assert.equal(q3.ok, true);
+  assert.equal(q3.walkedOut, true, 'stubborn applicant must walk out past patience');
+
+  // Visual Tells in createBustSvg + 4 move-in carry props render with zero <filter>
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+    };
+  }
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    for (const tell of VISUAL_TELL_KEYS) {
+      const bust = createBustSvg({}, 'main', false, tell);
+      assert.ok(bust && bust.children.length > 0, `bust with tell=${tell} must render`);
+    }
+    for (const prop of ['pet_cage_covered', 'big_speaker', 'cooking_pot', 'black_tape_box']) {
+      const node = createCarryPropNode(prop);
+      assert.ok(node && node.children.length >= 3, `move-in prop ${prop} must render`);
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('v0.2.2: actor-motion resets actor coordinates immediately when household roomId changes', () => {
+  let s = createInitialState(1003);
+  s.cash = 60000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const r2 = buildRoom(s, 2, 3, 1);
+  s = r2.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = acc.state;
+  const pid = acc.personId;
+  s.persons[pid].shift = 'night';
+  s.persons[pid].moveInWeek = 0;
+
+  const motion = createActorMotion(null, createDormMotionAdapter(), { visRng: createVisualRng(1003) });
+  motion.syncActors(s, 'morning');
+  const before = motion.getActorSnapshot(pid);
+  assert.equal(before.roomId, r1.roomId);
+
+  // Move household to r2 (slot 3)
+  s.rooms[r1.roomId].householdId = null;
+  s.rooms[r2.roomId].householdId = acc.householdId;
+  s.households[acc.householdId].roomId = r2.roomId;
+
+  motion.syncActors(s, 'morning');
+  const after = motion.getActorSnapshot(pid);
+  assert.equal(after.roomId, r2.roomId);
+  assert.ok(after.x > before.x + 200, `actor x must jump immediately to new room (before=${before.x}, after=${after.x})`);
 });

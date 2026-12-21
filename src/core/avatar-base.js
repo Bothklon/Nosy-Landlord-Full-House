@@ -16,7 +16,13 @@ export const CARRY_PROP_KEYS = Object.freeze([
   'laundry_folded',
   'parcel_box',
   'shady_bag',
+  'pet_cage_covered',
+  'big_speaker',
+  'cooking_pot',
+  'black_tape_box',
 ]);
+
+export const VISUAL_TELL_KEYS = Object.freeze(['sweat', 'shifty', 'awkward']);
 
 export const AVATAR_SKIN_PALETTES = Object.freeze([
   ['#f7d9c4', '#e3b89c'],
@@ -154,9 +160,9 @@ function appendHandProp(parent, propId) {
   parent.appendChild(g);
 }
 
-function appendFace(parent, mood, skinShade) {
-  const g = el('g', { class: `avatar-face mood-${mood}` });
-  const blushOp = mood === 'happy' ? 0.58 : 0.4;
+function appendFace(parent, mood, skinShade, tell = null) {
+  const g = el('g', { class: `avatar-face mood-${mood}${tell ? ` tell-${tell}` : ''}` });
+  const blushOp = mood === 'happy' || tell === 'awkward' ? 0.58 : 0.4;
   g.appendChild(el('ellipse', { cx: 35.5, cy: 56.5, rx: 4.8, ry: 2.9, fill: '#F08A8A', opacity: blushOp }));
   g.appendChild(el('ellipse', { cx: 64.5, cy: 56.5, rx: 4.8, ry: 2.9, fill: '#F08A8A', opacity: blushOp }));
   g.appendChild(f('M50 51.5L52.2 56.4Q50 57.6 47.8 56.4Z', skinShade, { opacity: 0.65 }));
@@ -164,13 +170,26 @@ function appendFace(parent, mood, skinShade) {
   const addBrow = (d) => {
     g.appendChild(l(d, FACE_INK, 2.2));
   };
+  const eyeShiftX = tell === 'shifty' ? 1.8 : 0;
   const addEye = (cx) => {
     g.appendChild(el('ellipse', { cx, cy: 47.5, rx: 4.0, ry: 3.3, fill: CREAM }));
-    g.appendChild(circle(cx + 0.3, 47.8, 2.7, FACE_INK));
-    g.appendChild(circle(cx + 1.2, 46.6, 0.95, CREAM));
+    g.appendChild(circle(cx + 0.3 + eyeShiftX, 47.8, 2.7, FACE_INK));
+    g.appendChild(circle(cx + 1.2 + eyeShiftX * 0.6, 46.6, 0.95, CREAM));
   };
 
-  if (mood === 'happy') {
+  if (tell === 'awkward') {
+    addBrow('M35 41l9.5-2.6');
+    addBrow('M55.5 38.4l9.5 2.6');
+    addEye(40);
+    addEye(60);
+    g.appendChild(l('M44 61.5q3-2.5 6 0t6 0', '#A84B4B', 2.1));
+  } else if (tell === 'shifty') {
+    addBrow('M35.5 38.5l9.5-1.5');
+    addBrow('M55 39.8l9.5-1');
+    addEye(40);
+    addEye(60);
+    g.appendChild(l('M45 61.8q5 1.2 10-0.8', '#A84B4B', 2.0));
+  } else if (mood === 'happy') {
     addBrow('M35.5 38.5q4.5-3.2 9.5-1');
     addBrow('M55 37.5q5-2.2 9.5 1');
     g.appendChild(l('M36 49q4-5 8 0M56 49q4-5 8 0', FACE_INK, 2.3));
@@ -195,6 +214,20 @@ function appendFace(parent, mood, skinShade) {
     addEye(60);
     g.appendChild(l('M45 60.5q5 4 10 0', '#A84B4B', 2.1));
   }
+
+  // Visual Tell: sweat drop at right temple (lineless paper cut, zero <filter>)
+  if (tell === 'sweat') {
+    const sw = el('g', { class: 'visual-tell tell-sweat', 'data-tell': 'sweat' });
+    sw.appendChild(f('M71 29q5 8 0 13q-5-5 0-13z', SHADOW_INK, { opacity: 0.16, transform: 'translate(1.2 1.5)' }));
+    sw.appendChild(f('M71 29q5 8 0 13q-5-5 0-13z', '#6CC9E8'));
+    sw.appendChild(circle(70.2, 36.2, 1.3, '#FFFDF7'));
+    g.appendChild(sw);
+  } else if (tell === 'shifty') {
+    g.setAttribute('data-tell', 'shifty');
+  } else if (tell === 'awkward') {
+    g.setAttribute('data-tell', 'awkward');
+  }
+
   parent.appendChild(g);
 }
 
@@ -232,7 +265,7 @@ function buildSilhouetteGroup(headD, frontD, backD, hasSkirt, dx, dy, opacity) {
   return sh;
 }
 
-function buildCharacterLayers(lookInput, mood = 'main', isChild = false) {
+function buildCharacterLayers(lookInput, mood = 'main', isChild = false, tell = null) {
   const p = { ...DEFAULT_LOOK, ...(lookInput || {}) };
   const [skin, dark] = AVATAR_SKIN_PALETTES[p.skin] || AVATAR_SKIN_PALETTES[0];
   const hc = p.hc || '#2c221e';
@@ -316,7 +349,7 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false) {
   }));
   // Inner paper shadow cast by front hair bangs onto forehead
   root.appendChild(f('M28 33c10-6 34-6 44 0v5c-12-4-32-4-44 0z', SHADOW_INK, { opacity: 0.12 }));
-  appendFace(root, mood, dark);
+  appendFace(root, mood, dark, tell);
 
   // Layer 9: Front Hair + highlight + Head Accessories + Glasses
   root.appendChild(f(frontD, hc));
@@ -379,6 +412,35 @@ export function createCarryPropNode(propKey) {
     g.appendChild(f('M5 -4h22l-2 7H7z', '#4A2E6B'));
     g.appendChild(f(R(11, 1, 10, 4.5), SHADOWBOX_PALETTE.mustard, { opacity: 0.9 }));
     g.appendChild(l('M10 -4q6-8 12 0', '#4A2E6B', 2.4));
+  } else if (propKey === 'pet_cage_covered') {
+    // Pet carrier draped with pastel cloth + tiny ears peeking under cloth
+    g.appendChild(paperShape(RR(2, -4, 30, 24, 3), '#E5989B', { shadow: 2, thickness: 1.6, thickColor: '#B56576' }));
+    g.appendChild(f('M4 12h26v8H4z', '#526575'));
+    g.appendChild(l('M9 13v6M15 13v6M21 13v6M27 13v6', '#FFFDF7', 1.2, { opacity: 0.7 }));
+    g.appendChild(paperShape('M2 -4h30v17q-8 3-15-1t-15 1z', '#F4D5C6', { shadow: 1, rim: true }));
+    g.appendChild(l('M11 -4q6-7 12 0', SHADOWBOX_PALETTE.woodDark, 2.4));
+  } else if (propKey === 'big_speaker') {
+    // Portable dark party speaker with twin woofers
+    g.appendChild(paperShape(RR(3, -10, 24, 34, 3), SHADOWBOX_PALETTE.navyDeep, { shadow: 2, thickness: 1.8, thickColor: '#0B1424' }));
+    g.appendChild(circle(15, 0, 6.2, '#284763'));
+    g.appendChild(circle(15, 0, 2.6, SHADOWBOX_PALETTE.coral));
+    g.appendChild(circle(15, 14, 7.2, '#284763'));
+    g.appendChild(circle(15, 14, 3.2, SHADOWBOX_PALETTE.mustard));
+    g.appendChild(l('M9 -10q6-6 12 0', '#526575', 2.4));
+  } else if (propKey === 'cooking_pot') {
+    // Stainless steel electric pot with lid & steam knob
+    g.appendChild(paperShape(RR(3, 0, 26, 20, 3), '#CFD8D8', { shadow: 2, thickness: 1.6, thickColor: '#8CA3B0' }));
+    g.appendChild(f(R(1, 0, 30, 4.5), '#9CB2BC'));
+    g.appendChild(paperShape('M6 0q10-8 20 0z', '#EEF4F6', { shadow: 1, rim: true }));
+    g.appendChild(circle(16, -6, 2.4, SHADOWBOX_PALETTE.coral));
+    g.appendChild(f(R(0, 6, 4, 4), SHADOWBOX_PALETTE.navyDeep));
+    g.appendChild(f(R(28, 6, 4, 4), SHADOWBOX_PALETTE.navyDeep));
+  } else if (propKey === 'black_tape_box') {
+    // Heavy kraft box wrapped tightly in matte black tape
+    g.appendChild(paperShape(RR(2, -5, 29, 27, 2), '#C7A373', { shadow: 2, thickness: 1.8, thickColor: '#9E7847' }));
+    g.appendChild(f(R(2, 4, 29, 5), '#1F242D'));
+    g.appendChild(f(R(13, -5, 6, 27), '#1F242D'));
+    g.appendChild(f(R(4, -3, 7, 4), SHADOWBOX_PALETTE.coral, { opacity: 0.85 }));
   }
 
   return g;
@@ -422,8 +484,8 @@ export function createPersonGroup(look, mood = 'main', isChild = false) {
   return wrap;
 }
 
-/** Bust crop SVG for cards/modals (viewBox 10 -12 80 92; child crop centers scaled head) */
-export function createBustSvg(look, mood = 'main', isChild = false) {
+/** Bust crop SVG for cards/modals (viewBox 10 -12 80 92; child crop centers scaled head; optional tell: sweat/shifty/awkward) */
+export function createBustSvg(look, mood = 'main', isChild = false, tell = null) {
   const svg = el('svg', {
     class: 'bust',
     viewBox: isChild ? '10 22 80 78' : '10 -12 80 92',
@@ -431,6 +493,6 @@ export function createBustSvg(look, mood = 'main', isChild = false) {
     height: '100%',
     'aria-hidden': 'true',
   });
-  svg.appendChild(buildCharacterLayers(look, mood, isChild));
+  svg.appendChild(buildCharacterLayers(look, mood, isChild, tell));
   return svg;
 }

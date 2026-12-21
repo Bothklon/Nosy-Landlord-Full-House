@@ -7,6 +7,7 @@ const FILES = {
   catalog: 'data/catalog.json',
   traits: 'data/traits.json',
   arcs: 'data/arcs.json',
+  interviews: 'data/interviews.json',
   whatsNew: 'data/whatsNew.json',
   version: 'version.json',
 };
