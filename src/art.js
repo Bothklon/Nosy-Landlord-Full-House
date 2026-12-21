@@ -33,8 +33,40 @@ export function floorTopY(state, floorNum) {
   return DIM.roofH + (floorsCount - floorNum) * DIM.floorH + 10;
 }
 
+export function floorBaseY(state, floorNum) {
+  return floorTopY(state, floorNum) + DIM.floorH - 10;
+}
+
 export function slotLeftX(slotIndex) {
   return DIM.padX + DIM.stairW + slotIndex * DIM.slotW;
+}
+
+export function getStairwellCenterX() {
+  return DIM.padX + DIM.stairW / 2;
+}
+
+export function getOutputAnchor(state, outputKey) {
+  if (!outputKey) return null;
+  if (outputKey.startsWith('F1_')) {
+    const slotIdx = Number(outputKey.slice(3));
+    if (!Number.isFinite(slotIdx)) return null;
+    return {
+      x: slotLeftX(slotIdx) + DIM.slotW / 2,
+      y: floorTopY(state, 1) + 22,
+    };
+  }
+  const room = state.rooms?.[outputKey];
+  if (!room) return null;
+  const rw = (room.width || 1) * DIM.slotW;
+  return {
+    x: slotLeftX(room.slot) + rw / 2,
+    y: floorTopY(state, room.floor) + 22,
+  };
+}
+
+export function applyWorldTimeOfDay(worldEl, timeOfDay = 'morning') {
+  if (!worldEl) return;
+  worldEl.setAttribute('data-tod', timeOfDay || 'morning');
 }
 
 function drawFurnitureProps(g, room, x, y, w, h) {
@@ -87,66 +119,171 @@ function drawF1AmenityProp(g, amenityId, x, y, w, h) {
   }
 }
 
+export function isPersonWorkingAt(person, timeOfDay) {
+  return Boolean(person && person.status === 'active' && person.jobId && person.age >= 18 && person.shift === timeOfDay);
+}
+
+function getWorkingRoster(state, timeOfDay) {
+  const workers = [];
+  for (const room of Object.values(state.rooms || {})) {
+    if (!room.householdId) continue;
+    const hh = state.households?.[room.householdId];
+    if (!hh) continue;
+    for (const pid of hh.memberIds || []) {
+      const p = state.persons?.[pid];
+      if (isPersonWorkingAt(p, timeOfDay)) workers.push(pid);
+    }
+  }
+  workers.sort();
+  return workers;
+}
+
+export function computeRoomStandingPosition(state, room, memberIndex, memberCount = 1) {
+  const rx = slotLeftX(room.slot);
+  const rw = (room.width || 1) * DIM.slotW;
+  const y = floorBaseY(state, room.floor);
+  const count = Math.max(1, memberCount);
+  const idx = Math.max(0, Math.min(memberIndex, count - 1));
+
+  if (count === 1) {
+    return { x: rx + rw / 2, y };
+  }
+  // Fit Lv.1 (3), Lv.2 (4), Lv.3 (5) cleanly inside room bounds without overlap
+  const pad = room.width <= 1 ? 22 : 28;
+  const usable = Math.max(24, rw - pad * 2);
+  const maxStep = room.width <= 1 ? 37 : 52;
+  const step = Math.min(maxStep, usable / (count - 1));
+  const totalSpan = step * (count - 1);
+  const startX = rx + (rw - totalSpan) / 2;
+  return { x: startX + idx * step, y };
+}
+
+export function computeStreetStandingPosition(state, personId, workerIndex = 0, workerCount = 1) {
+  const bounds = getWorldBounds(state);
+  const streetBaseY = floorTopY(state, 1) + DIM.floorH + 34;
+  const count = Math.max(1, workerCount);
+  const idx = Math.max(0, Math.min(workerIndex, count - 1));
+  const marginX = DIM.padX + 26;
+  const usableW = Math.max(60, bounds.width - marginX * 2);
+
+  if (count === 1) {
+    const slightOffset = ((fnv1a(personId || 'p') % 41) - 20);
+    return { x: bounds.width / 2 + slightOffset, y: streetBaseY };
+  }
+  const step = Math.min(46, usableW / (count - 1));
+  const totalSpan = step * (count - 1);
+  const startX = (bounds.width - totalSpan) / 2;
+  const laneOffset = idx % 2 === 0 ? -3 : 4;
+  return {
+    x: startX + idx * step,
+    y: streetBaseY + laneOffset,
+  };
+}
+
 /**
  * Computes Paper Glide target (x, y) for each active resident based on shift & timeOfDay.
- * Residents on active work shift smoothly glide toward the stairwell and out to the street!
  */
-export function computeActorPosition(state, person, room, memberIndex, timeOfDay) {
-  const fy = floorTopY(state, room.floor);
-  const rx = slotLeftX(room.slot);
-  const rw = room.width * DIM.slotW;
-  const f1Y = floorTopY(state, 1);
-  const streetY = f1Y + DIM.floorH + 34;
-
-  const isWorking = person.jobId && person.age >= 18 && person.shift === timeOfDay;
-  if (isWorking) {
-    const jitter = (fnv1a(person.id) % 140) - 70;
-    return {
-      x: DIM.padX + DIM.stairW / 2 + 120 + jitter,
-      y: streetY,
-      working: true,
-    };
+export function computeActorPosition(state, person, room, memberIndex, timeOfDay, opts = {}) {
+  const working = isPersonWorkingAt(person, timeOfDay);
+  if (working) {
+    let workerIndex = opts.workerIndex;
+    let workerCount = opts.workerCount;
+    if (workerIndex === undefined || workerCount === undefined) {
+      const roster = getWorkingRoster(state, timeOfDay);
+      workerCount = Math.max(1, roster.length);
+      const found = roster.indexOf(person.id);
+      workerIndex = found >= 0 ? found : 0;
+    }
+    const streetPos = computeStreetStandingPosition(state, person.id, workerIndex, workerCount);
+    return { x: streetPos.x, y: streetPos.y, working: true };
   }
-  const spacing = Math.min(34, (rw - 36) / Math.max(1, 3));
-  return {
-    x: rx + 32 + memberIndex * spacing,
-    y: fy + DIM.floorH - 10,
-    working: false,
-  };
+  const hh = room.householdId ? state.households?.[room.householdId] : null;
+  const memberCount = opts.memberCount ?? (hh?.memberIds?.length || 1);
+  const roomPos = computeRoomStandingPosition(state, room, memberIndex, memberCount);
+  return { x: roomPos.x, y: roomPos.y, working: false };
+}
+
+/**
+ * Computes axis-aligned Paper Glide waypoints between a resident's room and the street:
+ * Room -> Floor Hallway -> Stairwell (DIM.stairW) -> F1 -> Front Door -> Street (and reverse).
+ * Zero diagonal wall/floor clipping.
+ */
+export function computeActorWaypoints(state, person, room, memberIndex, toWorking, opts = {}) {
+  const hh = room.householdId ? state.households?.[room.householdId] : null;
+  const memberCount = opts.memberCount ?? (hh?.memberIds?.length || 1);
+  const roomPos = computeRoomStandingPosition(state, room, memberIndex, memberCount);
+
+  let workerIndex = opts.workerIndex;
+  let workerCount = opts.workerCount;
+  if (workerIndex === undefined || workerCount === undefined) {
+    const roster = getWorkingRoster(state, person.shift || 'morning');
+    workerCount = Math.max(1, roster.length);
+    const found = roster.indexOf(person.id);
+    workerIndex = found >= 0 ? found : 0;
+  }
+  const streetPos = computeStreetStandingPosition(state, person.id, workerIndex, workerCount);
+
+  const hallX = DIM.padX + DIM.stairW + 8;
+  const stairX = getStairwellCenterX();
+  const doorY = floorTopY(state, 1) + DIM.floorH + 8;
+
+  const pathOut = [
+    { x: roomPos.x, y: roomPos.y, kind: 'room', floor: room.floor },
+    { x: hallX, y: roomPos.y, kind: 'hallway', floor: room.floor },
+    { x: stairX, y: roomPos.y, kind: 'stairwell', floor: room.floor },
+  ];
+
+  for (let f = room.floor - 1; f >= 1; f -= 1) {
+    pathOut.push({
+      x: stairX,
+      y: floorBaseY(state, f),
+      kind: f === 1 ? 'f1' : 'stairwell',
+      floor: f,
+    });
+  }
+
+  pathOut.push(
+    { x: stairX, y: doorY, kind: 'front_door', floor: 1 },
+    { x: stairX, y: streetPos.y, kind: 'street_entry', floor: 0 },
+    { x: streetPos.x, y: streetPos.y, kind: 'street', floor: 0 }
+  );
+
+  return toWorking ? pathOut : pathOut.slice().reverse();
 }
 
 export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tutorialTarget = null } = {}) {
   while (worldEl.firstChild) worldEl.removeChild(worldEl.firstChild);
+  applyWorldTimeOfDay(worldEl, timeOfDay);
 
   const bounds = getWorldBounds(state);
   const visRng = createVisualRng(state.seed || 777);
   const data = getGameData();
-  const isNight = timeOfDay === 'night';
 
-  // 1. Background sky clouds / stars (zero filter)
+  // 1. Background sky clouds & stars (both kept in DOM; visibility toggled via CSS data-tod, zero filter)
   const bg = el('g', { class: 'layer-bg' });
-  if (isNight) {
-    for (let i = 0; i < 12; i += 1) {
-      bg.appendChild(el('circle', {
-        cx: visRng.int(16, bounds.width - 16),
-        cy: visRng.int(12, 120),
-        r: visRng.chance(0.5) ? 2 : 1.3,
-        fill: '#fff7d6',
-        opacity: 0.85,
-      }));
-    }
-  } else {
-    for (let i = 0; i < 3; i += 1) {
-      const cx = 40 + i * 155;
-      const cy = 24 + (i % 2) * 18;
-      bg.appendChild(path(
-        `M${cx},${cy} C${cx + 8},${cy - 14} ${cx + 34},${cy - 14} ${cx + 42},${cy} C${cx + 54},${cy} ${cx + 56},${cy + 12} ${cx + 44},${cy + 12} L${cx},${cy + 12} C${cx - 10},${cy + 12} ${cx - 8},${cy} ${cx},${cy} Z`,
-        '#fffdf7',
-        '#d7ccb8',
-        1.4
-      ));
-    }
+  const daySky = el('g', { class: 'sky-day' });
+  for (let i = 0; i < 3; i += 1) {
+    const cx = 40 + i * 155;
+    const cy = 24 + (i % 2) * 18;
+    daySky.appendChild(path(
+      `M${cx},${cy} C${cx + 8},${cy - 14} ${cx + 34},${cy - 14} ${cx + 42},${cy} C${cx + 54},${cy} ${cx + 56},${cy + 12} ${cx + 44},${cy + 12} L${cx},${cy + 12} C${cx - 10},${cy + 12} ${cx - 8},${cy} ${cx},${cy} Z`,
+      '#fffdf7',
+      '#d7ccb8',
+      1.4
+    ));
   }
+  const nightSky = el('g', { class: 'sky-night' });
+  for (let i = 0; i < 12; i += 1) {
+    nightSky.appendChild(el('circle', {
+      cx: visRng.int(16, bounds.width - 16),
+      cy: visRng.int(12, 120),
+      r: visRng.chance(0.5) ? 2 : 1.3,
+      fill: '#fff7d6',
+      opacity: 0.85,
+    }));
+  }
+  bg.appendChild(daySky);
+  bg.appendChild(nightSky);
   worldEl.appendChild(bg);
 
   // 2. Building main cardstock shell + hard offset shadow
@@ -194,6 +331,12 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         4
       ));
       fg.appendChild(thaiLabel(sx + DIM.stairW / 2, fy + 18, `F${f.floor}`, { size: 13, fill: '#5c4a3d', weight: 800 }));
+      if (f.floor === 1) {
+        // Front doorway at bottom of F1 stairwell
+        fg.appendChild(rect(sx + 16, fy + DIM.floorH - 46, DIM.stairW - 32, 38, '#7d5c3f', INK, 1.8, 3));
+        fg.appendChild(rect(sx + 21, fy + DIM.floorH - 40, DIM.stairW - 42, 14, '#e7eef0', INK, 1.2, 1));
+        fg.appendChild(el('circle', { cx: sx + DIM.stairW - 22, cy: fy + DIM.floorH - 22, r: 2, fill: '#e6a930' }));
+      }
     } else {
       const stairBtn = el('g', {
         class: tutorialTarget === `stairs_${f.floor}` ? 'svg-hit tutorial-spotlight' : 'svg-hit',
@@ -267,7 +410,6 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     const rh = DIM.floorH - 8;
     const hh = room.householdId ? state.households[room.householdId] : null;
     const isOccupied = Boolean(hh && hh.memberIds.length > 0);
-    const roomBg = isNight ? (isOccupied ? '#f7e5b7' : '#4a5568') : (isOccupied ? '#fffaf0' : '#ede4d3');
 
     const rg = el('g', {
       class: tutorialTarget === `room_${room.id}` ? 'svg-hit tutorial-spotlight' : 'svg-hit',
@@ -276,7 +418,10 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       style: 'cursor:pointer',
     });
 
-    rg.appendChild(rect(rx + 2, ry + 3, rw - 4, rh - 5, roomBg, INK, 2.2, 3));
+    const wall = rect(rx + 2, ry + 3, rw - 4, rh - 5, isOccupied ? '#fffaf0' : '#ede4d3', INK, 2.2, 3);
+    wall.setAttribute('class', 'room-wall');
+    wall.setAttribute('data-occupied', isOccupied ? '1' : '0');
+    rg.appendChild(wall);
     // Perspective baseboard strip
     rg.appendChild(rect(rx + 4, ry + rh - 12, rw - 8, 8, '#d9c5a0', 'none', 0));
     drawFurnitureProps(rg, room, rx + 2, ry + 3, rw - 4, rh - 5);
@@ -292,16 +437,18 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       stroke: '#fffdf7',
     }));
 
-    // Late-night clue badge if shady resident left clues (never reveal exact secretTrait before hiddenRevealed)
-    if (isNight && hh && room.lastClueWeek > 0) {
+    // Late-night clue badge (kept in DOM, shown via CSS #world[data-tod="night"] without rebuilding SVG)
+    if (hh && room.lastClueWeek > 0) {
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
       const shadyP = members.find((p) => p.secretTrait);
       if (shadyP) {
         const clueText = shadyP.hiddenRevealed
           ? (shadyP.secretTrait === 'powder_dealer' ? 'สายขายแป้ง!' : 'โต๊ะบอลดึก!')
           : 'น่าสงสัยตอนดึก!';
-        rg.appendChild(rect(rx + 6, ry + 26, 92, 20, '#5c3b6f', '#fffdf7', 1.5, 4));
-        rg.appendChild(thaiLabel(rx + 52, ry + 40, clueText, { size: 11, fill: '#fffdf7', weight: 800 }));
+        const clueG = el('g', { class: 'night-clue-badge' });
+        clueG.appendChild(rect(rx + 6, ry + 26, 92, 20, '#5c3b6f', '#fffdf7', 1.5, 4));
+        clueG.appendChild(thaiLabel(rx + 52, ry + 40, clueText, { size: 11, fill: '#fffdf7', weight: 800 }));
+        rg.appendChild(clueG);
       }
     }
 
@@ -321,20 +468,28 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
   // 7. Residents Layer (Paper Glide Actors)
   const actorsLayer = el('g', { id: 'actors-layer' });
+  const workingRoster = getWorkingRoster(state, timeOfDay);
   for (const room of Object.values(state.rooms || {})) {
     if (!room.householdId) continue;
     const hh = state.households[room.householdId];
     if (!hh) continue;
+    const memberCount = hh.memberIds.length;
     hh.memberIds.forEach((pid, idx) => {
       const p = state.persons[pid];
       if (!p || p.status !== 'active') return;
-      const pos = computeActorPosition(state, p, room, idx, timeOfDay);
-      const mood = p.mood >= 75 ? 'happy' : p.mood <= 30 ? 'angry' : (isNight && !pos.working ? 'sleepy' : 'main');
+      const workerIndex = workingRoster.indexOf(pid);
+      const pos = computeActorPosition(state, p, room, idx, timeOfDay, {
+        memberCount,
+        workerIndex: workerIndex >= 0 ? workerIndex : 0,
+        workerCount: Math.max(1, workingRoster.length),
+      });
+      const mood = p.mood >= 75 ? 'happy' : p.mood <= 30 ? 'angry' : 'main';
       const actorG = el('g', {
         class: 'paper-actor',
         'data-person-id': p.id,
-        transform: `translate(${pos.x.toFixed(1)} ${pos.y.toFixed(1)}) scale(0.36)`,
+        'data-working': pos.working ? '1' : '0',
       });
+      actorG.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px) scale(0.36)`;
       const swayG = el('g', { class: 'paper-sway' });
       swayG.style.animationDelay = `-${(fnv1a(p.id) % 2800)}ms`;
       swayG.appendChild(createPersonGroup(p.look, mood, p.age < 15));

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,6 +42,16 @@ import {
   loadLocal,
 } from '../src/save.js';
 import { inheritLook, inheritTraits } from '../src/genetics.js';
+import {
+  DIM,
+  slotLeftX,
+  getStairwellCenterX,
+  getOutputAnchor,
+  computeRoomStandingPosition,
+  computeStreetStandingPosition,
+  computeActorWaypoints,
+} from '../src/art.js';
+import { createRedrawController } from '../src/redraw.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const data = await loadDataInNode();
@@ -381,4 +391,150 @@ test('data integrity: 12 bubbles, 4 3-episode arcs, 2 secret traits, secular Tha
   const allText = JSON.stringify(data.arcs) + JSON.stringify(data.traits);
   assert.equal(allText.includes('โยม'), false, 'Secular tone must not use โยม');
   assert.equal(/ครับ|ค่ะ/.test(allText), false, 'Landlord neutral tone must not use ครับ/ค่ะ');
+});
+
+test('Paper Glide waypoints from F2 and F3 pass through stairwell (DIM.stairW) with zero diagonal clipping', () => {
+  let s = createInitialState(909);
+  s.cleanCash = 80000;
+  s = buildStairs(s, 2).state;
+  const rF2 = buildRoom(s, 2, 2, 1);
+  s = rF2.state;
+  const acc2 = acceptApplicant(s, s.applicants[0].id, rF2.roomId);
+  s = acc2.state;
+
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  const rF3 = buildRoom(s, 3, 1, 1);
+  s = rF3.state;
+  const acc3 = acceptApplicant(s, s.applicants[0].id, rF3.roomId);
+  s = acc3.state;
+
+  const stairMinX = DIM.padX;
+  const stairMaxX = DIM.padX + DIM.stairW;
+  const stairCx = getStairwellCenterX();
+
+  for (const [rmId, pid, expectedFloor] of [
+    [rF2.roomId, acc2.personId, 2],
+    [rF3.roomId, acc3.personId, 3],
+  ]) {
+    const room = s.rooms[rmId];
+    const person = s.persons[pid];
+    const outPath = computeActorWaypoints(s, person, room, 0, true);
+    const backPath = computeActorWaypoints(s, person, room, 0, false);
+
+    assert.equal(outPath[0].kind, 'room');
+    assert.equal(outPath[1].kind, 'hallway');
+    assert.equal(outPath[2].kind, 'stairwell');
+    assert.equal(outPath[2].floor, expectedFloor);
+    assert.ok(outPath.some((wp) => wp.kind === 'f1' && wp.floor === 1), 'must descend to F1');
+    assert.ok(outPath.some((wp) => wp.kind === 'front_door'), 'must pass front door');
+    assert.equal(outPath[outPath.length - 1].kind, 'street');
+
+    // Every stairwell/f1/front_door waypoint must be inside stairwell column DIM.stairW
+    for (const wp of outPath.filter((p) => p.kind === 'stairwell' || p.kind === 'f1' || p.kind === 'front_door')) {
+      assert.ok(wp.x >= stairMinX && wp.x <= stairMaxX, `waypoint x=${wp.x} must stay inside stairwell`);
+      assert.equal(wp.x, stairCx);
+    }
+
+    // Every segment must be strictly horizontal or vertical (no diagonal wall/floor clipping)
+    for (let i = 1; i < outPath.length; i += 1) {
+      const dx = Math.abs(outPath[i].x - outPath[i - 1].x);
+      const dy = Math.abs(outPath[i].y - outPath[i - 1].y);
+      assert.ok(dx < 0.01 || dy < 0.01, `segment ${i - 1}->${i} must be axis-aligned, got dx=${dx}, dy=${dy}`);
+    }
+
+    // Return path must be exact reverse of outbound path
+    assert.deepEqual(backPath, outPath.slice().reverse());
+  }
+
+  // Room standing fits Lv.1 (3), Lv.2 (4), Lv.3 (5) cleanly inside room bounds
+  for (const [width, cap] of [[1, 3], [2, 4], [3, 5]]) {
+    const mockRoom = { floor: 2, slot: 0, width };
+    const left = slotLeftX(0);
+    const right = left + width * DIM.slotW;
+    const xs = [];
+    for (let i = 0; i < cap; i += 1) {
+      const pos = computeRoomStandingPosition(s, mockRoom, i, cap);
+      assert.ok(pos.x > left + 10 && pos.x < right - 10, `Lv width=${width} member ${i} inside room`);
+      xs.push(pos.x);
+    }
+    for (let i = 1; i < xs.length; i += 1) {
+      assert.ok(xs[i] - xs[i - 1] >= 30, `Lv width=${width} residents must not overlap`);
+    }
+  }
+
+  // Street standing spreads multiple workers without clumping
+  const streetXs = [0, 1, 2, 3, 4].map((idx) => computeStreetStandingPosition(s, `p_${idx}`, idx, 5).x);
+  for (let i = 1; i < streetXs.length; i += 1) {
+    assert.ok(streetXs[i] - streetXs[i - 1] >= 30, 'street workers must be spread out');
+  }
+
+  // Output anchors resolve for both F1 slots and rooms
+  assert.ok(getOutputAnchor(s, 'F1_0'));
+  assert.ok(getOutputAnchor(s, rF2.roomId));
+});
+
+test('static safety check: zero <filter>, blur(), backdrop-filter, or innerHTML in code across src/ and index.html', () => {
+  const srcDir = resolve(rootDir, 'src');
+  const files = [
+    resolve(rootDir, 'index.html'),
+    ...readdirSync(srcDir).map((f) => resolve(srcDir, f)),
+  ];
+  for (const filePath of files) {
+    const raw = readFileSync(filePath, 'utf8');
+    // Strip JS/CSS block & line comments so doc notes like "Zero <filter>" do not false-positive
+    const code = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+    assert.equal(/<filter\b/i.test(code), false, `${filePath} must not contain <filter>`);
+    assert.equal(/\bblur\s*\(/i.test(code), false, `${filePath} must not contain blur()`);
+    assert.equal(/backdrop-filter/i.test(code), false, `${filePath} must not contain backdrop-filter`);
+    assert.equal(/\.innerHTML\b/.test(code), false, `${filePath} must not use .innerHTML`);
+  }
+});
+
+test('redraw controller preserves <g id="world"> DOM across morning/evening/night switches', () => {
+  let s = createInitialState(910);
+  // Minimal mock worldEl to verify no DOM wipe on day/evening/night transitions
+  const attrs = {};
+  const mockWorld = {
+    firstChild: null,
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k]; },
+    querySelector() { return null; },
+    appendChild() {},
+    removeChild() {},
+  };
+  // Mock document.createElementNS only for the initial structural build
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElementNS() {
+      const elAttrs = {};
+      return {
+        style: {},
+        setAttribute(k, v) { elAttrs[k] = String(v); },
+        getAttribute(k) { return elAttrs[k]; },
+        appendChild() {},
+      };
+    },
+  };
+  try {
+    const ctrl = createRedrawController(mockWorld);
+    const r1 = ctrl.redraw(s, { timeOfDay: 'morning', force: true });
+    assert.equal(r1.rebuilt, true);
+    assert.equal(attrs['data-tod'], 'morning');
+
+    const r2 = ctrl.redraw(s, { timeOfDay: 'evening' });
+    assert.equal(r2.rebuilt, false);
+    assert.equal(attrs['data-tod'], 'evening');
+
+    const r3 = ctrl.redraw(s, { timeOfDay: 'night' });
+    assert.equal(r3.rebuilt, false);
+    assert.equal(attrs['data-tod'], 'night');
+
+    const r4 = ctrl.redraw(s, { timeOfDay: 'morning' });
+    assert.equal(r4.rebuilt, false);
+    assert.equal(attrs['data-tod'], 'morning');
+    ctrl.clearAllTimers();
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

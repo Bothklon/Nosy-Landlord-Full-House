@@ -279,6 +279,35 @@ button:disabled {
 #stage[data-tod="evening"] { background: var(--sky-eve); }
 #stage[data-tod="night"] { background: var(--sky-night); }
 
+/* World Day/Evening/Night Lighting via Attribute (no DOM rebuild, zero filter/blur) */
+#world .sky-day {
+  opacity: 1;
+  transition: opacity 500ms ease;
+}
+#world .sky-night {
+  opacity: 0;
+  transition: opacity 500ms ease;
+}
+#world[data-tod="night"] .sky-day { opacity: 0; }
+#world[data-tod="night"] .sky-night { opacity: 1; }
+
+#world .room-wall {
+  transition: fill 450ms ease;
+}
+#world[data-tod="evening"] .room-wall[data-occupied="1"] { fill: #fff3dc; }
+#world[data-tod="evening"] .room-wall[data-occupied="0"] { fill: #e6dac6; }
+#world[data-tod="night"] .room-wall[data-occupied="1"] { fill: #f7e5b7; }
+#world[data-tod="night"] .room-wall[data-occupied="0"] { fill: #4a5568; }
+
+#world .night-clue-badge {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 320ms ease;
+}
+#world[data-tod="night"] .night-clue-badge {
+  opacity: 1;
+}
+
 #scene {
   width: 100%;
   height: 100%;
@@ -351,8 +380,9 @@ button:disabled {
   padding: 2px 8px;
   font-size: 14px;
   font-weight: 800;
+  white-space: nowrap;
   box-shadow: 0 3px 0 rgba(35, 26, 20, 0.25);
-  animation: floatRise 1300ms ease-out forwards;
+  animation: floatRise 1300ms ease-out both;
 }
 
 .float-badge.clean { color: var(--sage-d); border-color: var(--sage); }
@@ -397,7 +427,9 @@ button:disabled {
 
 /* Paper Glide & Character Sway (transform only — zero filter/blur) */
 .paper-actor {
-  transition: transform 900ms cubic-bezier(0.35, 0.1, 0.25, 1);
+  transition-property: transform;
+  transition-duration: 450ms;
+  transition-timing-function: cubic-bezier(0.35, 0.1, 0.25, 1);
   will-change: transform;
 }
 

@@ -39,7 +39,7 @@ import {
   loadMeta,
   saveMeta,
 } from './save.js';
-import { getWorldBounds } from './art.js';
+import { getWorldBounds, getOutputAnchor } from './art.js';
 import { createRedrawController } from './redraw.js';
 import { initNotices } from './notices.js';
 import {
@@ -78,7 +78,7 @@ const uiState = {
   payWallet: 'clean',
   tutorialStep: null,
   activeBubble: null,
-  nextBubbleAt: 0,
+  nextBubbleCooldownMs: null,
   inAppWarning: false,
 };
 
@@ -486,10 +486,12 @@ document.addEventListener('visibilitychange', () => syncPauseFlags());
 new ResizeObserver(() => fitCamera()).observe(stageEl);
 
 // Main rAF loop
+const BUBBLE_TTL_MS = 8000;
 let lastTs = performance.now();
 function loop(ts) {
   const dt = ts - lastTs;
   lastTs = ts;
+  const safeDt = Math.max(0, Math.min(dt, 250));
 
   if (state) {
     syncPauseFlags();
@@ -499,21 +501,27 @@ function loop(ts) {
     stageEl.dataset.tod = snap.timeOfDay;
     redrawCtrl.redraw(state, { timeOfDay: snap.timeOfDay, tutorialTarget: getTutorialTargetKey() });
 
-    // Bubble TTL (8s) and random spawn while running
-    if (uiState.activeBubble && ts >= uiState.activeBubble.expiresAt) {
-      uiState.activeBubble = null;
-      renderStageBubbles(bubblesEl, null);
-    }
-    if (timeCtrl.isRunning() && !uiState.activeBubble && !uiState.tutorialStep && Object.keys(state.households).length > 0) {
-      if (uiState.nextBubbleAt === 0) {
-        uiState.nextBubbleAt = ts + 10000 + visRng.int(0, 5000);
-      } else if (ts >= uiState.nextBubbleAt) {
-        const bub = pickRandomBubble(state, visRng);
-        if (bub) {
-          uiState.activeBubble = { ...bub, expiresAt: ts + 8000 };
-          renderStageBubbles(bubblesEl, uiState.activeBubble);
+    // Bubble TTL (8000ms) & spawn cooldown decrement ONLY while timeCtrl.isRunning() === true
+    if (timeCtrl.isRunning()) {
+      if (uiState.activeBubble) {
+        uiState.activeBubble.remainingMs -= safeDt;
+        if (uiState.activeBubble.remainingMs <= 0) {
+          uiState.activeBubble = null;
+          renderStageBubbles(bubblesEl, null);
         }
-        uiState.nextBubbleAt = ts + 14000 + visRng.int(0, 6000);
+      } else if (!uiState.tutorialStep && Object.keys(state.households).length > 0) {
+        if (uiState.nextBubbleCooldownMs === null) {
+          uiState.nextBubbleCooldownMs = 10000 + visRng.int(0, 5000);
+        } else if (uiState.nextBubbleCooldownMs <= 0) {
+          const bub = pickRandomBubble(state, visRng);
+          if (bub) {
+            uiState.activeBubble = { ...bub, remainingMs: BUBBLE_TTL_MS };
+            renderStageBubbles(bubblesEl, uiState.activeBubble);
+          }
+          uiState.nextBubbleCooldownMs = 14000 + visRng.int(0, 6000);
+        } else {
+          uiState.nextBubbleCooldownMs -= safeDt;
+        }
       }
     }
 
@@ -528,9 +536,23 @@ function loop(ts) {
       if (res.report.monthlyReport) {
         uiState.monthlyReport = res.report.monthlyReport;
       }
-      const outs = Object.values(res.report.roomOutputs || {});
-      if (outs.length > 0) {
-        spawnFloatBadge(floatsEl, outs[0].label, outs[0].kind);
+      const outEntries = Object.entries(res.report.roomOutputs || {});
+      if (outEntries.length > 0) {
+        const stageRect = stageEl.getBoundingClientRect();
+        outEntries.forEach(([key, out], idx) => {
+          const anchor = getOutputAnchor(state, key);
+          let sx = null;
+          let sy = null;
+          if (anchor && stageRect.width > 0 && stageRect.height > 0) {
+            sx = Math.max(42, Math.min(stageRect.width - 42, cam.x + anchor.x * cam.k));
+            sy = Math.max(24, Math.min(stageRect.height - 28, cam.y + anchor.y * cam.k));
+          }
+          spawnFloatBadge(floatsEl, out.label, out.kind, {
+            x: sx,
+            y: sy,
+            delayMs: idx * 140,
+          });
+        });
       }
       renderAll();
     }

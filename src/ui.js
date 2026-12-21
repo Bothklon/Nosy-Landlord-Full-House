@@ -182,14 +182,17 @@ export function renderStageBubbles(containerEl, activeBubble) {
   containerEl.appendChild(btn);
 }
 
-export function spawnFloatBadge(containerEl, label, kind = 'clean') {
+export function spawnFloatBadge(containerEl, label, kind = 'clean', { x = null, y = null, delayMs = 0 } = {}) {
   if (!containerEl || !label) return;
   const b = h('div', { class: `float-badge ${kind}` }, label);
+  if (Number.isFinite(x)) b.style.left = `${Math.round(x)}px`;
+  if (Number.isFinite(y)) b.style.top = `${Math.round(y)}px`;
+  if (delayMs > 0) b.style.animationDelay = `${Math.round(delayMs)}ms`;
   containerEl.appendChild(b);
   let done = false;
   const rm = () => { if (!done) { done = true; b.remove(); } };
   b.addEventListener('animationend', rm, { once: true });
-  setTimeout(rm, 1500);
+  setTimeout(rm, Math.max(1500, Math.round(delayMs) + 1500));
 }
 
 export function renderTutorialCard(cardEl, uiState) {
