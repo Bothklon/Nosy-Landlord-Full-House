@@ -300,6 +300,29 @@ html.has-notice .tutorial-guide-card.pos-top {
 #world[data-tod="night"] .sky-day { opacity: 0; }
 #world[data-tod="night"] .sky-night { opacity: 1; }
 
+/* Far skyline two-tone silhouettes shift smoothly by data-tod */
+#world .far-a { fill: #bdd0ce; transition: fill 500ms ease; }
+#world .far-b { fill: #aec3c2; transition: fill 500ms ease; }
+#world[data-tod="evening"] .far-a { fill: #d8b9a3; }
+#world[data-tod="evening"] .far-b { fill: #c4a28b; }
+#world[data-tod="night"] .far-a { fill: #1e283b; }
+#world[data-tod="night"] .far-b { fill: #182132; }
+
+/* Street lamp translucent cones (night only, zero blur) */
+#world .lamp-cone {
+  opacity: 0;
+  transition: opacity 450ms ease;
+}
+#world[data-tod="night"] .lamp-cone { opacity: 0.42; }
+
+/* Stairwell & room interior lighting by data-tod */
+#world .stair-wall { transition: fill 450ms ease; }
+#world[data-tod="night"] .stair-wall { fill: #f3dfb7; }
+
+#world .room-window-pane { transition: fill 450ms ease; }
+#world[data-tod="evening"] .room-window-pane { fill: #f4c39a; }
+#world[data-tod="night"] .room-window-pane { fill: #26354d; }
+
 #world .room-wall {
   transition: fill 450ms ease;
 }
@@ -445,7 +468,7 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   white-space: nowrap;
 }
 
-/* Paper Glide & Character Sway (transform only — zero filter/blur) */
+/* Paper Glide transition (transform only — zero filter/blur; .who motion comes from src/core/paper-base.css) */
 .paper-actor {
   transition-property: transform;
   transition-duration: 450ms;
@@ -453,23 +476,8 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   will-change: transform;
 }
 
-.paper-sway {
-  animation: paperSway 2.8s ease-in-out infinite;
-  transform-origin: 0px 0px;
-}
-
-@keyframes paperSway {
-  0%, 100% { transform: rotate(-1.4deg) translateY(0px); }
-  50% { transform: rotate(1.4deg) translateY(-1.5px); }
-}
-
-#app:has(~ dialog[open]) .paper-sway,
-#stage.moving .paper-sway {
-  animation-play-state: paused;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .paper-sway, .room-bubble-btn, .float-badge, .svg-spotlight-ring {
+  .room-bubble-btn, .float-badge, .svg-spotlight-ring {
     animation: none !important;
   }
   .paper-actor {

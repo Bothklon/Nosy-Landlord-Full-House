@@ -1,0 +1,113 @@
+/* Core Papercut Motion & Animation Primitives (Generic, transform/opacity only, Zero blur/filter) */
+
+/* Character idle/mood motion: origin (0,0) = feet center so props never skew pivot */
+.who {
+  transform-origin: 0 0;
+  animation: sway calc(2.5s + var(--vary, 0s)) cubic-bezier(0.37, 0, 0.63, 1) var(--delay, 0s) infinite;
+}
+
+.who.bounce,
+.bounce .who {
+  animation: bounce calc(1s + var(--vary, 0s) / 3) cubic-bezier(0.34, 1.56, 0.64, 1) var(--delay, 0s) infinite;
+}
+
+.who.annoyed,
+.annoyed .who {
+  animation: shiver 1.55s ease-in-out var(--delay, 0s) infinite;
+}
+
+.who.quiet,
+.quiet .who {
+  animation: doze 4s cubic-bezier(0.45, 0, 0.55, 1) var(--delay, 0s) infinite;
+}
+
+@keyframes sway {
+  0%, 100% { transform: rotate(-2.5deg) scaleY(1); }
+  50% { transform: rotate(2.5deg) scaleY(0.97); }
+}
+
+@keyframes bounce {
+  0%, 100% { transform: translateY(0) scale(1.04, 0.96); }
+  50% { transform: translateY(calc(-4 * var(--u, 2.5px))) scale(0.96, 1.06); }
+}
+
+@keyframes shiver {
+  0%, 11.3%, 22.6%, 100% { transform: translateX(0); }
+  5.6% { transform: translateX(calc(-1.5 * var(--u, 2.5px))); }
+  17% { transform: translateX(calc(1.5 * var(--u, 2.5px))); }
+}
+
+@keyframes doze {
+  0%, 100% { transform: rotate(0deg) scaleY(1); }
+  50% { transform: rotate(3deg) scaleY(0.96); }
+}
+
+/* Steam / smoke wisps */
+.waft {
+  opacity: 0.8;
+  animation: waft 2.7s linear var(--delay, 0s) infinite;
+}
+
+@keyframes waft {
+  0% { transform: translateY(4px); opacity: 0; }
+  30% { opacity: 0.8; }
+  100% { transform: translate(2px, -9px); opacity: 0; }
+}
+
+/* Neon flicker (opacity only, zero blur) */
+.neon {
+  animation: neon 3.2s steps(1) infinite;
+}
+
+@keyframes neon {
+  0%, 100% { opacity: 1; }
+  92% { opacity: 0.55; }
+  95% { opacity: 1; }
+}
+
+/* Sleepy floating Zs */
+.zz {
+  animation: zz 4s ease-in-out infinite;
+}
+
+@keyframes zz {
+  0%, 100% { opacity: 0.5; transform: translateY(1px); }
+  50% { opacity: 1; transform: translateY(-2px); }
+}
+
+/* Slow drifting clouds */
+.fx-cloud {
+  animation: fxCloud var(--t, 48s) linear var(--d, 0s) infinite;
+}
+
+@keyframes fxCloud {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--go, 1200px)); }
+}
+
+/* Slow passing street vehicles */
+.fx-vehicle {
+  animation: fxVehicle var(--t, 28s) linear var(--d, 0s) infinite;
+}
+
+@keyframes fxVehicle {
+  from { transform: translateX(var(--from, -220px)); }
+  to { transform: translateX(var(--to, 1180px)); }
+}
+
+/* Pause all decorative/actor SVG animations while panning/zooming or when a modal dialog is open */
+#stage.moving *,
+#app:has(~ dialog[open]) #stage * {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .who,
+  .waft,
+  .neon,
+  .zz,
+  .fx-cloud,
+  .fx-vehicle {
+    animation: none !important;
+  }
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,6 +45,7 @@ import {
   loadLocal,
 } from '../src/save.js';
 import { inheritLook, inheritTraits } from '../src/genetics.js';
+import { createPersonGroup, createBustSvg } from '../src/avatar.js';
 import {
   DIM,
   floorTopY,
@@ -482,12 +483,23 @@ test('Paper Glide waypoints from F2 and F3 pass through stairwell (DIM.stairW) w
   assert.ok(getOutputAnchor(s, rF2.roomId));
 });
 
-test('static safety check: zero <filter>, blur(), backdrop-filter, or innerHTML in code across src/ and index.html', () => {
+test('static safety check: zero <filter>, blur(), backdrop-filter, or innerHTML in code across src/ (recursive) and index.html', () => {
   const srcDir = resolve(rootDir, 'src');
+  function collectFiles(dir, acc = []) {
+    for (const entry of readdirSync(dir)) {
+      const full = resolve(dir, entry);
+      if (statSync(full).isDirectory()) collectFiles(full, acc);
+      else acc.push(full);
+    }
+    return acc;
+  }
   const files = [
     resolve(rootDir, 'index.html'),
-    ...readdirSync(srcDir).map((f) => resolve(srcDir, f)),
+    ...collectFiles(srcDir),
   ];
+  assert.ok(files.some((f) => f.endsWith('scene-kit.js') && f.includes('core')), 'must scan src/core/scene-kit.js');
+  assert.ok(files.some((f) => f.endsWith('avatar-base.js') && f.includes('core')), 'must scan src/core/avatar-base.js');
+  assert.ok(files.some((f) => f.endsWith('dorm-scenes.js') && f.includes('theme')), 'must scan src/theme/dorm-scenes.js');
   for (const filePath of files) {
     const raw = readFileSync(filePath, 'utf8');
     // Strip JS/CSS block & line comments so doc notes like "Zero <filter>" do not false-positive
@@ -709,4 +721,134 @@ test('2D Building Grid: starts at 5 slots, expands 5->6->7, supports F1 slot 5+,
   const streetPos = computeStreetStandingPosition(s, 'p_sidewalk', 0, 1);
   assert.equal(streetPos.y, streetTopY + 34, 'street standing must be on sidewalk at streetY + 34');
   assert.ok(streetPos.y < streetTopY + 40, 'sidewalk standing must stay above asphalt road');
+});
+
+test('Phase B: V4 avatar-base supports broom prop, child foot baseline (translate(10 34) scale(0.8)), and createBustSvg', () => {
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      get firstChild() { return this.children[0] || null; },
+      get lastChild() { return this.children[this.children.length - 1] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+      },
+    };
+  }
+  function findAll(node, pred, acc = []) {
+    if (pred(node)) acc.push(node);
+    for (const c of node.children || []) findAll(c, pred, acc);
+    return acc;
+  }
+
+  globalThis.document = {
+    createElementNS(_ns, tag) { return makeMockNode(tag); },
+  };
+  try {
+    const broomLook = { skin: 1, head: 'round', hair: 'parted', back: 'pony', acc: 'headband', prop: 'broom', glasses: 1 };
+    const adultG = createPersonGroup(broomLook, 'happy', false);
+    assert.equal(adultG.attrs.transform, 'translate(-50 -170)');
+    const broomNodes = findAll(adultG, (n) => n.attrs['data-prop'] === 'broom');
+    assert.equal(broomNodes.length, 1, 'broom prop group must be rendered');
+    assert.ok(broomNodes[0].children.length >= 4, 'broom prop must draw handle, bristles, and red cord');
+
+    const childG = createPersonGroup(broomLook, 'main', true);
+    const childInner = childG.children[0];
+    assert.equal(childInner.attrs.transform, 'translate(10 34) scale(0.8)', 'child feet must align at y=170');
+
+    const bust = createBustSvg(broomLook, 'sleepy', false);
+    assert.equal(bust.tag, 'svg');
+    assert.equal(bust.attrs.viewBox, '10 -12 80 92');
+    assert.ok(findAll(bust, (n) => n.attrs.class === 'avatar-face mood-sleepy').length === 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('Phase B: dorm scene renders 5+ F1 slots, distinct sec_cctv vs sec_deadbolt, .far skyline, and width=6000 street', () => {
+  let s = createInitialState(960);
+  s.cleanCash = 120000;
+  s = buildStairs(s, 2).state;
+  s = buildF1Amenity(s, 0, 'coin_laundry').state;
+  s = buildF1Amenity(s, 1, 'vending_noodle').state;
+  s = buildF1Amenity(s, 2, 'parcel_desk').state;
+
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  s = buyFurniture(s, r1.roomId, 'sec_cctv').state;
+  s = acceptApplicant(s, s.applicants[0].id, r1.roomId).state;
+
+  const r2 = buildRoom(s, 2, 1, 1);
+  s = r2.state;
+  s = buyFurniture(s, r2.roomId, 'sec_deadbolt').state;
+  s = acceptApplicant(s, s.applicants[0].id, r2.roomId).state;
+
+  const r3 = buildRoom(s, 2, 2, 1); // vacant room
+  s = r3.state;
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      textContent: '',
+      get firstChild() { return this.children[0] || null; },
+      get lastChild() { return this.children[this.children.length - 1] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+      },
+    };
+  }
+  function findAll(node, pred, acc = []) {
+    if (pred(node)) acc.push(node);
+    for (const c of node.children || []) findAll(c, pred, acc);
+    return acc;
+  }
+
+  globalThis.document = {
+    createElementNS(_ns, tag) { return makeMockNode(tag); },
+  };
+  try {
+    const world = makeMockNode('g');
+    renderBuildingWorld(world, s, { timeOfDay: 'morning' });
+
+    // .far skyline & width="6000" full-bleed street
+    assert.equal(findAll(world, (n) => n.attrs.class === 'far').length, 1, '.far skyline group required');
+    const wideStreet = findAll(world, (n) => n.tag === 'rect' && n.attrs.width === '6000' && n.attrs.x === '-3000');
+    assert.ok(wideStreet.length >= 3, 'street layers must span width="6000" from x="-3000"');
+
+    // F1 renders all 5 slots (3 built scenes + 2 open slots)
+    const f1Hits = findAll(world, (n) => n.attrs['data-act'] === 'openF1Slot');
+    assert.equal(f1Hits.length, 5, 'F1 must render all 5 slots');
+    assert.equal(findAll(world, (n) => (n.attrs.class || '').includes('f1-coin_laundry')).length, 1);
+    assert.equal(findAll(world, (n) => (n.attrs.class || '').includes('f1-vending_noodle')).length, 1);
+    assert.equal(findAll(world, (n) => (n.attrs.class || '').includes('f1-parcel_desk')).length, 1);
+
+    // Distinct sec_cctv vs sec_deadbolt
+    const cctvNodes = findAll(world, (n) => n.attrs['data-furn'] === 'sec_cctv');
+    const deadboltNodes = findAll(world, (n) => n.attrs['data-furn'] === 'sec_deadbolt');
+    assert.equal(cctvNodes.length, 1, 'sec_cctv must render');
+    assert.equal(deadboltNodes.length, 1, 'sec_deadbolt must render');
+    assert.notEqual(cctvNodes[0].children.length, deadboltNodes[0].children.length, 'sec_cctv and sec_deadbolt must have distinct artwork');
+
+    // Vacant room sign "ว่างให้เช่า" & 8-step stairwell
+    assert.ok(findAll(world, (n) => n.tag === 'text' && n.textContent === 'ว่างให้เช่า').length === 1);
+    assert.ok(findAll(world, (n) => n.attrs.class === 'stair-steps').length >= 1);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
