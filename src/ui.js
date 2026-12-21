@@ -85,15 +85,14 @@ function clear(node) {
 
 export function renderHud(hudEl, state, timeSnap, uiState) {
   clear(hudEl);
-  const year = Math.floor((state.week - 1) / 52) + 1;
-  const month = Math.floor(((state.week - 1) % 52) / 4) + 1;
+  const year = Math.floor((state.week - 1) / 4) + 1;
   const weekInMonth = ((state.week - 1) % 4) + 1;
 
   const row1 = h('div', { class: 'hud-row' });
   const brand = h('div', { class: 'hud-brand' });
   brand.append(
     h('span', { class: 'hud-stamp' }, 'หอนี้มีเรื่อง'),
-    h('span', { class: 'hud-date' }, `ปี ${year} · ด.${month} ส.${weekInMonth}`)
+    h('span', { class: 'hud-date' }, `ปี ${year} · ส.${weekInMonth}/4`)
   );
 
   const actions = h('div', { class: 'hud-actions' });
@@ -166,7 +165,7 @@ export function renderDock(dockEl, state, timeSnap, uiState) {
     mkBtn(
       'cycleSpeed',
       timeSnap.speed === 0 ? 'หยุดอยู่' : `เดิน ${timeSnap.speed}x`,
-      'แตะสลับ 1/2/4x',
+      'แตะสลับ 1/2/4/8x',
       `btn-primary ${uiState.tutorialStep === 'start_time' ? 'tutorial-spotlight' : ''}`
     )
   );
@@ -239,11 +238,14 @@ export function renderSheet(sheetEl, state, uiState) {
   const data = getGameData();
   const modal = uiState.modal;
 
-  // Determine modal priority: pendingEvent > monthlyReport > explicit uiState.modal
+  // Determine modal priority: pendingEvent > lifeNotice > monthlyReport > explicit uiState.modal
   let activeKind = modal?.kind || null;
   let isCenter = false;
   if (!activeKind && state.pendingEvent) {
     activeKind = 'pendingEvent';
+    isCenter = true;
+  } else if (!activeKind && uiState.lifeNotice) {
+    activeKind = 'lifeNotice';
     isCenter = true;
   } else if (!activeKind && uiState.monthlyReport) {
     activeKind = 'monthly';
@@ -271,6 +273,8 @@ export function renderSheet(sheetEl, state, uiState) {
     closeBtn.hidden = true;
     const ev = state.pendingEvent;
     const isArc = ev.type === 'arc';
+    const isRaid = ev.type === 'police_raid';
+    const isExpose = ev.type === 'page_expose';
     titleEl.textContent = isArc ? `${ev.arcTitle} (${ev.epIndex + 1}/3)` : ev.title;
     const text = isArc ? ev.episode.text : ev.text;
     const subTitle = isArc ? ev.episode.title : null;
@@ -279,17 +283,33 @@ export function renderSheet(sheetEl, state, uiState) {
 
     const choices = isArc ? ev.episode.choices : ev.choices;
     const anyAffordable = choices.some((c) => getChoiceAvailability(state, c));
+    const actName = isArc
+      ? 'pickArcChoice'
+      : (isRaid ? 'pickRaidChoice' : (isExpose ? 'pickExposeChoice' : 'pickBubbleChoice'));
     choices.forEach((ch, idx) => {
       const canPick = anyAffordable ? getChoiceAvailability(state, ch) : idx === 0;
       const btn = h('button', {
         type: 'button',
         class: idx === 0 ? 'btn-primary' : 'btn-ghost',
-        'data-act': isArc ? 'pickArcChoice' : 'pickBubbleChoice',
+        'data-act': actName,
         'data-idx': idx,
         disabled: !canPick,
       }, ch.label);
       body.appendChild(btn);
     });
+  } else if (activeKind === 'lifeNotice') {
+    const ln = uiState.lifeNotice;
+    const titles = {
+      marriage: 'ข่าวดีในตึก: แต่งงานรวมห้อง!',
+      birth: 'สมาชิกใหม่ในหอพัก!',
+      age20: 'ลูกบ้านโตครบ 20 ปี',
+      passed: 'ไว้อาลัยลูกบ้านวัย 70 ปี',
+      reveal: 'กล้องจับภาพผิดปกติ!',
+    };
+    titleEl.textContent = titles[ln.kind] || 'ข่าวความเคลื่อนไหวในหอ';
+    const card = h('div', { class: 'card-item' });
+    card.appendChild(h('p', { class: 'card-desc' }, ln.text));
+    body.append(card, h('button', { type: 'button', class: 'btn-primary', 'data-act': 'closeLifeNotice' }, 'รับทราบ'));
   } else if (activeKind === 'monthly') {
     const r = uiState.monthlyReport;
     titleEl.textContent = `สรุปบัญชีเดือนที่ ${r.month}`;
@@ -409,15 +429,48 @@ export function renderSheet(sheetEl, state, uiState) {
             const tm = data.traits.traits.find((t) => t.id === tId);
             if (tm) tags.appendChild(h('span', { class: 'tag' }, tm.name));
           }
-          if (p.secretTrait && room.lastClueWeek > 0) {
+          if (p.secretTrait && p.hiddenRevealed) {
             const sm = data.traits.secretTraits.find((s) => s.id === p.secretTrait);
-            tags.appendChild(h('span', { class: 'tag shady' }, `เบาะแส: ${sm?.name || p.secretTrait}`));
+            tags.appendChild(h('span', { class: 'tag shady' }, `จับโป๊ะแล้ว: ${sm?.name || p.secretTrait}`));
+          } else if (p.secretTrait && room.lastClueWeek > 0) {
+            tags.appendChild(h('span', { class: 'tag shady' }, 'น่าสงสัย (พบเบาะแสกลางคืน)'));
           }
           info.appendChild(tags);
           row.append(bust, info);
           occCard.appendChild(row);
         }
-        occCard.appendChild(h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'evictRoom', 'data-room-id': room.id }, 'เชิญย้ายออก'));
+
+        // Investigation & Shady Decision Actions
+        const revealedShady = hh.memberIds
+          .map((pid) => state.persons[pid])
+          .find((p) => p && p.status === 'active' && p.secretTrait && p.hiddenRevealed);
+        const alreadyInspected = (room.lastInspectedWeek || 0) >= state.week;
+
+        if (revealedShady && !hh.shadyDealActive) {
+          const shadyBox = h('div', { class: 'card-item' });
+          shadyBox.appendChild(h('span', { class: 'card-title' }, 'จับโป๊ะสายเทาได้แล้ว เลือกทางจัดการ'));
+          shadyBox.append(
+            h('button', { type: 'button', class: 'btn-shady', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'extort' }, 'เรียกเก็บซองปิดปาก (+1,200 เทา, Heat+)'),
+            h('button', { type: 'button', class: 'btn-primary', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'evict' }, 'เชิญออกทันที (Heat -6%)'),
+            h('button', { type: 'button', class: 'btn-sage', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'report' }, 'แจ้งสายตรวจ (+1,000, Heat -14%)')
+          );
+          occCard.appendChild(shadyBox);
+        } else if (revealedShady && hh.shadyDealActive) {
+          occCard.appendChild(h('p', { class: 'card-desc' }, 'สถานะ: กำลังเก็บซองปิดปากรายสัปดาห์จากห้องนี้'));
+        }
+
+        const actRow = h('div', { class: 'wallet-toggle' });
+        actRow.append(
+          h('button', {
+            type: 'button',
+            class: 'btn-sage',
+            'data-act': 'inspectRoom',
+            'data-room-id': room.id,
+            disabled: alreadyInspected,
+          }, alreadyInspected ? 'ตรวจสัปดาห์นี้แล้ว' : 'เคาะตรวจ/สืบห้อง'),
+          h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'evictRoom', 'data-room-id': room.id }, 'เชิญย้ายออก')
+        );
+        occCard.appendChild(actRow);
         body.appendChild(occCard);
       } else {
         const vacCard = h('div', { class: 'card-item' });
@@ -486,13 +539,30 @@ export function renderSheet(sheetEl, state, uiState) {
     body.appendChild(card);
   } else if (activeKind === 'applicants') {
     const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
-    const targetRoomId = modal.roomId || vacantRooms[0]?.id || null;
+    const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)
+      ? modal.roomId
+      : (vacantRooms[0]?.id || null);
     titleEl.textContent = `ใบสมัครผู้เช่า (${state.applicants.length})`;
     if (vacantRooms.length === 0) {
       body.appendChild(h('p', { class: 'card-desc' }, 'ตอนนี้ยังไม่มีห้องว่าง สร้างห้องพักก่อนเพื่อรับผู้เช่า'));
     } else if (state.applicants.length === 0) {
       body.appendChild(h('button', { type: 'button', class: 'btn-primary', 'data-act': 'refreshApplicants' }, 'เรียกใบสมัครชุดใหม่'));
     } else {
+      if (vacantRooms.length > 1) {
+        const pickCard = h('div', { class: 'card-item' });
+        pickCard.appendChild(h('span', { class: 'card-title' }, 'เลือกห้องเป้าหมายที่จะรับเข้าอยู่'));
+        const row = h('div', { class: 'tag-row' });
+        for (const vr of vacantRooms) {
+          row.appendChild(h('button', {
+            type: 'button',
+            class: vr.id === targetRoomId ? 'btn-primary' : 'btn-ghost',
+            'data-act': 'selectApplicantRoom',
+            'data-room-id': vr.id,
+          }, `ชั้น ${vr.floor} ช่อง ${vr.slot + 1} (Lv.${vr.level})`));
+        }
+        pickCard.appendChild(row);
+        body.appendChild(pickCard);
+      }
       for (const app of state.applicants) {
         const card = h('div', { class: 'card-item' });
         const row = h('div', { class: 'card-row' });

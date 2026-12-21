@@ -292,14 +292,16 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       stroke: '#fffdf7',
     }));
 
-    // Late-night clue badge if shady resident active
-    if (isNight && hh?.shadyDealActive) {
+    // Late-night clue badge if shady resident left clues (never reveal exact secretTrait before hiddenRevealed)
+    if (isNight && hh && room.lastClueWeek > 0) {
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
       const shadyP = members.find((p) => p.secretTrait);
       if (shadyP) {
-        const clueText = shadyP.secretTrait === 'powder_dealer' ? 'ถุงแป้งดึก!' : 'เสียงเขย่าดึก!';
-        rg.appendChild(rect(rx + 8, ry + 26, 82, 20, '#5c3b6f', '#fffdf7', 1.5, 4));
-        rg.appendChild(thaiLabel(rx + 49, ry + 40, clueText, { size: 11, fill: '#fffdf7', weight: 800 }));
+        const clueText = shadyP.hiddenRevealed
+          ? (shadyP.secretTrait === 'powder_dealer' ? 'สายขายแป้ง!' : 'โต๊ะบอลดึก!')
+          : 'น่าสงสัยตอนดึก!';
+        rg.appendChild(rect(rx + 6, ry + 26, 92, 20, '#5c3b6f', '#fffdf7', 1.5, 4));
+        rg.appendChild(thaiLabel(rx + 52, ry + 40, clueText, { size: 11, fill: '#fffdf7', weight: 800 }));
       }
     }
 

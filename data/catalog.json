@@ -1,56 +1,60 @@
 {
+  "WEEKS_PER_AGE_YEAR": 4,
   "FURN_SLOTS": ["bed", "cooling", "decor", "security"],
   "BUILDING": {
     "baseSlotsPerFloor": 3,
     "wingSlotsPerFloor": 6,
-    "floorUnlockBaseCost": 6000,
-    "floorUnlockStepCost": 3500,
+    "floorUnlockBaseCost": 7000,
+    "floorUnlockStepCost": 4500,
     "stairBaseCost": 1800,
-    "stairStepCost": 600,
-    "upkeepPerFloor": 350,
-    "upkeepPerRoom": 220
+    "stairStepCost": 800,
+    "upkeepPerFloor": 900,
+    "progressiveFloorStep": 450,
+    "upkeepPerRoom": 720,
+    "monthlyRepairBase": 350,
+    "monthlyRepairPerRoom": 120
   },
   "ROOM_TIERS": {
-    "1": { "level": 1, "width": 1, "maxOccupants": 3, "buildCost": 3200, "baseRent": 2600, "label": "ห้องเดี่ยว Lv.1" },
-    "2": { "level": 2, "width": 2, "maxOccupants": 4, "buildCost": 5800, "upgradeCost": 3600, "baseRent": 4600, "label": "ห้องคู่ Lv.2" },
-    "3": { "level": 3, "width": 3, "maxOccupants": 5, "buildCost": 9200, "upgradeCost": 5200, "baseRent": 7200, "label": "ห้องครอบครัว Lv.3" }
+    "1": { "level": 1, "width": 1, "maxOccupants": 3, "buildCost": 3200, "baseRent": 1850, "label": "ห้องเดี่ยว Lv.1" },
+    "2": { "level": 2, "width": 2, "maxOccupants": 4, "buildCost": 5800, "upgradeCost": 3800, "baseRent": 3300, "label": "ห้องคู่ Lv.2" },
+    "3": { "level": 3, "width": 3, "maxOccupants": 5, "buildCost": 9400, "upgradeCost": 5600, "baseRent": 5100, "label": "ห้องครอบครัว Lv.3" }
   },
   "F1_AMENITIES": [
     {
       "id": "coin_laundry",
       "name": "เครื่องซักผ้าหยอดเหรียญ",
-      "cost": 2200,
-      "weeklyIncome": 380,
+      "cost": 2400,
+      "weeklyIncome": 220,
       "moodBonus": 3,
-      "desc": "ทำเงินสะอาด +380/สัปดาห์ · อารมณ์ลูกบ้าน +3"
+      "desc": "ทำเงินสะอาด +220/สัปดาห์ · อารมณ์ลูกบ้าน +3"
     },
     {
       "id": "vending_noodle",
       "name": "ตู้กดบะหมี่ 24 ชม.",
-      "cost": 2800,
-      "weeklyIncome": 460,
+      "cost": 3000,
+      "weeklyIncome": 280,
       "moodBonus": 4,
-      "desc": "ทำเงินสะอาด +460/สัปดาห์ · สายกะดึกปลื้ม"
+      "desc": "ทำเงินสะอาด +280/สัปดาห์ · สายกะดึกปลื้ม"
     },
     {
       "id": "parcel_desk",
       "name": "โต๊ะรับพัสดุนิติ",
-      "cost": 3200,
-      "weeklyIncome": 520,
+      "cost": 3400,
+      "weeklyIncome": 320,
       "moodBonus": 2,
       "pageRiskReduce": 1,
-      "desc": "ทำเงินสะอาด +520/สัปดาห์ · ลดเสี่ยงเพจแฉ"
+      "desc": "ทำเงินสะอาด +320/สัปดาห์ · ลดเสี่ยงเพจแฉ"
     }
   ],
   "FURNITURE": [
-    { "id": "bed_basic", "slot": "bed", "name": "เตียงสปริงมาตรฐาน", "cost": 900, "rentBonus": 280, "moodBonus": 4, "desc": "ค่าเช่า +280/ด. · อารมณ์ +4" },
-    { "id": "bed_bunk", "slot": "bed", "name": "เตียงสองชั้นไม้สัก", "cost": 1800, "rentBonus": 520, "moodBonus": 6, "desc": "ค่าเช่า +520/ด. · เหมาะครอบครัว" },
-    { "id": "cool_fan", "slot": "cooling", "name": "พัดลมตั้งพื้น", "cost": 650, "rentBonus": 180, "moodBonus": 3, "desc": "ค่าเช่า +180/ด. · อารมณ์ +3" },
-    { "id": "cool_ac", "slot": "cooling", "name": "แอร์อินเวอร์เตอร์", "cost": 2400, "rentBonus": 720, "moodBonus": 9, "desc": "ค่าเช่า +720/ด. · อารมณ์ +9" },
-    { "id": "decor_plant", "slot": "decor", "name": "กระถางมอนสเตอร่า", "cost": 750, "rentBonus": 200, "moodBonus": 5, "desc": "ค่าเช่า +200/ด. · ห้องน่านอน" },
-    { "id": "decor_amulet", "slot": "decor", "name": "ยันต์กันดราม่าหน้าประตู", "cost": 1500, "rentBonus": 340, "moodBonus": 4, "pageRiskReduce": 1, "desc": "ค่าเช่า +340/ด. · ลดเสี่ยงเพจแฉ" },
-    { "id": "sec_deadbolt", "slot": "security", "name": "กลอนดิจิทัล", "cost": 1400, "rentBonus": 320, "moodBonus": 4, "heatReduce": 1, "desc": "ค่าเช่า +320/ด. · ปลอดภัยขึ้น" },
-    { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2200, "rentBonus": 480, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +480/ด. · คุมสายเทาอยู่หมัด" }
+    { "id": "bed_basic", "slot": "bed", "name": "เตียงสปริงมาตรฐาน", "cost": 950, "rentBonus": 200, "moodBonus": 4, "desc": "ค่าเช่า +200/ด. · อารมณ์ +4" },
+    { "id": "bed_bunk", "slot": "bed", "name": "เตียงสองชั้นไม้สัก", "cost": 1900, "rentBonus": 380, "moodBonus": 6, "desc": "ค่าเช่า +380/ด. · เหมาะครอบครัว" },
+    { "id": "cool_fan", "slot": "cooling", "name": "พัดลมตั้งพื้น", "cost": 700, "rentBonus": 140, "moodBonus": 3, "desc": "ค่าเช่า +140/ด. · อารมณ์ +3" },
+    { "id": "cool_ac", "slot": "cooling", "name": "แอร์อินเวอร์เตอร์", "cost": 2600, "rentBonus": 520, "moodBonus": 9, "desc": "ค่าเช่า +520/ด. · อารมณ์ +9" },
+    { "id": "decor_plant", "slot": "decor", "name": "กระถางมอนสเตอร่า", "cost": 800, "rentBonus": 150, "moodBonus": 5, "desc": "ค่าเช่า +150/ด. · ห้องน่านอน" },
+    { "id": "decor_amulet", "slot": "decor", "name": "ยันต์กันดราม่าหน้าประตู", "cost": 1600, "rentBonus": 240, "moodBonus": 4, "pageRiskReduce": 1, "desc": "ค่าเช่า +240/ด. · ลดเสี่ยงเพจแฉ" },
+    { "id": "sec_deadbolt", "slot": "security", "name": "กลอนดิจิทัล", "cost": 1500, "rentBonus": 220, "moodBonus": 4, "heatReduce": 1, "desc": "ค่าเช่า +220/ด. · ปลอดภัยขึ้น" },
+    { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2400, "rentBonus": 320, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +320/ด. · จับโป๊ะสายเทาอัตโนมัติ" }
   ],
   "JOBS": [
     { "id": "office_clerk", "name": "พนักงานบัญชี", "shift": "morning", "income": 1600, "reliability": 0.95 },

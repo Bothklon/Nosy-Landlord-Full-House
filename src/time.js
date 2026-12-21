@@ -1,15 +1,16 @@
 /**
  * Auto-Flow Time Controller + Smart Auto-Pause (Pure JS)
- * 1 week = 180s at 1x, 90s at 2x, 45s at 4x.
+ * 1 week = 180s at 1x, 90s at 2x, 45s at 4x, 22.5s at 8x.
  */
 
 export const WEEK_DURATION_MS = Object.freeze({
   1: 180000,
   2: 90000,
   4: 45000,
+  8: 22500,
 });
 
-export const VALID_SPEEDS = Object.freeze([0, 1, 2, 4]);
+export const VALID_SPEEDS = Object.freeze([0, 1, 2, 4, 8]);
 
 export const PAUSE_REASONS = Object.freeze([
   'modalOpen',

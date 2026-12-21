@@ -69,8 +69,8 @@
 ## 4. ระบบเวลา & เศรษฐกิจ (Time & Dual-Wallet)
 
 - **เวลาไหล Auto นับเป็นสัปดาห์:**
-  - `1x = 180s` (`180,000 ms`), `2x = 90s` (`90,000 ms`), `4x = 45s` (`45,000 ms`), `0 = พัก`
-  - 1 ปีในเกม = `52` สัปดาห์ (หรือแสดงผลเป็น ปี / เดือน / สัปดาห์ โดย 1 เดือน = 4 สัปดาห์)
+  - `1x = 180s` (`180,000 ms`), `2x = 90s` (`90,000 ms`), `4x = 45s` (`45,000 ms`), `8x = 22.5s` (`22,500 ms`), `0 = พัก`
+  - **สเกลอายุ (`WEEKS_PER_AGE_YEAR = 4` ใน `catalog.json`):** ทุก 4 สัปดาห์ (1 เดือน) ลูกบ้านอายุเพิ่มขึ้น 1 ปี เพื่อให้เห็นรุ่นลูกอายุ 20 และรุ่นพ่อแม่อายุ 70 ได้จริงในการเล่นรอบเดียว
 - **Smart Auto-Pause (`PAUSE_REASONS`):**
   - `modalOpen`, `eventPending`, `monthlyReportOpen`, `placementMode`, `tutorialOpen`, `hidden`, `pointerHeld`, `inAppWarning`, `ended`
 - **Dual-Wallet & Risk:**

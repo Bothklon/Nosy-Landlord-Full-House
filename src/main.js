@@ -14,6 +14,8 @@ import {
   buildRoom,
   upgradeRoom,
   buyFurniture,
+  inspectRoom,
+  decideShadyResident,
   acceptApplicant,
   rejectApplicant,
   refreshApplicants,
@@ -21,6 +23,8 @@ import {
   pickRandomBubble,
   resolveBubble,
   resolveArcChoice,
+  resolvePoliceRaid,
+  resolvePageExpose,
   tickWeek,
 } from './engine.js';
 import { createTimeController } from './time.js';
@@ -69,6 +73,8 @@ const visRng = createVisualRng(Date.now());
 const uiState = {
   modal: null,
   monthlyReport: null,
+  lifeNotice: null,
+  lifeQueue: [],
   payWallet: 'clean',
   tutorialStep: null,
   activeBubble: null,
@@ -124,7 +130,7 @@ function getTutorialTargetKey() {
 }
 
 function syncPauseFlags() {
-  timeCtrl.setPauseFlag('modalOpen', Boolean(uiState.modal));
+  timeCtrl.setPauseFlag('modalOpen', Boolean(uiState.modal || uiState.lifeNotice));
   timeCtrl.setPauseFlag('eventPending', Boolean(state?.pendingEvent));
   timeCtrl.setPauseFlag('monthlyReportOpen', Boolean(uiState.monthlyReport));
   timeCtrl.setPauseFlag('tutorialOpen', Boolean(uiState.tutorialStep && uiState.tutorialStep !== 'start_time'));
@@ -175,6 +181,11 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'closeLifeNotice') {
+    uiState.lifeNotice = uiState.lifeQueue.shift() || null;
+    renderAll();
+    return;
+  }
   if (act === 'zoomIn') {
     cam.k = Math.min(cam.maxK, cam.k * 1.16);
     applyCamera();
@@ -196,7 +207,7 @@ function handleAction(target) {
   }
   if (act === 'cycleSpeed') {
     const cur = timeCtrl.getSnapshot().speed;
-    const order = [1, 2, 4, 0];
+    const order = [1, 2, 4, 8, 0];
     const nextSpd = order[(order.indexOf(cur) + 1) % order.length];
     timeCtrl.setSpeed(nextSpd);
     if (uiState.tutorialStep === 'start_time' && nextSpd > 0) {
@@ -250,6 +261,11 @@ function handleAction(target) {
     return;
   }
   if (act === 'openApplicants') {
+    uiState.modal = { kind: 'applicants', roomId: target.dataset.roomId || null };
+    renderAll();
+    return;
+  }
+  if (act === 'selectApplicantRoom') {
     uiState.modal = { kind: 'applicants', roomId: target.dataset.roomId || null };
     renderAll();
     return;
@@ -323,7 +339,20 @@ function handleAction(target) {
   if (act === 'confirmBuyFurn') {
     const res = buyFurniture(state, target.dataset.roomId, target.dataset.furnId, uiState.payWallet);
     if (!res.ok) return showToast('เงินในกระเป๋าที่เลือกไม่พอ');
-    commit(res.state, 'ติดตั้งเฟอร์นิเจอร์แล้ว');
+    commit(res.state, res.revealedCount > 0 ? 'ติดกล้องแล้ว จับโป๊ะสายเทาในห้องได้ทันที!' : 'ติดตั้งเฟอร์นิเจอร์แล้ว');
+    return;
+  }
+  if (act === 'inspectRoom') {
+    const res = inspectRoom(state, target.dataset.roomId);
+    if (!res.ok) return showToast('สัปดาห์นี้เคาะตรวจห้องนี้ไปแล้ว');
+    commit(res.state, res.found ? 'จับโป๊ะได้แล้ว! เลือกจัดการในหน้าห้องได้เลย' : 'เคาะตรวจแล้ว ยังไม่พบหลักฐานผิดปกติ');
+    return;
+  }
+  if (act === 'decideShady') {
+    const res = decideShadyResident(state, target.dataset.roomId, target.dataset.shadyAct);
+    if (!res.ok) return showToast('ยังไม่ได้จับโป๊ะสายเทาในห้องนี้');
+    if (target.dataset.shadyAct !== 'extort') uiState.modal = null;
+    commit(res.state, 'ดำเนินการกับผู้เช่าสายเทาเรียบร้อย');
     return;
   }
   if (act === 'acceptApplicant') {
@@ -360,6 +389,16 @@ function handleAction(target) {
   if (act === 'pickArcChoice' && state.pendingEvent?.type === 'arc') {
     const res = resolveArcChoice(state, Number(target.dataset.idx));
     if (res.ok) commit(res.state);
+    return;
+  }
+  if (act === 'pickRaidChoice' && state.pendingEvent?.type === 'police_raid') {
+    const res = resolvePoliceRaid(state, Number(target.dataset.idx));
+    if (res.ok) commit(res.state, 'เคลียร์เหตุสายตรวจบุกแล้ว');
+    return;
+  }
+  if (act === 'pickExposeChoice' && state.pendingEvent?.type === 'page_expose') {
+    const res = resolvePageExpose(state, Number(target.dataset.idx));
+    if (res.ok) commit(res.state, 'รับมือดราม่าเพจแฉแล้ว');
     return;
   }
   if (act === 'copySaveCode') {
@@ -482,6 +521,10 @@ function loop(ts) {
       const res = tickWeek(state);
       state = res.state;
       saveLocal(state);
+      if (Array.isArray(res.report.lifeNotices) && res.report.lifeNotices.length > 0) {
+        uiState.lifeQueue.push(...res.report.lifeNotices);
+        if (!uiState.lifeNotice) uiState.lifeNotice = uiState.lifeQueue.shift();
+      }
       if (res.report.monthlyReport) {
         uiState.monthlyReport = res.report.monthlyReport;
       }

@@ -9,6 +9,7 @@ import {
   SAVE_VERSION,
   GAME_VERSION,
   createInitialState,
+  getWeeksPerAgeYear,
   safeNum,
   clamp,
 } from './engine.js';
@@ -41,14 +42,15 @@ function base64ToUtf8(b64) {
 }
 
 /**
- * Defensive state normalizer:
+ * Defensive state normalizer (v0.1.0 -> v0.1.1 safe migration):
  * - Prevents NaN / Infinity across all numeric fields
  * - Enforces FURN_SLOTS from engine.js (Single Source of Truth)
- * - Preserves old/future IDs without dropping them
+ * - Migrates legacy age20Decided -> age20Resolved and adds hiddenRevealed: false
  */
 export function normalizeState(raw) {
   const base = createInitialState(safeNum(raw?.seed, 20261221));
   if (!raw || typeof raw !== 'object') return base;
+  const maxAgeWeeks = Math.max(0, getWeeksPerAgeYear() - 1);
 
   const out = {
     ...base,
@@ -64,6 +66,7 @@ export function normalizeState(raw) {
     dirtyCash: Math.max(0, Math.round(safeNum(raw.dirtyCash, 0))),
     heat: clamp(safeNum(raw.heat, 0), 0, 100),
     pageRisk: clamp(safeNum(raw.pageRisk, 0), 0, 100),
+    ratingPenaltyWeeks: Math.max(0, Math.floor(safeNum(raw.ratingPenaltyWeeks, 0))),
   };
 
   // Floors
@@ -108,6 +111,7 @@ export function normalizeState(raw) {
         householdId: typeof r.householdId === 'string' ? r.householdId : null,
         furniture: furn,
         lastClueWeek: Math.max(0, Math.floor(safeNum(r.lastClueWeek, 0))),
+        lastInspectedWeek: Math.max(0, Math.floor(safeNum(r.lastInspectedWeek, 0))),
       };
     }
   }
@@ -123,33 +127,38 @@ export function normalizeState(raw) {
         memberIds: Array.isArray(h.memberIds) ? h.memberIds.filter((x) => typeof x === 'string') : [],
         rentArrears: Math.max(0, Math.floor(safeNum(h.rentArrears, 0))),
         shadyDealActive: Boolean(h.shadyDealActive),
+        shadyDecision: typeof h.shadyDecision === 'string' ? h.shadyDecision : null,
         createdWeek: Math.max(1, Math.floor(safeNum(h.createdWeek, 1))),
       };
     }
   }
 
-  // Persons
+  // Persons (supports v0.1.0 -> v0.1.1 migration)
   out.persons = {};
   if (raw.persons && typeof raw.persons === 'object') {
     for (const [pid, p] of Object.entries(raw.persons)) {
       if (!p || typeof p !== 'object') continue;
+      const resolved20 = typeof p.age20Resolved === 'boolean'
+        ? p.age20Resolved
+        : Boolean(p.age20Decided);
       out.persons[pid] = {
         id: typeof p.id === 'string' ? p.id : pid,
         name: typeof p.name === 'string' ? p.name : 'ลูกบ้าน',
         age: clamp(Math.floor(safeNum(p.age, 24)), 0, 120),
-        ageWeeks: clamp(Math.floor(safeNum(p.ageWeeks, 0)), 0, 51),
+        ageWeeks: clamp(Math.floor(safeNum(p.ageWeeks, 0)), 0, maxAgeWeeks),
         birthWeek: Math.floor(safeNum(p.birthWeek, 1)),
         jobId: typeof p.jobId === 'string' ? p.jobId : null,
         shift: ['morning', 'evening', 'night'].includes(p.shift) ? p.shift : 'morning',
         look: p.look && typeof p.look === 'object' ? { ...p.look } : null,
         traits: Array.isArray(p.traits) ? p.traits.filter((x) => typeof x === 'string') : [],
         secretTrait: typeof p.secretTrait === 'string' ? p.secretTrait : null,
+        hiddenRevealed: Boolean(p.hiddenRevealed),
         mood: clamp(safeNum(p.mood, 70), 0, 100),
         relationToHead: typeof p.relationToHead === 'string' ? p.relationToHead : 'head',
         householdId: typeof p.householdId === 'string' ? p.householdId : null,
         partnerId: typeof p.partnerId === 'string' ? p.partnerId : null,
         parentIds: Array.isArray(p.parentIds) ? p.parentIds.filter((x) => typeof x === 'string') : [],
-        age20Decided: Boolean(p.age20Decided),
+        age20Resolved: resolved20,
         status: ['active', 'alumni', 'passed'].includes(p.status) ? p.status : 'active',
       };
     }
