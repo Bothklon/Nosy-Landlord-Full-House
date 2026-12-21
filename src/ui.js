@@ -6,7 +6,9 @@
 import {
   FURN_SLOTS,
   getGameData,
+  getBuildingWidth,
   getFloorUnlockCost,
+  getSideExpandCost,
   getStairCost,
   getRoomRent,
   getChoiceAvailability,
@@ -113,7 +115,7 @@ export function renderHud(hudEl, state, timeSnap, uiState) {
   stats.append(
     makePill('clean', 'เงินสะอาด', `${state.cleanCash.toLocaleString()}`),
     makePill('dirty', 'ซองเทา', `${state.dirtyCash.toLocaleString()}`),
-    makePill(state.heat >= 60 ? 'warn' : '', 'Heat', `${Math.round(state.heat)}%`),
+    makePill(state.heat >= 60 ? 'warn' : '', 'เพ่งเล็ง', `${Math.round(state.heat)}%`),
     makePill(state.pageRisk >= 60 ? 'warn' : '', 'เพจแฉ', `${Math.round(state.pageRisk)}%`)
   );
 
@@ -154,18 +156,18 @@ export function renderDock(dockEl, state, timeSnap, uiState) {
   };
 
   dockEl.append(
-    mkBtn('openBuilding', 'ตึก/ต่อชั้น', `${state.floors.length} ชั้น`),
+    mkBtn('openBuilding', 'ตึก/ขยาย', `${state.floors.length}ช·${getBuildingWidth(state)}ช่อง`),
     mkBtn(
       'openApplicants',
       'ใบสมัคร',
       vacantCount > 0 ? `${appCount} คน` : `ว่าง 0`,
       uiState.tutorialStep === 'accept_tenant' ? 'tutorial-spotlight' : ''
     ),
-    mkBtn('openAlumni', 'ทะเบียนหอ', `${activePop} อยู่ · ${state.alumni.length} ออก`),
+    mkBtn('openAlumni', 'ทะเบียนหอ', `${activePop} อยู่·${state.alumni.length} ออก`),
     mkBtn(
       'cycleSpeed',
       timeSnap.speed === 0 ? 'หยุดอยู่' : `เดิน ${timeSnap.speed}x`,
-      'แตะสลับ 1/2/4/8x',
+      '1·2·4·8x',
       `btn-primary ${uiState.tutorialStep === 'start_time' ? 'tutorial-spotlight' : ''}`
     )
   );
@@ -576,21 +578,37 @@ export function renderSheet(sheetEl, state, uiState) {
       }
     }
   } else if (activeKind === 'building') {
-    const cost = getFloorUnlockCost(state);
-    titleEl.textContent = 'โครงสร้างตึก (โหมด Endless)';
+    const floorCost = getFloorUnlockCost(state);
+    const sideCost = getSideExpandCost(state);
+    const curW = getBuildingWidth(state);
+    titleEl.textContent = `โครงสร้างตึก (${state.floors.length} ชั้น · ${curW} ช่อง/ชั้น)`;
     body.appendChild(buildWalletToggle(uiState));
-    const card = h('div', { class: 'card-item' });
-    const top = h('div', { class: 'card-top' });
-    top.append(
+
+    const floorCard = h('div', { class: 'card-item' });
+    const floorTop = h('div', { class: 'card-top' });
+    floorTop.append(
       h('span', { class: 'card-title' }, `ต่อเติมชั้น ${state.floors.length + 1}`),
-      h('span', { class: 'card-cost' }, `${cost.toLocaleString()} บาท`)
+      h('span', { class: 'card-cost' }, `${floorCost.toLocaleString()} บาท`)
     );
-    card.append(
-      top,
-      h('p', { class: 'card-desc' }, 'เพิ่มพื้นที่ 3 ช่องใหม่ ต่อสูงขึ้นได้ไม่จำกัดชั้น'),
+    floorCard.append(
+      floorTop,
+      h('p', { class: 'card-desc' }, `เพิ่มพื้นที่ ${curW} ช่องใหม่ ต่อสูงขึ้นได้ไม่จำกัดชั้น`),
       h('button', { type: 'button', class: 'btn-primary', 'data-act': 'confirmBuildFloor' }, 'สร้างชั้นใหม่')
     );
-    body.appendChild(card);
+
+    const sideCard = h('div', { class: 'card-item' });
+    const sideTop = h('div', { class: 'card-top' });
+    sideTop.append(
+      h('span', { class: 'card-title' }, `ขยายด้านข้างเป็น ${curW + 1} ช่อง/ชั้น`),
+      h('span', { class: 'card-cost' }, `${sideCost.toLocaleString()} บาท`)
+    );
+    sideCard.append(
+      sideTop,
+      h('p', { class: 'card-desc' }, 'เพิ่ม +1 ช่องให้ครบทุกชั้นพร้อมกัน (รวมชั้น 1 ส่วนกลาง) ไม่จำกัดความกว้าง'),
+      h('button', { type: 'button', class: 'btn-sage', 'data-act': 'confirmExpandWidth' }, 'ขยายความกว้าง +1 ช่อง')
+    );
+
+    body.append(floorCard, sideCard);
   } else if (activeKind === 'applicants') {
     const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)

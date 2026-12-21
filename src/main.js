@@ -9,6 +9,7 @@ import {
   initGameData,
   createInitialState,
   buildFloor,
+  expandBuildingWidth,
   buildStairs,
   buildF1Amenity,
   buildRoom,
@@ -39,7 +40,7 @@ import {
   loadMeta,
   saveMeta,
 } from './save.js';
-import { getWorldBounds, getOutputAnchor, clampCamera, zoomAroundPoint } from './art.js';
+import { DIM, getWorldBounds, getOutputAnchor, clampCamera, zoomAroundPoint } from './art.js';
 import { createRedrawController } from './redraw.js';
 import { initNotices } from './notices.js';
 import {
@@ -84,7 +85,8 @@ const uiState = {
 
 // Uniform Scale Camera on <g id="world"> with viewport clamping & pinch-center zoom
 const DRAG_THRESHOLD_PX = 8;
-let cam = { x: 0, y: 0, k: 1, minK: 0.55, maxK: 1.8 };
+let cam = { x: 0, y: 0, k: 0.72, minK: 0.3, maxK: 1.8 };
+let cameraMode = 'play'; // 'play' (stairwell + ~3.2 slots) | 'fitAll' (entire building)
 const activePointers = new Map();
 let isDraggingStage = false;
 let suppressClickUntil = 0;
@@ -100,16 +102,27 @@ function applyCamera() {
   worldEl.setAttribute('transform', `translate(${cam.x.toFixed(1)} ${cam.y.toFixed(1)}) scale(${cam.k.toFixed(3)})`);
 }
 
-function fitCamera() {
+function fitCamera(mode = cameraMode) {
   if (!state) return;
   const rect = stageEl.getBoundingClientRect();
   const bounds = getWorldBounds(state);
   if (rect.width <= 0 || rect.height <= 0) return;
-  const kx = (rect.width - 12) / bounds.width;
-  const ky = (rect.height - 12) / bounds.height;
-  cam.k = Math.max(cam.minK, Math.min(1.15, Math.min(kx, ky)));
-  cam.x = (rect.width - bounds.width * cam.k) / 2;
-  cam.y = Math.max(8, rect.height - bounds.height * cam.k - 8);
+
+  cameraMode = mode === 'fitAll' ? 'fitAll' : 'play';
+  if (cameraMode === 'fitAll') {
+    const kx = (rect.width - 12) / bounds.width;
+    const ky = (rect.height - 12) / bounds.height;
+    cam.k = Math.max(cam.minK, Math.min(1.05, Math.min(kx, ky)));
+    cam.x = (rect.width - bounds.width * cam.k) / 2;
+    cam.y = Math.max(8, rect.height - bounds.height * cam.k - 8);
+  } else {
+    // Default play view: show stairwell + ~3.2 slots (~0.72x on 390px), pan horizontally for slots 4-5+
+    const playSpanW = DIM.core + 3.2 * DIM.slot;
+    const playK = (rect.width - 8) / playSpanW;
+    cam.k = Math.max(cam.minK, Math.min(1.05, playK));
+    cam.x = -DIM.padX * cam.k + 6;
+    cam.y = Math.max(8, rect.height - bounds.height * cam.k - 6);
+  }
   applyCamera();
 }
 
@@ -212,7 +225,7 @@ function handleAction(target) {
     return;
   }
   if (act === 'zoomReset') {
-    fitCamera();
+    fitCamera(cameraMode === 'play' ? 'fitAll' : 'play');
     return;
   }
   if (act === 'setWallet') {
@@ -342,7 +355,15 @@ function handleAction(target) {
     if (!res.ok) return showToast('เงินไม่พอต่อเติมชั้นใหม่');
     uiState.modal = null;
     commit(res.state, `ต่อเติมชั้น ${res.floor} สำเร็จ!`);
-    fitCamera();
+    fitCamera(cameraMode);
+    return;
+  }
+  if (act === 'confirmExpandWidth') {
+    const res = expandBuildingWidth(state, uiState.payWallet);
+    if (!res.ok) return showToast('เงินไม่พอขยายตึกด้านข้าง');
+    uiState.modal = null;
+    commit(res.state, `ขยายตึกเป็น ${res.buildingWidth} ช่อง/ชั้น สำเร็จ!`);
+    applyCamera();
     return;
   }
   if (act === 'confirmUpgradeRoom') {

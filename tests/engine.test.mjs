@@ -12,7 +12,10 @@ import {
   initGameData,
   getWeeksPerAgeYear,
   createInitialState,
+  getBuildingWidth,
+  getSideExpandCost,
   buildFloor,
+  expandBuildingWidth,
   buildStairs,
   buildF1Amenity,
   buildRoom,
@@ -44,6 +47,7 @@ import {
 import { inheritLook, inheritTraits } from '../src/genetics.js';
 import {
   DIM,
+  floorTopY,
   slotLeftX,
   getWorldBounds,
   getStairwellCenterX,
@@ -558,9 +562,9 @@ test('camera clamp prevents dragging building off-screen and zoomAroundPoint pre
   assert.ok(zoomedIn.y >= vpH - bounds.height * 1.5 - 24, `y=${zoomedIn.y} should clamp to bottom overscroll`);
 
   // Attempt to drag far off-screen when zoomed out (building fits inside viewport)
-  const zoomedOut = clampCamera({ x: -500, y: 900, k: 0.6, minK: 0.55, maxK: 1.8 }, vpW, vpH, bounds);
-  assert.ok(zoomedOut.x >= 0 && zoomedOut.x <= vpW - bounds.width * 0.6);
-  assert.ok(zoomedOut.y >= 0 && zoomedOut.y <= vpH - bounds.height * 0.6);
+  const zoomedOut = clampCamera({ x: -500, y: 900, k: 0.35, minK: 0.3, maxK: 1.8 }, vpW, vpH, bounds);
+  assert.ok(zoomedOut.x >= 0 && zoomedOut.x <= vpW - bounds.width * 0.35);
+  assert.ok(zoomedOut.y >= 0 && zoomedOut.y <= vpH - bounds.height * 0.35);
 
   // Pinch-zoom around focal point (cx, cy) keeps the same world point under fingers
   const startCam = { x: -40, y: -30, k: 1.1, minK: 0.55, maxK: 1.8 };
@@ -629,8 +633,80 @@ test('SVG tutorial spotlight renders dashed golden <rect class="svg-spotlight-ri
     const w4 = makeMockNode('g');
     renderBuildingWorld(w4, s, { timeOfDay: 'morning', tutorialTarget: 'f1_any' });
     const r4 = findAll(w4, (n) => n.tag === 'rect' && n.attrs.class === 'svg-spotlight-ring');
-    assert.equal(r4.length, 3, 'f1_any should highlight all 3 empty F1 slots');
+    assert.equal(r4.length, 5, 'f1_any should highlight all 5 empty F1 slots');
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('2D Building Grid: starts at 5 slots, expands 5->6->7, supports F1 slot 5+, and migrates legacy 3->5 saves', () => {
+  let s = createInitialState(950);
+  assert.equal(s.buildingWidth, 5);
+  assert.equal(getBuildingWidth(s), 5);
+  assert.equal(s.floors[0].slots, 5);
+  assert.equal(s.floors[0].amenities.length, 5);
+  assert.equal(s.floors[1].slots, 5);
+
+  // Place F1 amenity in slot 5 (index 4)
+  s.cleanCash = 80000;
+  const f1Slot5 = buildF1Amenity(s, 4, 'coin_laundry');
+  assert.equal(f1Slot5.ok, true);
+  s = f1Slot5.state;
+  assert.equal(s.floors[0].amenities[4], 'coin_laundry');
+
+  // Expand width 5 -> 6 -> 7
+  assert.equal(getSideExpandCost(s), 8500);
+  const exp6 = expandBuildingWidth(s, 'clean');
+  assert.equal(exp6.ok, true);
+  assert.equal(exp6.buildingWidth, 6);
+  s = exp6.state;
+  assert.equal(s.buildingWidth, 6);
+  assert.equal(s.floors[0].slots, 6);
+  assert.equal(s.floors[0].amenities.length, 6);
+  assert.equal(s.floors[1].slots, 6);
+
+  assert.equal(getSideExpandCost(s), 8500 + 4500);
+  const exp7 = expandBuildingWidth(s, 'clean');
+  assert.equal(exp7.ok, true);
+  assert.equal(exp7.buildingWidth, 7);
+  s = exp7.state;
+  assert.equal(s.floors[0].amenities.length, 7);
+
+  // New floor built after side expansion inherits width 7
+  const f3 = buildFloor(s, 'clean');
+  assert.equal(f3.ok, true);
+  s = f3.state;
+  assert.equal(s.floors[2].slots, 7);
+  // Side expand cost now includes floor scale (+2000 for 1 extra floor above F2)
+  assert.equal(getSideExpandCost(s), 8500 + 2 * 4500 + 2000);
+
+  // Legacy 3-slot save migration -> upgrades cleanly to 5 slots & preserves F1 amenities
+  const legacy3 = normalizeState({
+    week: 12,
+    cleanCash: 5000,
+    floors: [
+      { floor: 1, kind: 'hub', hasStairs: true, slots: 3, amenities: ['coin_laundry', null, 'parcel_desk'] },
+      { floor: 2, kind: 'residential', hasStairs: true, slots: 3 },
+    ],
+  });
+  assert.equal(hasAnyNaN(legacy3), false);
+  assert.equal(legacy3.buildingWidth, 5);
+  assert.equal(legacy3.floors[0].slots, 5);
+  assert.equal(legacy3.floors[1].slots, 5);
+  assert.equal(legacy3.floors[0].amenities.length, 5);
+  assert.equal(legacy3.floors[0].amenities[0], 'coin_laundry');
+  assert.equal(legacy3.floors[0].amenities[2], 'parcel_desk');
+  assert.equal(legacy3.floors[0].amenities[3], null);
+  assert.equal(legacy3.floors[0].amenities[4], null);
+
+  // Paper Mall DIM scale & sidewalk standing Y (0..40 sidewalk, 40..92 asphalt)
+  assert.equal(DIM.core, 64);
+  assert.equal(DIM.slot, 148);
+  assert.equal(DIM.floor, 104);
+  assert.equal(DIM.roof, 86);
+  assert.equal(DIM.street, 104);
+  const streetTopY = floorTopY(s, 1) + DIM.floor;
+  const streetPos = computeStreetStandingPosition(s, 'p_sidewalk', 0, 1);
+  assert.equal(streetPos.y, streetTopY + 34, 'street standing must be on sidewalk at streetY + 34');
+  assert.ok(streetPos.y < streetTopY + 40, 'sidewalk standing must stay above asphalt road');
 });

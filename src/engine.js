@@ -18,8 +18,10 @@ const DEFAULT_DATA = {
     WEEKS_PER_AGE_YEAR: 4,
     FURN_SLOTS: [...FURN_SLOTS],
     BUILDING: {
-      baseSlotsPerFloor: 3,
-      wingSlotsPerFloor: 6,
+      baseSlotsPerFloor: 5,
+      sideExpandBaseCost: 8500,
+      sideExpandStepCost: 4500,
+      sideExpandFloorScale: 2000,
       floorUnlockBaseCost: 7000,
       floorUnlockStepCost: 4500,
       stairBaseCost: 1800,
@@ -139,6 +141,7 @@ function makeEmptyFurniture() {
 export function createInitialState(seed = 20261221) {
   const rand = createRand(seed);
   const hr = createHrRng(seed);
+  const baseW = Math.max(5, Math.floor(safeNum(activeData.catalog.BUILDING.baseSlotsPerFloor, 5)));
   return {
     v: SAVE_VERSION,
     gameVersion: GAME_VERSION,
@@ -153,9 +156,10 @@ export function createInitialState(seed = 20261221) {
     heat: 0,
     pageRisk: 0,
     ratingPenaltyWeeks: 0,
+    buildingWidth: baseW,
     floors: [
-      { floor: 1, kind: 'hub', hasStairs: true, hasElevator: false, wing: false, slots: 3, amenities: [null, null, null] },
-      { floor: 2, kind: 'residential', hasStairs: false, hasElevator: false, wing: false, slots: 3 },
+      { floor: 1, kind: 'hub', hasStairs: true, hasElevator: false, wing: false, slots: baseW, amenities: Array(baseW).fill(null) },
+      { floor: 2, kind: 'residential', hasStairs: false, hasElevator: false, wing: false, slots: baseW },
     ],
     rooms: {},
     households: {},
@@ -195,9 +199,30 @@ export function getFloorObj(state, floorNum) {
   return (state.floors || []).find((f) => f.floor === floorNum) || null;
 }
 
-export function getFloorCapacity(floorObj) {
+export function getBuildingWidth(state) {
+  const baseW = Math.max(5, Math.floor(safeNum(activeData.catalog.BUILDING.baseSlotsPerFloor, 5)));
+  const floorMax = Array.isArray(state?.floors)
+    ? state.floors.reduce((m, f) => Math.max(m, Math.floor(safeNum(f?.slots, 0))), 0)
+    : 0;
+  return Math.max(baseW, Math.floor(safeNum(state?.buildingWidth, 0)), floorMax);
+}
+
+export function getFloorCapacity(floorObj, state = null) {
+  const fallback = state ? getBuildingWidth(state) : Math.max(5, Math.floor(safeNum(activeData.catalog.BUILDING.baseSlotsPerFloor, 5)));
+  return Math.max(1, Math.floor(safeNum(floorObj?.slots, fallback)));
+}
+
+export function getSideExpandCost(state) {
   const cfg = activeData.catalog.BUILDING;
-  return floorObj?.wing ? cfg.wingSlotsPerFloor : cfg.baseSlotsPerFloor;
+  const baseW = Math.max(5, Math.floor(safeNum(cfg.baseSlotsPerFloor, 5)));
+  const curW = getBuildingWidth(state);
+  const extraCols = Math.max(0, curW - baseW);
+  const extraFloors = Math.max(0, (state?.floors?.length || 2) - 2);
+  return Math.round(
+    safeNum(cfg.sideExpandBaseCost, 8500)
+    + extraCols * safeNum(cfg.sideExpandStepCost, 4500)
+    + extraFloors * safeNum(cfg.sideExpandFloorScale, 2000)
+  );
 }
 
 export function getOccupiedSlots(state, floorNum, excludeRoomId = null) {
@@ -244,16 +269,37 @@ export function buildFloor(state, wallet = 'clean') {
   if (!pay.ok) return { ok: false, error: pay.error, state };
 
   const nextFloorNum = next.floors.length + 1;
+  const width = getBuildingWidth(next);
+  next.buildingWidth = width;
   next.floors.push({
     floor: nextFloorNum,
     kind: 'residential',
     hasStairs: false,
     hasElevator: false,
     wing: false,
-    slots: activeData.catalog.BUILDING.baseSlotsPerFloor,
+    slots: width,
   });
   pushLog(next, `ต่อเติมชั้น ${nextFloorNum} สำเร็จ ต้องสร้างบันไดก่อนวางห้อง`, 'build');
   return { ok: true, state: next, floor: nextFloorNum, cost, heatAdded: pay.heatAdded };
+}
+
+export function expandBuildingWidth(state, wallet = 'clean') {
+  const next = cloneState(state);
+  const cost = getSideExpandCost(next);
+  const pay = spendFromWallet(next, cost, wallet);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+
+  const nextW = getBuildingWidth(next) + 1;
+  next.buildingWidth = nextW;
+  for (const f of next.floors) {
+    f.slots = nextW;
+    if (f.kind === 'hub') {
+      if (!Array.isArray(f.amenities)) f.amenities = [];
+      while (f.amenities.length < nextW) f.amenities.push(null);
+    }
+  }
+  pushLog(next, `ขยายตึกด้านข้างเป็น ${nextW} ช่อง/ชั้น ทุกชั้นเรียบร้อย`, 'build');
+  return { ok: true, state: next, buildingWidth: nextW, cost, heatAdded: pay.heatAdded };
 }
 
 export function buildStairs(state, floorNum, wallet = 'clean') {
@@ -278,7 +324,10 @@ export function buildStairs(state, floorNum, wallet = 'clean') {
 export function buildF1Amenity(state, slotIndex, amenityId, wallet = 'clean') {
   const next = cloneState(state);
   const f1 = getFloorObj(next, 1);
-  if (!f1 || slotIndex < 0 || slotIndex >= 3) return { ok: false, error: 'INVALID_F1_SLOT', state };
+  const cap = f1 ? getFloorCapacity(f1, next) : 0;
+  if (!f1 || slotIndex < 0 || slotIndex >= cap) return { ok: false, error: 'INVALID_F1_SLOT', state };
+  if (!Array.isArray(f1.amenities)) f1.amenities = [];
+  while (f1.amenities.length < cap) f1.amenities.push(null);
   if (f1.amenities[slotIndex]) return { ok: false, error: 'F1_SLOT_OCCUPIED', state };
   const item = (activeData.catalog.F1_AMENITIES || []).find((a) => a.id === amenityId);
   if (!item) return { ok: false, error: 'UNKNOWN_AMENITY', state };

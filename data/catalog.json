@@ -2,8 +2,10 @@
   "WEEKS_PER_AGE_YEAR": 4,
   "FURN_SLOTS": ["bed", "cooling", "decor", "security"],
   "BUILDING": {
-    "baseSlotsPerFloor": 3,
-    "wingSlotsPerFloor": 6,
+    "baseSlotsPerFloor": 5,
+    "sideExpandBaseCost": 8500,
+    "sideExpandStepCost": 4500,
+    "sideExpandFloorScale": 2000,
     "floorUnlockBaseCost": 7000,
     "floorUnlockStepCost": 4500,
     "stairBaseCost": 1800,

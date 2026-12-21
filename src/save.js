@@ -69,6 +69,24 @@ export function normalizeState(raw) {
     ratingPenaltyWeeks: Math.max(0, Math.floor(safeNum(raw.ratingPenaltyWeeks, 0))),
   };
 
+  // Building width (migrate legacy 3-slot saves cleanly to minimum 5 slots, preserving wider expansions)
+  const minWidth = Math.max(5, Math.floor(safeNum(base.buildingWidth, 5)));
+  let detectedWidth = Math.max(minWidth, Math.floor(safeNum(raw.buildingWidth, 0)));
+  if (Array.isArray(raw.floors)) {
+    for (const f of raw.floors) {
+      detectedWidth = Math.max(detectedWidth, Math.floor(safeNum(f?.slots, 0)));
+      if (Array.isArray(f?.amenities)) detectedWidth = Math.max(detectedWidth, f.amenities.length);
+    }
+  }
+  if (raw.rooms && typeof raw.rooms === 'object') {
+    for (const r of Object.values(raw.rooms)) {
+      if (!r || typeof r !== 'object') continue;
+      const rightEdge = Math.floor(safeNum(r.slot, 0)) + Math.max(1, Math.floor(safeNum(r.width, safeNum(r.level, 1))));
+      detectedWidth = Math.max(detectedWidth, rightEdge);
+    }
+  }
+  out.buildingWidth = detectedWidth;
+
   // Floors
   if (Array.isArray(raw.floors) && raw.floors.length >= 1) {
     out.floors = raw.floors.map((f, idx) => {
@@ -80,11 +98,11 @@ export function normalizeState(raw) {
         hasStairs: floorNum === 1 ? true : Boolean(f?.hasStairs),
         hasElevator: Boolean(f?.hasElevator),
         wing: Boolean(f?.wing),
-        slots: f?.wing ? 6 : 3,
+        slots: detectedWidth,
       };
       if (kind === 'hub') {
-        const am = Array.isArray(f?.amenities) ? f.amenities.slice(0, 3) : [];
-        while (am.length < 3) am.push(null);
+        const am = Array.isArray(f?.amenities) ? f.amenities.slice(0, detectedWidth) : [];
+        while (am.length < detectedWidth) am.push(null);
         entry.amenities = am.map((x) => (typeof x === 'string' && x ? x : null));
       }
       return entry;

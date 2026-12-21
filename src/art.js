@@ -11,21 +11,30 @@ import { createVisualRng, fnv1a } from './rng.js';
 import { getGameData } from './engine.js';
 
 export const DIM = Object.freeze({
-  stairW: 66,
-  slotW: 118,
-  floorH: 106,
-  roofH: 64,
-  streetH: 72,
+  core: 64,
+  slot: 148,
+  floor: 104,
+  roof: 86,
+  street: 104,
+  // Legacy aliases synced to Paper Mall scale
+  stairW: 64,
+  slotW: 148,
+  floorH: 104,
+  roofH: 86,
+  streetH: 104,
   padX: 30,
 });
 
 export function getWorldBounds(state) {
-  const floorsCount = Math.max(2, state.floors?.length || 2);
-  const maxSlots = 3;
-  const buildingW = DIM.stairW + maxSlots * DIM.slotW;
+  const floorsCount = Math.max(2, state?.floors?.length || 2);
+  const floorSlotsMax = Array.isArray(state?.floors)
+    ? state.floors.reduce((m, f) => Math.max(m, f?.slots || 0), 0)
+    : 0;
+  const maxSlots = Math.max(5, state?.buildingWidth || 0, floorSlotsMax);
+  const buildingW = DIM.core + maxSlots * DIM.slot;
   const width = buildingW + DIM.padX * 2;
-  const height = DIM.roofH + floorsCount * DIM.floorH + DIM.streetH + 24;
-  return { width, height, buildingW, floorsCount };
+  const height = DIM.roof + floorsCount * DIM.floor + DIM.street + 24;
+  return { width, height, buildingW, floorsCount, maxSlots };
 }
 
 export function floorTopY(state, floorNum) {
@@ -70,7 +79,7 @@ export function applyWorldTimeOfDay(worldEl, timeOfDay = 'morning') {
 }
 
 export function clampCamera(cam, viewportW, viewportH, bounds) {
-  const minK = Number.isFinite(cam.minK) ? cam.minK : 0.55;
+  const minK = Number.isFinite(cam.minK) ? cam.minK : 0.3;
   const maxK = Number.isFinite(cam.maxK) ? cam.maxK : 1.8;
   const k = Math.max(minK, Math.min(maxK, Number.isFinite(cam.k) ? cam.k : 1));
   if (!Number.isFinite(viewportW) || !Number.isFinite(viewportH) || viewportW <= 0 || viewportH <= 0 || !bounds) {
@@ -91,7 +100,7 @@ export function clampCamera(cam, viewportW, viewportH, bounds) {
 }
 
 export function zoomAroundPoint(cam, nextK, cx, cy, viewportW, viewportH, bounds) {
-  const minK = Number.isFinite(cam.minK) ? cam.minK : 0.55;
+  const minK = Number.isFinite(cam.minK) ? cam.minK : 0.3;
   const maxK = Number.isFinite(cam.maxK) ? cam.maxK : 1.8;
   const prevK = Number.isFinite(cam.k) && cam.k > 0 ? cam.k : 1;
   const k = Math.max(minK, Math.min(maxK, nextK));
@@ -209,7 +218,8 @@ export function computeRoomStandingPosition(state, room, memberIndex, memberCoun
 
 export function computeStreetStandingPosition(state, personId, workerIndex = 0, workerCount = 1) {
   const bounds = getWorldBounds(state);
-  const streetBaseY = floorTopY(state, 1) + DIM.floorH + 34;
+  // Stand on the sidewalk (0..40 of street band), above the asphalt road (40..92)
+  const streetBaseY = floorTopY(state, 1) + DIM.floor + 34;
   const count = Math.max(1, workerCount);
   const idx = Math.max(0, Math.min(workerIndex, count - 1));
   const marginX = DIM.padX + 26;
@@ -222,7 +232,7 @@ export function computeStreetStandingPosition(state, personId, workerIndex = 0, 
   const step = Math.min(46, usableW / (count - 1));
   const totalSpan = step * (count - 1);
   const startX = (bounds.width - totalSpan) / 2;
-  const laneOffset = idx % 2 === 0 ? -3 : 4;
+  const laneOffset = idx % 2 === 0 ? -3 : 2;
   return {
     x: startX + idx * step,
     y: streetBaseY + laneOffset,
@@ -404,8 +414,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     }
 
     if (f.kind === 'hub') {
-      // F1 Social Hub (3 amenity slots)
-      for (let i = 0; i < 3; i += 1) {
+      // F1 Social Hub (dynamic width matching state.buildingWidth / f.slots)
+      const f1Slots = Math.max(f.slots || 0, f.amenities?.length || 0, bounds.maxSlots);
+      for (let i = 0; i < f1Slots; i += 1) {
         const ax = slotLeftX(i);
         const aId = f.amenities?.[i] || null;
         const isSpot = tutorialTarget === `f1_${i}` || (tutorialTarget === 'f1_any' && !aId);
@@ -524,14 +535,16 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
   }
   worldEl.appendChild(roomsLayer);
 
-  // 6. Street & Ground layer
-  const streetY = floorTopY(state, 1) + DIM.floorH;
+  // 6. Street & Ground layer (Sidewalk 0..40, Asphalt road 40..92, Lower verge 92..street+24)
+  const streetY = floorTopY(state, 1) + DIM.floor;
   const street = el('g', { class: 'layer-street', style: 'pointer-events:none' });
-  street.appendChild(rect(0, streetY, bounds.width, DIM.streetH + 24, '#c7b89e', INK, 2));
-  street.appendChild(rect(0, streetY + 18, bounds.width, 40, '#6a6560', INK, 1.8));
+  street.appendChild(rect(0, streetY, bounds.width, 40, '#d2c3a8', INK, 2));
+  street.appendChild(rect(0, streetY + 35, bounds.width, 5, '#b8a68a', 'none', 0));
+  street.appendChild(rect(0, streetY + 40, bounds.width, 52, '#6a6560', INK, 1.8));
   for (let x = 20; x < bounds.width; x += 54) {
-    street.appendChild(rect(x, streetY + 36, 26, 4, '#f2e6cf', 'none', 0, 1));
+    street.appendChild(rect(x, streetY + 64, 26, 4, '#f2e6cf', 'none', 0, 1));
   }
+  street.appendChild(rect(0, streetY + 92, bounds.width, DIM.street - 92 + 24, '#b8a88c', INK, 1.6));
   worldEl.appendChild(street);
 
   // 7. Residents Layer (Paper Glide Actors)

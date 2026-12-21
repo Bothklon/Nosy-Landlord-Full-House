@@ -39,7 +39,7 @@ export function createRedrawController(worldEl) {
 
   function computeStructureKey(state, tutorialTarget) {
     const floorSig = (state.floors || [])
-      .map((f) => `${f.floor}:${f.hasStairs ? 1 : 0}:${(f.amenities || []).join(',')}`)
+      .map((f) => `${f.floor}:${f.slots || 0}:${f.hasStairs ? 1 : 0}:${(f.amenities || []).join(',')}`)
       .join('|');
     const roomSig = Object.values(state.rooms || {})
       .map((r) => `${r.id}:${r.level}:${r.householdId || ''}:${r.lastClueWeek > 0 ? 1 : 0}:${Object.values(r.furniture || {}).join(',')}`)
@@ -48,7 +48,7 @@ export function createRedrawController(worldEl) {
       .filter((p) => p.status === 'active')
       .map((p) => `${p.id}:${Math.round(p.mood / 10)}:${p.hiddenRevealed ? 1 : 0}`)
       .join('|');
-    return `${floorSig}#${roomSig}#${popSig}#${tutorialTarget || ''}`;
+    return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${popSig}#${tutorialTarget || ''}`;
   }
 
   function setActorTransform(node, x, y, durationMs = 420, easing = 'ease-out') {

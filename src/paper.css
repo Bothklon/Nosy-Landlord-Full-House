@@ -326,11 +326,12 @@ html.has-notice .tutorial-guide-card.pos-top {
 
 #zoom {
   position: absolute;
+  top: 8px;
   right: 8px;
-  bottom: 10px;
+  bottom: auto;
   z-index: 3;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   gap: 5px;
 }
 
@@ -345,7 +346,7 @@ html.has-notice .tutorial-guide-card.pos-top {
   position: absolute;
   top: 8px;
   left: 8px;
-  right: 60px;
+  right: 158px;
   z-index: 3;
   display: flex;
   flex-direction: column;
@@ -424,7 +425,7 @@ html[data-tutorial-pos="top"] #stage-bubbles {
 
 #dock button {
   min-height: 48px;
-  padding: 4px 6px;
+  padding: 4px 5px;
   font-size: 14px;
   display: flex;
   flex-direction: column;
@@ -433,10 +434,15 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   gap: 1px;
 }
 
+#dock button span {
+  white-space: nowrap;
+}
+
 #dock .dock-sub {
   font-size: 14px;
   font-weight: 600;
   opacity: 0.85;
+  white-space: nowrap;
 }
 
 /* Paper Glide & Character Sway (transform only — zero filter/blur) */
