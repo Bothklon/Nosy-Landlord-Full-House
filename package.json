@@ -1,0 +1,11 @@
+{
+  "name": "nosy-landlord-full-house",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Nosy Landlord: Full House — Endless vertical 9:16 apartment life & drama sim in Papercut/SVG+",
+  "scripts": {
+    "test": "node --test",
+    "sim": "node tools/sim.mjs"
+  }
+}

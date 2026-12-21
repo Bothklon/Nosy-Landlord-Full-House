@@ -1,0 +1,76 @@
+{
+  "FURN_SLOTS": ["bed", "cooling", "decor", "security"],
+  "BUILDING": {
+    "baseSlotsPerFloor": 3,
+    "wingSlotsPerFloor": 6,
+    "floorUnlockBaseCost": 6000,
+    "floorUnlockStepCost": 3500,
+    "stairBaseCost": 1800,
+    "stairStepCost": 600,
+    "upkeepPerFloor": 350,
+    "upkeepPerRoom": 220
+  },
+  "ROOM_TIERS": {
+    "1": { "level": 1, "width": 1, "maxOccupants": 3, "buildCost": 3200, "baseRent": 2600, "label": "ห้องเดี่ยว Lv.1" },
+    "2": { "level": 2, "width": 2, "maxOccupants": 4, "buildCost": 5800, "upgradeCost": 3600, "baseRent": 4600, "label": "ห้องคู่ Lv.2" },
+    "3": { "level": 3, "width": 3, "maxOccupants": 5, "buildCost": 9200, "upgradeCost": 5200, "baseRent": 7200, "label": "ห้องครอบครัว Lv.3" }
+  },
+  "F1_AMENITIES": [
+    {
+      "id": "coin_laundry",
+      "name": "เครื่องซักผ้าหยอดเหรียญ",
+      "cost": 2200,
+      "weeklyIncome": 380,
+      "moodBonus": 3,
+      "desc": "ทำเงินสะอาด +380/สัปดาห์ · อารมณ์ลูกบ้าน +3"
+    },
+    {
+      "id": "vending_noodle",
+      "name": "ตู้กดบะหมี่ 24 ชม.",
+      "cost": 2800,
+      "weeklyIncome": 460,
+      "moodBonus": 4,
+      "desc": "ทำเงินสะอาด +460/สัปดาห์ · สายกะดึกปลื้ม"
+    },
+    {
+      "id": "parcel_desk",
+      "name": "โต๊ะรับพัสดุนิติ",
+      "cost": 3200,
+      "weeklyIncome": 520,
+      "moodBonus": 2,
+      "pageRiskReduce": 1,
+      "desc": "ทำเงินสะอาด +520/สัปดาห์ · ลดเสี่ยงเพจแฉ"
+    }
+  ],
+  "FURNITURE": [
+    { "id": "bed_basic", "slot": "bed", "name": "เตียงสปริงมาตรฐาน", "cost": 900, "rentBonus": 280, "moodBonus": 4, "desc": "ค่าเช่า +280/ด. · อารมณ์ +4" },
+    { "id": "bed_bunk", "slot": "bed", "name": "เตียงสองชั้นไม้สัก", "cost": 1800, "rentBonus": 520, "moodBonus": 6, "desc": "ค่าเช่า +520/ด. · เหมาะครอบครัว" },
+    { "id": "cool_fan", "slot": "cooling", "name": "พัดลมตั้งพื้น", "cost": 650, "rentBonus": 180, "moodBonus": 3, "desc": "ค่าเช่า +180/ด. · อารมณ์ +3" },
+    { "id": "cool_ac", "slot": "cooling", "name": "แอร์อินเวอร์เตอร์", "cost": 2400, "rentBonus": 720, "moodBonus": 9, "desc": "ค่าเช่า +720/ด. · อารมณ์ +9" },
+    { "id": "decor_plant", "slot": "decor", "name": "กระถางมอนสเตอร่า", "cost": 750, "rentBonus": 200, "moodBonus": 5, "desc": "ค่าเช่า +200/ด. · ห้องน่านอน" },
+    { "id": "decor_amulet", "slot": "decor", "name": "ยันต์กันดราม่าหน้าประตู", "cost": 1500, "rentBonus": 340, "moodBonus": 4, "pageRiskReduce": 1, "desc": "ค่าเช่า +340/ด. · ลดเสี่ยงเพจแฉ" },
+    { "id": "sec_deadbolt", "slot": "security", "name": "กลอนดิจิทัล", "cost": 1400, "rentBonus": 320, "moodBonus": 4, "heatReduce": 1, "desc": "ค่าเช่า +320/ด. · ปลอดภัยขึ้น" },
+    { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2200, "rentBonus": 480, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +480/ด. · คุมสายเทาอยู่หมัด" }
+  ],
+  "JOBS": [
+    { "id": "office_clerk", "name": "พนักงานบัญชี", "shift": "morning", "income": 1600, "reliability": 0.95 },
+    { "id": "barista", "name": "บาริสต้าคาเฟ่", "shift": "morning", "income": 1400, "reliability": 0.90 },
+    { "id": "delivery_rider", "name": "ไรเดอร์ส่งอาหาร", "shift": "evening", "income": 1550, "reliability": 0.86 },
+    { "id": "street_chef", "name": "พ่อครัวร้านโต้รุ่ง", "shift": "evening", "income": 1700, "reliability": 0.88 },
+    { "id": "night_guard", "name": "รปภ. กะดึก", "shift": "night", "income": 1500, "reliability": 0.92 },
+    { "id": "live_seller", "name": "แม่ค้าไลฟ์สดดึก", "shift": "night", "income": 1850, "reliability": 0.82 },
+    { "id": "freelance_dev", "name": "โปรแกรมเมอร์ฟรีแลนซ์", "shift": "morning", "income": 2100, "reliability": 0.91 },
+    { "id": "fortune_teller", "name": "หมอดูไพ่ยิปซี", "shift": "evening", "income": 1650, "reliability": 0.85 }
+  ],
+  "NAMES": {
+    "first": [
+      "ต้น", "มิ้นท์", "บอส", "ฝ้าย", "เก่ง", "แยม", "ปอนด์", "เมย์",
+      "เต้", "น้ำฝน", "เจมส์", "พลอย", "แบงค์", "แพร", "โอ๊ต", "นิว",
+      "ภูมิ", "กิ๊ฟ", "บอล", "ออม", "นัท", "ปุ้ย", "พีท", "ใบเฟิร์น"
+    ],
+    "last": [
+      "สุขใจ", "มั่นคง", "สายลม", "เจริญรุ่ง", "บ้านสวน", "ใจดี",
+      "ทองคำ", "ศรีเมือง", "รุ่งเรือง", "พิทักษ์", "วงศ์ไพศาล", "แสนสุข"
+    ]
+  }
+}

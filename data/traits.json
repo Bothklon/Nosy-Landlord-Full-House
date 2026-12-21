@@ -1,0 +1,71 @@
+{
+  "traits": [
+    {
+      "id": "tidy",
+      "name": "รักสะอาด",
+      "desc": "ห้องเนี้ยบกว่าหอตัวอย่าง อารมณ์นิ่ง ของไม่ค่อยพัง",
+      "moodDelta": 2,
+      "rentMod": 1.04
+    },
+    {
+      "id": "gossip",
+      "name": "สายเมาท์",
+      "desc": "ข่าวไวกว่าเน็ตหอ ชงคนอื่นจีบกันเก่ง แต่เสี่ยงพาเรื่องขึ้นเพจแฉ",
+      "moodDelta": 1,
+      "romanceBonus": 0.05,
+      "pageRiskDelta": 1
+    },
+    {
+      "id": "frugal",
+      "name": "สายประหยัด",
+      "desc": "เก็บทุกบาท จ่ายค่าเช่าตรงเป๊ะแทบไม่เคยเบี้ยว",
+      "moodDelta": 0,
+      "reliabilityBonus": 0.08
+    },
+    {
+      "id": "night_owl",
+      "name": "นกฮูกกลางคืน",
+      "desc": "ตาสว่างตอนเที่ยงคืน ขาประจำตู้บะหมี่ชั้น 1",
+      "moodDelta": 1,
+      "preferShift": "night"
+    },
+    {
+      "id": "romantic",
+      "name": "สายโรแมนติก",
+      "desc": "สบตาหน้าบันไดก็ใจสั่น มีลุ้นพบรักสร้างครอบครัวในหอ",
+      "moodDelta": 2,
+      "romanceBonus": 0.08
+    },
+    {
+      "id": "superstitious",
+      "name": "สายมูตัวจริง",
+      "desc": "เชื่อฤกษ์ยามและเครื่องราง ห้องไหนติดยันต์จะอารมณ์ดีเป็นพิเศษ",
+      "moodDelta": 1,
+      "amuletBonus": 5
+    }
+  ],
+  "secretTraits": [
+    {
+      "id": "powder_dealer",
+      "name": "สายขายแป้ง",
+      "publicHint": "ตีสองทีไร มีไรเดอร์มารับพัสดุถุงเล็กหน้าหอทุกที",
+      "nightClue": "ถุงแป้งสีขาววางเรียงหน้าห้องตอนตีสอง พร้อมรอยผงจาง ๆ",
+      "clueIcon": "bag",
+      "weeklyDirtyOffer": 1400,
+      "heatPerWeek": 3,
+      "pageRiskPerWeek": 2,
+      "inheritChance": 0.35
+    },
+    {
+      "id": "secret_gamble",
+      "name": "โต๊ะบอลห้องเช่า",
+      "publicHint": "ดึก ๆ มีคนแปลกหน้าแวะเคาะประตู บอกขอยืมน้ำแข็งแทบทุกคืน",
+      "nightClue": "เสียงเขย่าถ้วยไฮโลกับเสียงเฮเบา ๆ ลอดใต้ประตูตอนเที่ยงคืน",
+      "clueIcon": "dice",
+      "weeklyDirtyOffer": 1700,
+      "heatPerWeek": 4,
+      "pageRiskPerWeek": 1,
+      "inheritChance": 0.35
+    }
+  ]
+}
