@@ -61,7 +61,7 @@ export const TUTORIAL_STEPS = Object.freeze([
   {
     id: 'build_f1',
     title: 'ขั้น 6/6: ติดสิ่งอำนวยความสะดวกชั้น 1',
-    body: 'ชั้น 1 คือโซนส่วนกลาง ติดตู้ซักผ้าหรือตู้บะหมี่ช่วยทำเงินสะอาดรายสัปดาห์ (หรือกดเริ่มเล่นเลย)',
+    body: 'ชั้น 1 คือโซนส่วนกลาง แตะช่องว่างช่องใดก็ได้บนชั้น 1 เพื่อติดตู้ซักผ้าหรือตู้บะหมี่ช่วยทำเงินสะอาดรายสัปดาห์ (หรือกดเริ่มเล่นเลย)',
     pos: 'top',
     hasFinishBtn: true,
   },
@@ -199,10 +199,12 @@ export function renderTutorialCard(cardEl, uiState) {
   const step = TUTORIAL_STEPS.find((s) => s.id === uiState.tutorialStep);
   if (!step || uiState.modal) {
     cardEl.hidden = true;
+    if (typeof document !== 'undefined') document.documentElement.dataset.tutorialPos = '';
     return;
   }
   clear(cardEl);
   cardEl.className = `tutorial-guide-card ${step.pos === 'top' ? 'pos-top' : ''}`;
+  if (typeof document !== 'undefined') document.documentElement.dataset.tutorialPos = step.pos || '';
   cardEl.append(
     h('h3', {}, step.title),
     h('p', { class: 'card-desc' }, step.body)
@@ -216,6 +218,53 @@ export function renderTutorialCard(cardEl, uiState) {
   }
   cardEl.appendChild(actRow);
   cardEl.hidden = false;
+}
+
+function findPersonRoom(state, personId) {
+  const person = state.persons?.[personId];
+  if (!person || !person.householdId) return null;
+  return Object.values(state.rooms || {}).find((r) => r.householdId === person.householdId) || null;
+}
+
+function buildRelationSection(state, person, currentRoomId) {
+  const entries = [];
+  if (person.partnerId && state.persons?.[person.partnerId]) {
+    entries.push({ role: 'คู่รัก', rel: state.persons[person.partnerId] });
+  }
+  for (const parentId of person.parentIds || []) {
+    if (state.persons?.[parentId]) {
+      entries.push({ role: 'พ่อแม่', rel: state.persons[parentId] });
+    }
+  }
+  for (const other of Object.values(state.persons || {})) {
+    if (other.id !== person.id && Array.isArray(other.parentIds) && other.parentIds.includes(person.id)) {
+      entries.push({ role: 'ลูก', rel: other });
+    }
+  }
+  if (entries.length === 0) return null;
+
+  const box = h('div', { class: 'rel-list' });
+  for (const { role, rel } of entries) {
+    if (rel.status === 'active') {
+      const relRoom = findPersonRoom(state, rel.id);
+      if (relRoom && relRoom.id !== currentRoomId) {
+        box.appendChild(h('button', {
+          type: 'button',
+          class: 'rel-jump-btn',
+          'data-act': 'openRoom',
+          'data-room-id': relRoom.id,
+        }, `${role}: ${rel.name} (ชั้น ${relRoom.floor} ช่อง ${relRoom.slot + 1} →)`));
+      } else if (relRoom && relRoom.id === currentRoomId) {
+        box.appendChild(h('span', { class: 'tag rel-tag' }, `${role}: ${rel.name} (ห้องนี้)`));
+      } else {
+        box.appendChild(h('span', { class: 'tag rel-tag' }, `${role}: ${rel.name}`));
+      }
+    } else {
+      const statusLabel = rel.status === 'deceased' ? 'ล่วงลับ' : 'ย้ายออกแล้ว';
+      box.appendChild(h('span', { class: 'tag rel-tag' }, `${role}: ${rel.name} (${statusLabel})`));
+    }
+  }
+  return box;
 }
 
 function buildWalletToggle(uiState) {
@@ -439,6 +488,8 @@ export function renderSheet(sheetEl, state, uiState) {
             tags.appendChild(h('span', { class: 'tag shady' }, 'น่าสงสัย (พบเบาะแสกลางคืน)'));
           }
           info.appendChild(tags);
+          const relBox = buildRelationSection(state, p, room.id);
+          if (relBox) info.appendChild(relBox);
           row.append(bust, info);
           occCard.appendChild(row);
         }

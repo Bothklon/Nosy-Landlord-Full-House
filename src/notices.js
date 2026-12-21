@@ -17,6 +17,7 @@ export function initNotices(noticeBarEl, onDismiss) {
   const appName = detectInAppBrowser();
   if (!appName) {
     noticeBarEl.hidden = true;
+    document.documentElement.classList.remove('has-notice');
     document.documentElement.style.setProperty('--notice', '0px');
     return { inApp: null };
   }
@@ -31,12 +32,14 @@ export function initNotices(noticeBarEl, onDismiss) {
   closeBtn.textContent = 'รับทราบ';
   closeBtn.addEventListener('click', () => {
     noticeBarEl.hidden = true;
+    document.documentElement.classList.remove('has-notice');
     document.documentElement.style.setProperty('--notice', '0px');
     if (onDismiss) onDismiss();
   });
 
   noticeBarEl.append(msg, closeBtn);
   noticeBarEl.hidden = false;
+  document.documentElement.classList.add('has-notice');
   requestAnimationFrame(() => {
     const h = Math.ceil(noticeBarEl.getBoundingClientRect().height || 44);
     document.documentElement.style.setProperty('--notice', `${h}px`);

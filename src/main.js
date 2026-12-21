@@ -39,7 +39,7 @@ import {
   loadMeta,
   saveMeta,
 } from './save.js';
-import { getWorldBounds, getOutputAnchor } from './art.js';
+import { getWorldBounds, getOutputAnchor, clampCamera, zoomAroundPoint } from './art.js';
 import { createRedrawController } from './redraw.js';
 import { initNotices } from './notices.js';
 import {
@@ -82,12 +82,21 @@ const uiState = {
   inAppWarning: false,
 };
 
-// Uniform Scale Camera on <g id="world">
-const cam = { x: 0, y: 0, k: 1, minK: 0.55, maxK: 1.8 };
-let activePointers = new Map();
+// Uniform Scale Camera on <g id="world"> with viewport clamping & pinch-center zoom
+const DRAG_THRESHOLD_PX = 8;
+let cam = { x: 0, y: 0, k: 1, minK: 0.55, maxK: 1.8 };
+const activePointers = new Map();
+let isDraggingStage = false;
+let suppressClickUntil = 0;
 let lastPinchDist = 0;
+let lastPinchMid = null;
 
 function applyCamera() {
+  if (state) {
+    const rect = stageEl.getBoundingClientRect();
+    const bounds = getWorldBounds(state);
+    cam = clampCamera(cam, rect.width, rect.height, bounds);
+  }
   worldEl.setAttribute('transform', `translate(${cam.x.toFixed(1)} ${cam.y.toFixed(1)}) scale(${cam.k.toFixed(3)})`);
 }
 
@@ -125,7 +134,7 @@ function getTutorialTargetKey() {
   if (!uiState.tutorialStep) return null;
   if (uiState.tutorialStep === 'build_stairs') return 'stairs_2';
   if (uiState.tutorialStep === 'build_room') return 'slot_2_0';
-  if (uiState.tutorialStep === 'build_f1') return 'f1_0';
+  if (uiState.tutorialStep === 'build_f1') return 'f1_any';
   return null;
 }
 
@@ -161,6 +170,10 @@ function commit(nextState, toastMsg = null) {
 function advanceTutorialIf(stepId, nextStepId) {
   if (uiState.tutorialStep === stepId) {
     uiState.tutorialStep = nextStepId;
+    if (nextStepId === 'start_time') {
+      // Start step 4 paused so player explicitly taps speed button to start time
+      timeCtrl.setSpeed(0);
+    }
     if (!nextStepId) {
       try { localStorage.setItem(TUTORIAL_KEY, '1'); } catch {}
     }
@@ -187,12 +200,14 @@ function handleAction(target) {
     return;
   }
   if (act === 'zoomIn') {
-    cam.k = Math.min(cam.maxK, cam.k * 1.16);
+    const rect = stageEl.getBoundingClientRect();
+    cam = zoomAroundPoint(cam, cam.k * 1.16, rect.width / 2, rect.height / 2, rect.width, rect.height, getWorldBounds(state));
     applyCamera();
     return;
   }
   if (act === 'zoomOut') {
-    cam.k = Math.max(cam.minK, cam.k / 1.16);
+    const rect = stageEl.getBoundingClientRect();
+    cam = zoomAroundPoint(cam, cam.k / 1.16, rect.width / 2, rect.height / 2, rect.width, rect.height, getWorldBounds(state));
     applyCamera();
     return;
   }
@@ -210,7 +225,7 @@ function handleAction(target) {
     const order = [1, 2, 4, 8, 0];
     const nextSpd = order[(order.indexOf(cur) + 1) % order.length];
     timeCtrl.setSpeed(nextSpd);
-    if (uiState.tutorialStep === 'start_time' && nextSpd > 0) {
+    if (uiState.tutorialStep === 'start_time' && cur === 0 && nextSpd > 0) {
       advanceTutorialIf('start_time', 'explain_hud');
     }
     renderAll();
@@ -433,48 +448,87 @@ function handleAction(target) {
   }
 }
 
-// Delegated click handler
+// Delegated click handler (suppress accidental click right after a drag)
 document.addEventListener('click', (e) => {
+  if (performance.now() < suppressClickUntil && e.target.closest('#stage')) return;
   const target = e.target.closest('[data-act]');
   if (!target) return;
   handleAction(target);
 });
 
-// Pan & Pinch-Zoom (Uniform Scale) on #stage
+// Pan & Pinch-Zoom (Uniform Scale) on #stage with pointer capture, drag threshold & midpoint zoom
 stageEl.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#zoom') || e.target.closest('.room-bubble-btn')) return;
-  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  timeCtrl.setPauseFlag('pointerHeld', true);
-  stageEl.classList.add('moving');
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
+
+  if (activePointers.size === 2) {
+    isDraggingStage = true;
+    timeCtrl.setPauseFlag('pointerHeld', true);
+    stageEl.classList.add('moving');
+    const pts = Array.from(activePointers.values());
+    const rect = stageEl.getBoundingClientRect();
+    lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    lastPinchMid = {
+      x: (pts[0].x + pts[1].x) / 2 - rect.left,
+      y: (pts[0].y + pts[1].y) / 2 - rect.top,
+    };
+  }
 });
 
 stageEl.addEventListener('pointermove', (e) => {
-  if (!activePointers.has(e.pointerId)) return;
+  if (!activePointers.has(e.pointerId) || !state) return;
   const prev = activePointers.get(e.pointerId);
   const dx = e.clientX - prev.x;
   const dy = e.clientY - prev.y;
-  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  prev.x = e.clientX;
+  prev.y = e.clientY;
 
   if (activePointers.size === 1) {
+    if (!isDraggingStage) {
+      const moved = Math.hypot(e.clientX - prev.startX, e.clientY - prev.startY);
+      if (moved < DRAG_THRESHOLD_PX) return;
+      isDraggingStage = true;
+      try { stageEl.setPointerCapture?.(e.pointerId); } catch {}
+      timeCtrl.setPauseFlag('pointerHeld', true);
+      stageEl.classList.add('moving');
+    }
     cam.x += dx;
     cam.y += dy;
     applyCamera();
   } else if (activePointers.size === 2) {
     const pts = Array.from(activePointers.values());
+    const rect = stageEl.getBoundingClientRect();
     const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    if (lastPinchDist > 0) {
-      const factor = dist / lastPinchDist;
-      cam.k = Math.max(cam.minK, Math.min(cam.maxK, cam.k * factor));
-      applyCamera();
+    const mid = {
+      x: (pts[0].x + pts[1].x) / 2 - rect.left,
+      y: (pts[0].y + pts[1].y) / 2 - rect.top,
+    };
+    if (lastPinchMid) {
+      cam.x += mid.x - lastPinchMid.x;
+      cam.y += mid.y - lastPinchMid.y;
     }
+    if (lastPinchDist > 0 && dist > 0) {
+      const factor = dist / lastPinchDist;
+      cam = zoomAroundPoint(cam, cam.k * factor, mid.x, mid.y, rect.width, rect.height, getWorldBounds(state));
+    }
+    applyCamera();
     lastPinchDist = dist;
+    lastPinchMid = mid;
   }
 });
 
 function endPointer(e) {
+  try {
+    if (stageEl.hasPointerCapture?.(e.pointerId)) stageEl.releasePointerCapture(e.pointerId);
+  } catch {}
   activePointers.delete(e.pointerId);
-  if (activePointers.size < 2) lastPinchDist = 0;
+  if (activePointers.size < 2) {
+    lastPinchDist = 0;
+    lastPinchMid = null;
+  }
   if (activePointers.size === 0) {
+    if (isDraggingStage) suppressClickUntil = performance.now() + 120;
+    isDraggingStage = false;
     timeCtrl.setPauseFlag('pointerHeld', false);
     stageEl.classList.remove('moving');
   }

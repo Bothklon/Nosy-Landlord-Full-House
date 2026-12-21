@@ -126,9 +126,18 @@ button:disabled {
 }
 #notice-bar[hidden] { display: none; }
 #notice-bar button {
-  min-height: 36px;
-  padding: 4px 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
   font-size: 14px;
+}
+
+/* Avoid double safe-area-inset-top when notice bar already accounts for it */
+html.has-notice #hud {
+  padding-top: 6px;
+}
+html.has-notice .tutorial-guide-card.pos-top {
+  top: calc(108px + var(--notice, 0px));
 }
 
 /* Main 9:16 Container */
@@ -196,10 +205,10 @@ button:disabled {
 }
 
 .hud-icon-btn {
-  min-height: 38px;
-  min-width: 38px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 4px 8px;
-  font-size: 14px;
+  font-size: 15px;
   box-shadow: inset 0 0 0 1.5px var(--line), 0 3px 0 var(--shadow);
 }
 
@@ -221,7 +230,7 @@ button:disabled {
 }
 
 .stat-pill .lbl {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--ink-soft);
   font-weight: 600;
 }
@@ -259,7 +268,7 @@ button:disabled {
 }
 
 .time-tag {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--ink-soft);
   white-space: nowrap;
@@ -344,6 +353,11 @@ button:disabled {
   pointer-events: none;
 }
 
+html[data-tutorial-pos="top"] #stage-bubbles {
+  top: auto;
+  bottom: 12px;
+}
+
 .room-bubble-btn {
   pointer-events: auto;
   align-self: flex-start;
@@ -420,7 +434,7 @@ button:disabled {
 }
 
 #dock .dock-sub {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   opacity: 0.85;
 }
@@ -449,12 +463,20 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .paper-sway, .room-bubble-btn, .float-badge {
+  .paper-sway, .room-bubble-btn, .float-badge, .svg-spotlight-ring {
     animation: none !important;
   }
   .paper-actor {
     transition: none !important;
   }
+}
+
+@keyframes svgSpotlightDash {
+  to { stroke-dashoffset: -26; }
+}
+
+.svg-spotlight-ring {
+  animation: svgSpotlightDash 1.1s linear infinite;
 }
 
 /* Bottom Sheet Dialog */
@@ -571,12 +593,29 @@ dialog#sheet[open] {
 }
 
 .tag {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   background: var(--cream);
   border: 1px solid var(--line);
   border-radius: 4px;
-  padding: 1px 6px;
+  padding: 2px 7px;
+}
+
+.rel-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.rel-jump-btn {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 14px;
+  background: var(--cream);
+  color: var(--sage-d);
+  border: 1.5px solid var(--sage);
+  box-shadow: 0 2px 0 var(--sage-d);
 }
 
 .tag.shady {
@@ -617,6 +656,16 @@ dialog#sheet[open] {
 
 #toast.show {
   opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+dialog#sheet[open] #toast {
+  bottom: auto;
+  top: calc(10px + env(safe-area-inset-top));
+  transform: translateX(-50%) translateY(-16px);
+}
+
+dialog#sheet[open] #toast.show {
   transform: translateX(-50%) translateY(0);
 }
 

@@ -45,11 +45,15 @@ import { inheritLook, inheritTraits } from '../src/genetics.js';
 import {
   DIM,
   slotLeftX,
+  getWorldBounds,
   getStairwellCenterX,
   getOutputAnchor,
+  clampCamera,
+  zoomAroundPoint,
   computeRoomStandingPosition,
   computeStreetStandingPosition,
   computeActorWaypoints,
+  renderBuildingWorld,
 } from '../src/art.js';
 import { createRedrawController } from '../src/redraw.js';
 
@@ -62,7 +66,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.1.1');
+  assert.equal(GAME_VERSION, '0.1.2');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -534,6 +538,98 @@ test('redraw controller preserves <g id="world"> DOM across morning/evening/nigh
     assert.equal(r4.rebuilt, false);
     assert.equal(attrs['data-tod'], 'morning');
     ctrl.clearAllTimers();
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('camera clamp prevents dragging building off-screen and zoomAroundPoint preserves focal point', () => {
+  let s = createInitialState(911);
+  s.cleanCash = 80000;
+  s = buildFloor(s).state;
+  s = buildFloor(s).state; // 4 floors so height exceeds viewport when zoomed in
+  const bounds = getWorldBounds(s);
+  const vpW = 390;
+  const vpH = 620;
+
+  // Attempt to drag far off-screen when zoomed in (world larger than viewport on both axes)
+  const zoomedIn = clampCamera({ x: 9999, y: -9999, k: 1.5, minK: 0.55, maxK: 1.8 }, vpW, vpH, bounds);
+  assert.ok(zoomedIn.x <= 24, `x=${zoomedIn.x} should clamp to left overscroll`);
+  assert.ok(zoomedIn.y >= vpH - bounds.height * 1.5 - 24, `y=${zoomedIn.y} should clamp to bottom overscroll`);
+
+  // Attempt to drag far off-screen when zoomed out (building fits inside viewport)
+  const zoomedOut = clampCamera({ x: -500, y: 900, k: 0.6, minK: 0.55, maxK: 1.8 }, vpW, vpH, bounds);
+  assert.ok(zoomedOut.x >= 0 && zoomedOut.x <= vpW - bounds.width * 0.6);
+  assert.ok(zoomedOut.y >= 0 && zoomedOut.y <= vpH - bounds.height * 0.6);
+
+  // Pinch-zoom around focal point (cx, cy) keeps the same world point under fingers
+  const startCam = { x: -40, y: -30, k: 1.1, minK: 0.55, maxK: 1.8 };
+  const cx = 200;
+  const cy = 260;
+  const wxBefore = (cx - startCam.x) / startCam.k;
+  const wyBefore = (cy - startCam.y) / startCam.k;
+  const afterCam = zoomAroundPoint(startCam, 1.5, cx, cy, vpW, vpH, bounds);
+  const wxAfter = (cx - afterCam.x) / afterCam.k;
+  const wyAfter = (cy - afterCam.y) / afterCam.k;
+  assert.ok(Math.abs(wxAfter - wxBefore) < 0.01, 'focal X must stay pinned during pinch zoom');
+  assert.ok(Math.abs(wyAfter - wyBefore) < 0.01, 'focal Y must stay pinned during pinch zoom');
+});
+
+test('SVG tutorial spotlight renders dashed golden <rect class="svg-spotlight-ring"> for stairs_2, slot_2_0, and f1_0/f1_any', () => {
+  let s = createInitialState(912);
+  const prevDoc = globalThis.document;
+
+  function makeMockNode(tag) {
+    return {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) { this.children.push(child); return child; },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+      },
+    };
+  }
+  function findAll(node, pred, acc = []) {
+    if (pred(node)) acc.push(node);
+    for (const c of node.children || []) findAll(c, pred, acc);
+    return acc;
+  }
+
+  globalThis.document = {
+    createElementNS(_ns, tag) { return makeMockNode(tag); },
+  };
+  try {
+    // 1. stairs_2
+    const w1 = makeMockNode('g');
+    renderBuildingWorld(w1, s, { timeOfDay: 'morning', tutorialTarget: 'stairs_2' });
+    const r1 = findAll(w1, (n) => n.tag === 'rect' && n.attrs.class === 'svg-spotlight-ring');
+    assert.equal(r1.length, 1, 'stairs_2 should render 1 SVG spotlight ring');
+    assert.equal(r1[0].attrs.stroke, '#e6a930');
+    assert.ok(r1[0].attrs['stroke-dasharray']);
+
+    // 2. slot_2_0 (after stairs built)
+    s = buildStairs(s, 2).state;
+    const w2 = makeMockNode('g');
+    renderBuildingWorld(w2, s, { timeOfDay: 'morning', tutorialTarget: 'slot_2_0' });
+    const r2 = findAll(w2, (n) => n.tag === 'rect' && n.attrs.class === 'svg-spotlight-ring');
+    assert.equal(r2.length, 1, 'slot_2_0 should render 1 SVG spotlight ring');
+
+    // 3. f1_0 and f1_any
+    const w3 = makeMockNode('g');
+    renderBuildingWorld(w3, s, { timeOfDay: 'morning', tutorialTarget: 'f1_0' });
+    const r3 = findAll(w3, (n) => n.tag === 'rect' && n.attrs.class === 'svg-spotlight-ring');
+    assert.equal(r3.length, 1, 'f1_0 should render 1 SVG spotlight ring');
+
+    const w4 = makeMockNode('g');
+    renderBuildingWorld(w4, s, { timeOfDay: 'morning', tutorialTarget: 'f1_any' });
+    const r4 = findAll(w4, (n) => n.tag === 'rect' && n.attrs.class === 'svg-spotlight-ring');
+    assert.equal(r4.length, 3, 'f1_any should highlight all 3 empty F1 slots');
   } finally {
     globalThis.document = prevDoc;
   }

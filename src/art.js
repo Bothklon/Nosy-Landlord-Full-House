@@ -69,6 +69,55 @@ export function applyWorldTimeOfDay(worldEl, timeOfDay = 'morning') {
   worldEl.setAttribute('data-tod', timeOfDay || 'morning');
 }
 
+export function clampCamera(cam, viewportW, viewportH, bounds) {
+  const minK = Number.isFinite(cam.minK) ? cam.minK : 0.55;
+  const maxK = Number.isFinite(cam.maxK) ? cam.maxK : 1.8;
+  const k = Math.max(minK, Math.min(maxK, Number.isFinite(cam.k) ? cam.k : 1));
+  if (!Number.isFinite(viewportW) || !Number.isFinite(viewportH) || viewportW <= 0 || viewportH <= 0 || !bounds) {
+    return { ...cam, k };
+  }
+  const sw = bounds.width * k;
+  const sh = bounds.height * k;
+  const overscroll = 24;
+
+  const minX = sw <= viewportW ? 0 : viewportW - sw - overscroll;
+  const maxX = sw <= viewportW ? viewportW - sw : overscroll;
+  const minY = sh <= viewportH ? 0 : viewportH - sh - overscroll;
+  const maxY = sh <= viewportH ? viewportH - sh : overscroll;
+
+  const x = Math.max(minX, Math.min(maxX, Number.isFinite(cam.x) ? cam.x : 0));
+  const y = Math.max(minY, Math.min(maxY, Number.isFinite(cam.y) ? cam.y : 0));
+  return { ...cam, x, y, k };
+}
+
+export function zoomAroundPoint(cam, nextK, cx, cy, viewportW, viewportH, bounds) {
+  const minK = Number.isFinite(cam.minK) ? cam.minK : 0.55;
+  const maxK = Number.isFinite(cam.maxK) ? cam.maxK : 1.8;
+  const prevK = Number.isFinite(cam.k) && cam.k > 0 ? cam.k : 1;
+  const k = Math.max(minK, Math.min(maxK, nextK));
+  const wx = (cx - cam.x) / prevK;
+  const wy = (cy - cam.y) / prevK;
+  const nx = cx - wx * k;
+  const ny = cy - wy * k;
+  return clampCamera({ ...cam, x: nx, y: ny, k }, viewportW, viewportH, bounds);
+}
+
+export function createSvgSpotlightRect(x, y, w, h, rx = 6) {
+  return el('rect', {
+    class: 'svg-spotlight-ring',
+    x,
+    y,
+    width: w,
+    height: h,
+    rx,
+    fill: 'none',
+    stroke: '#e6a930',
+    'stroke-width': 3.5,
+    'stroke-dasharray': '8 5',
+    'pointer-events': 'none',
+  });
+}
+
 function drawFurnitureProps(g, room, x, y, w, h) {
   const furn = room.furniture || {};
   if (furn.bed) {
@@ -338,8 +387,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         fg.appendChild(el('circle', { cx: sx + DIM.stairW - 22, cy: fy + DIM.floorH - 22, r: 2, fill: '#e6a930' }));
       }
     } else {
+      const isSpot = tutorialTarget === `stairs_${f.floor}`;
       const stairBtn = el('g', {
-        class: tutorialTarget === `stairs_${f.floor}` ? 'svg-hit tutorial-spotlight' : 'svg-hit',
+        class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
         'data-act': 'openBuildStairs',
         'data-floor': f.floor,
         style: 'cursor:pointer',
@@ -347,6 +397,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       stairBtn.appendChild(rect(sx + 6, fy + 24, DIM.stairW - 12, 48, '#fbf5e6', '#b84a39', 2, 5));
       stairBtn.appendChild(thaiLabel(sx + DIM.stairW / 2, fy + 45, '+ บันได', { size: 12, fill: '#843023', weight: 800 }));
       stairBtn.appendChild(thaiLabel(sx + DIM.stairW / 2, fy + 62, `ชั้น ${f.floor}`, { size: 12, fill: '#5c4a3d', weight: 700 }));
+      if (isSpot) {
+        stairBtn.appendChild(createSvgSpotlightRect(sx + 3, fy + 21, DIM.stairW - 6, 54, 7));
+      }
       fg.appendChild(stairBtn);
     }
 
@@ -355,8 +408,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       for (let i = 0; i < 3; i += 1) {
         const ax = slotLeftX(i);
         const aId = f.amenities?.[i] || null;
+        const isSpot = tutorialTarget === `f1_${i}` || (tutorialTarget === 'f1_any' && !aId);
         const hit = el('g', {
-          class: tutorialTarget === `f1_${i}` ? 'svg-hit tutorial-spotlight' : 'svg-hit',
+          class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
           'data-act': 'openF1Slot',
           'data-slot': i,
           style: 'cursor:pointer',
@@ -365,10 +419,13 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         if (aId) {
           const item = (data.catalog.F1_AMENITIES || []).find((a) => a.id === aId);
           drawF1AmenityProp(hit, aId, ax + 3, fy + 4, DIM.slotW - 6, DIM.floorH - 14);
-          hit.appendChild(thaiLabel(ax + DIM.slotW / 2, fy + 20, item?.name?.slice(0, 14) || aId, { size: 11, fill: '#1f4b3c', weight: 800, stroke: '#fffdf7' }));
+          hit.appendChild(thaiLabel(ax + DIM.slotW / 2, fy + 20, item?.name?.slice(0, 14) || aId, { size: 12, fill: '#1f4b3c', weight: 800, stroke: '#fffdf7' }));
         } else {
           hit.appendChild(thaiLabel(ax + DIM.slotW / 2, fy + 48, '+ ส่วนกลาง', { size: 13, fill: '#2f6b57', weight: 800 }));
           hit.appendChild(thaiLabel(ax + DIM.slotW / 2, fy + 66, `F1 ช่อง ${i + 1}`, { size: 12, fill: '#5c4a3d', weight: 600 }));
+        }
+        if (isSpot) {
+          hit.appendChild(createSvgSpotlightRect(ax + 1, fy + 2, DIM.slotW - 2, DIM.floorH - 10, 5));
         }
         fg.appendChild(hit);
       }
@@ -379,8 +436,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         if (occ.has(i)) continue;
         const sxSlot = slotLeftX(i);
         const canBuild = Boolean(f.hasStairs);
+        const isSpot = tutorialTarget === `slot_${f.floor}_${i}`;
         const hit = el('g', {
-          class: tutorialTarget === `slot_${f.floor}_${i}` ? 'svg-hit tutorial-spotlight' : 'svg-hit',
+          class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
           'data-act': canBuild ? 'openBuildRoom' : 'openBuildStairs',
           'data-floor': f.floor,
           'data-slot': i,
@@ -393,6 +451,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
           canBuild ? '+ สร้างห้อง' : 'ต้องมีบันได',
           { size: 12, fill: canBuild ? '#1f4b3c' : '#7b6b59', weight: 800 }
         ));
+        if (isSpot) {
+          hit.appendChild(createSvgSpotlightRect(sxSlot + 1, fy + 3, DIM.slotW - 2, DIM.floorH - 12, 6));
+        }
         fg.appendChild(hit);
       }
     }
@@ -411,8 +472,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     const hh = room.householdId ? state.households[room.householdId] : null;
     const isOccupied = Boolean(hh && hh.memberIds.length > 0);
 
+    const isSpot = tutorialTarget === `room_${room.id}`;
     const rg = el('g', {
-      class: tutorialTarget === `room_${room.id}` ? 'svg-hit tutorial-spotlight' : 'svg-hit',
+      class: isSpot ? 'svg-hit svg-tutorial-target' : 'svg-hit',
       'data-act': 'openRoom',
       'data-room-id': room.id,
       style: 'cursor:pointer',
@@ -430,26 +492,32 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     const badgeText = isOccupied
       ? `Lv.${room.level} · ${hh.memberIds.length} คน`
       : `Lv.${room.level} · ว่าง (แตะรับคน)`;
-    rg.appendChild(thaiLabel(rx + rw / 2, ry + 18, badgeText, {
+    rg.appendChild(thaiLabel(rx + rw / 2, ry + 20, badgeText, {
       size: 12,
       fill: isOccupied ? INK : '#843023',
       weight: 800,
       stroke: '#fffdf7',
     }));
 
-    // Late-night clue badge (kept in DOM, shown via CSS #world[data-tod="night"] without rebuilding SVG)
+    // Late-night clue badge placed on top lintel (never covers resident heads or bed even in Lv.1)
     if (hh && room.lastClueWeek > 0) {
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
       const shadyP = members.find((p) => p.secretTrait);
       if (shadyP) {
         const clueText = shadyP.hiddenRevealed
           ? (shadyP.secretTrait === 'powder_dealer' ? 'สายขายแป้ง!' : 'โต๊ะบอลดึก!')
-          : 'น่าสงสัยตอนดึก!';
+          : 'น่าสงสัยดึก!';
+        const pillW = Math.min(rw - 12, 102);
+        const pillX = rx + rw - pillW - 6;
         const clueG = el('g', { class: 'night-clue-badge' });
-        clueG.appendChild(rect(rx + 6, ry + 26, 92, 20, '#5c3b6f', '#fffdf7', 1.5, 4));
-        clueG.appendChild(thaiLabel(rx + 52, ry + 40, clueText, { size: 11, fill: '#fffdf7', weight: 800 }));
+        clueG.appendChild(rect(pillX, ry - 7, pillW, 18, '#5c3b6f', '#fffdf7', 1.5, 4));
+        clueG.appendChild(thaiLabel(pillX + pillW / 2, ry + 6, clueText, { size: 12, fill: '#fffdf7', weight: 800 }));
         rg.appendChild(clueG);
       }
+    }
+
+    if (isSpot) {
+      rg.appendChild(createSvgSpotlightRect(rx, ry + 1, rw, rh - 1, 5));
     }
 
     roomsLayer.appendChild(rg);
