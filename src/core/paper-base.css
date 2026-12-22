@@ -24,6 +24,11 @@
   animation: sleepBreathe calc(3.8s * var(--anim-speed-scale, 1)) ease-in-out var(--delay, 0s) infinite;
 }
 
+.paper-actor[data-pose="sleep"] .avatar-lower,
+.paper-actor[data-pose="sleep"] .avatar-cast-shadow {
+  opacity: 0;
+}
+
 .paper-actor[data-pose="talk"] .who {
   animation: talkBob calc(0.68s * var(--anim-speed-scale, 1)) steps(2, end) infinite;
 }
@@ -61,8 +66,8 @@
 }
 
 @keyframes sleepBreathe {
-  0%, 100% { transform: scaleY(1) translateY(0); }
-  50% { transform: scaleY(0.965) translateY(1.5px); }
+  0%, 100% { transform: translate(0, 26px) rotate(-13deg) scaleY(0.95); }
+  50% { transform: translate(0, 29px) rotate(-11deg) scaleY(0.91); }
 }
 
 @keyframes talkBob {
@@ -77,18 +82,18 @@
 
 /* Flat SVG floating Z z z for sleeping residents */
 .actor-zzz {
-  animation: zzzFloat calc(3.2s * var(--anim-speed-scale, 1)) ease-in-out infinite;
-  opacity: 0;
+  animation: zzzFloat calc(3.0s * var(--anim-speed-scale, 1)) ease-in-out infinite;
+  opacity: 0.92;
 }
-.actor-zzz-1 { animation-delay: -0.6s; }
-.actor-zzz-2 { animation-delay: -1.55s; }
-.actor-zzz-3 { animation-delay: -2.45s; }
+.actor-zzz-1 { animation-delay: -0.4s; }
+.actor-zzz-2 { animation-delay: -1.35s; }
+.actor-zzz-3 { animation-delay: -2.25s; }
 
 @keyframes zzzFloat {
-  0% { transform: translate(0, 6px) scale(0.84); opacity: 0; }
-  22% { opacity: 0.96; }
-  75% { opacity: 0.88; }
-  100% { transform: translate(7px, -16px) scale(1.06); opacity: 0; }
+  0% { transform: translate(0, 4px) scale(0.88); opacity: 0.25; }
+  25% { opacity: 1; }
+  75% { opacity: 0.92; }
+  100% { transform: translate(6px, -14px) scale(1.06); opacity: 0.15; }
 }
 
 /* Living decorative props in #layer-live-fx (transform/opacity only, zero rebake) */
@@ -129,14 +134,26 @@
 
 /* Steam / smoke wisps */
 .waft {
-  opacity: 0.8;
-  animation: waft 2.7s linear var(--delay, 0s) infinite;
+  opacity: 0.85;
+  animation: waft calc(2.7s * var(--anim-speed-scale, 1)) linear var(--delay, 0s) infinite;
+}
+
+.fx-cafe-waft {
+  opacity: 0.9;
+  animation: cafeWaft calc(2.5s * var(--anim-speed-scale, 1)) ease-in-out var(--delay, 0s) infinite;
 }
 
 @keyframes waft {
   0% { transform: translateY(4px); opacity: 0; }
-  30% { opacity: 0.8; }
+  30% { opacity: 0.85; }
   100% { transform: translate(2px, -9px); opacity: 0; }
+}
+
+@keyframes cafeWaft {
+  0% { transform: translate(0, 3px) scaleY(0.9); opacity: 0.3; }
+  35% { opacity: 0.96; }
+  78% { opacity: 0.82; }
+  100% { transform: translate(2.5px, -11px) scaleY(1.08); opacity: 0.2; }
 }
 
 /* Neon flicker (opacity only, zero blur) */

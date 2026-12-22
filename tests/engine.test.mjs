@@ -221,7 +221,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.13');
+  assert.equal(GAME_VERSION, '0.3.14');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4543,13 +4543,13 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.13');
+  assert.equal(GAME_VERSION, '0.3.14');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
   assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
-  assert.equal(shouldNotifyVersionChange('0.3.12', '0.3.13'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.13', '0.3.13'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.13', '0.3.14'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.14', '0.3.14'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -5117,5 +5117,5 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.13';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.14';"));
 });

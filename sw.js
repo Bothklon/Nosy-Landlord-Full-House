@@ -1,29 +1,29 @@
 /**
- * Service Worker — Nosy Landlord: Full House (v0.3.13)
+ * Service Worker — Nosy Landlord: Full House (v0.3.14)
  * Network-first with offline cache fallback for same-origin static assets.
  * Never caches version.json, non-GET requests, or cross-origin URLs (e.g. GoatCounter).
  */
 
-const CACHE_NAME = 'nlfh-v0.3.13';
+const CACHE_NAME = 'nlfh-v0.3.14';
 const CACHE_PREFIX = 'nlfh-';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './manifest.webmanifest?v=0.3.13',
+  './manifest.webmanifest?v=0.3.14',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon-maskable-512.png',
   './assets/icons/apple-touch-icon-180.png',
-  './assets/icons/apple-touch-icon-180.png?v=0.3.13',
+  './assets/icons/apple-touch-icon-180.png?v=0.3.14',
   './assets/donate-qr.jpg',
   './src/core/paper-base.css',
-  './src/core/paper-base.css?v=0.3.13',
+  './src/core/paper-base.css?v=0.3.14',
   './src/paper.css',
-  './src/paper.css?v=0.3.13',
+  './src/paper.css?v=0.3.14',
   './src/main.js',
-  './src/main.js?v=0.3.13',
+  './src/main.js?v=0.3.14',
   './src/anim.js',
   './src/data-store.js',
   './src/engine.js',

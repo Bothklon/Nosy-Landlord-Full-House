@@ -16,7 +16,7 @@ export const BANTER_SCAN_INTERVAL_MS = 1500;
 export const BANTER_MAX_DIST_X = 140;
 export const BANTER_COOLDOWN_MIN_MS = 6000;
 export const BANTER_COOLDOWN_MAX_MS = 9000;
-export const BANTER_HEAD_OFFSET_Y = 44;
+export const BANTER_HEAD_OFFSET_Y = 84;
 
 function sEl(tag, attrs = {}) {
   const n = document.createElementNS(SVG_NS, tag);
@@ -96,7 +96,7 @@ function createEavesdropMiniIcon(x, y) {
 
 function buildBubbleNode(text, isSecret, eavesdropped) {
   const bubbleW = estimateBubbleWidth(text, isSecret);
-  const bubbleH = 26;
+  const bubbleH = 28;
   // Scale-safe SVG touch hitbox (>= 44x44px even at ~0.62x mobile play camera zoom)
   const hitW = Math.max(78, bubbleW + 16);
   const hitH = Math.max(72, bubbleH + 46);
@@ -156,7 +156,7 @@ function buildBubbleNode(text, isSecret, eavesdropped) {
   });
   tailGroup.appendChild(sEl('polygon', {
     class: 'banter-tail-poly',
-    points: '-5.5,-6.8 5.5,-6.8 0,1.2',
+    points: '-5.5,-6.8 5.5,-6.8 0,10.5',
     fill: bgFill,
     stroke: strokeCol,
     'stroke-width': isSecret ? 1.5 : 1.2,
@@ -173,12 +173,12 @@ function buildBubbleNode(text, isSecret, eavesdropped) {
   g.appendChild(tailGroup);
 
   if (isSecret) {
-    g.appendChild(createEavesdropMiniIcon((-bubbleW / 2 + 6).toFixed(1), (-bubbleH + 1).toFixed(1)));
+    g.appendChild(createEavesdropMiniIcon((-bubbleW / 2 + 6).toFixed(1), (-bubbleH + 2).toFixed(1)));
   }
 
   const label = sEl('text', {
     x: isSecret ? 7 : 0,
-    y: (-bubbleH / 2 - 2.2).toFixed(1),
+    y: (-bubbleH / 2 - 1.5).toFixed(1),
     'text-anchor': 'middle',
     'font-size': 11,
     'font-weight': 700,
@@ -324,7 +324,7 @@ export function createBanterController(worldEl, opts = {}) {
     const rawY = active.phase === 'A' ? active.lastAY : active.lastBY;
     const bubbleW = active.currentW || 120;
     const clampedX = clampBubbleX(rawX, bubbleW, stateRef);
-    // Anchor strictly to live actor position (actor.x, actor.y - 44), never roomId
+    // Anchor strictly above live actor's head & room Lv. header pill (never covering eyes/face or Lv. badges)
     const bubbleY = rawY - BANTER_HEAD_OFFSET_Y;
     active.lastRenderX = clampedX;
     active.lastRenderY = bubbleY;

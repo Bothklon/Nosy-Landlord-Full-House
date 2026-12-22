@@ -1,24 +1,31 @@
 /**
- * Living Papercraft Animation Controller (v0.3.13)
+ * Living Papercraft Animation Controller (v0.3.14)
  * - Zero .innerHTML, Zero <filter>, Zero blur(), Zero backdrop-filter
  * - Zero RNG mutation (deterministic hash by personId / state only)
  * - Zero Baked Canvas rebake (operates solely on live SVG #actors-layer & CSS classes)
- * - Supports night sleep pose (flat blanket + closed eyes + floating SVG Zzz),
+ * - Supports night sleep pose (pillow + high-contrast flat blanket + thick closed eyes + unflipped SVG Zzz),
  *   idle/walk/talk (banter speaker), happy/stressed moods, speed pacing,
  *   document.hidden pause, prefers-reduced-motion, and Settings toggle (nlfh_anim_prefs_v1).
  */
 
 import { el } from './core/scene-kit.js';
+import { AVATAR_SKIN_PALETTES } from './core/avatar-base.js';
 
 export const ANIM_PREFS_KEY = 'nlfh_anim_prefs_v1';
 
 const BLANKET_PALETTES = Object.freeze([
-  { body: '#D95C66', hem: '#F7E7C8' },
-  { body: '#2A727E', hem: '#F4DFC4' },
-  { body: '#D89B3C', hem: '#FFFDF7' },
-  { body: '#6E7F5B', hem: '#F7EBD5' },
-  { body: '#7A5980', hem: '#F6E4CE' },
+  { body: '#1E4D6B', hem: '#FFF5DC', stripe: '#D95C66' },
+  { body: '#C94B57', hem: '#FFF5DC', stripe: '#E6B34B' },
+  { body: '#C98A2B', hem: '#FFF5DC', stripe: '#1E4D6B' },
+  { body: '#263B59', hem: '#F8E8C8', stripe: '#52A8B2' },
+  { body: '#256A68', hem: '#FFF5DC', stripe: '#E6B34B' },
 ]);
+
+function resolveSkinHex(skinVal) {
+  if (typeof skinVal === 'string' && skinVal.startsWith('#')) return skinVal;
+  const idx = Number.isInteger(skinVal) ? skinVal : 0;
+  return (AVATAR_SKIN_PALETTES[idx] && AVATAR_SKIN_PALETTES[idx][0]) || '#f7d9c4';
+}
 
 function hashId(str) {
   let h = 2166136261;
@@ -175,65 +182,112 @@ export function applyAnimPrefsToDom(stageEl, prefs, { hidden = false, speed = 1 
   }
 }
 
+function buildSleepPillowNode() {
+  const g = el('g', {
+    class: 'actor-sleep-pillow',
+    'pointer-events': 'none',
+    display: 'none',
+  });
+  // Soft flat papercraft pillow behind the sleeping head
+  g.appendChild(el('rect', {
+    x: 2,
+    y: 16,
+    width: 96,
+    height: 60,
+    rx: 18,
+    fill: '#FFF9EC',
+    stroke: '#14233C',
+    'stroke-width': 2.6,
+  }));
+  g.appendChild(el('path', {
+    d: 'M14 48q36 9 72 0',
+    fill: 'none',
+    stroke: '#E3D0B2',
+    'stroke-width': 2.4,
+    'stroke-linecap': 'round',
+  }));
+  return g;
+}
+
 function buildSleepKitNode(person) {
   const pal = BLANKET_PALETTES[hashId(person?.id) % BLANKET_PALETTES.length];
-  const skinCol = person?.look?.skin || '#F4C9A4';
+  const skinCol = resolveSkinHex(person?.look?.skin);
   const g = el('g', {
     class: 'actor-sleep-kit',
     'pointer-events': 'none',
     display: 'none',
   });
 
-  // 1. Flat papercraft closed sleeping eyes overlay (hides awake dots cleanly without rebuilding world)
-  g.appendChild(el('rect', { x: 33, y: 42, width: 34, height: 11, rx: 4, fill: skinCol }));
+  // 1. Flat papercraft closed sleeping eyes overlay (thick arcs clearly readable at 390px)
+  g.appendChild(el('rect', { x: 30, y: 40, width: 40, height: 14, rx: 5, fill: skinCol }));
   g.appendChild(el('path', {
-    d: 'M36 48q4 3.5 8 0M56 48q4 3.5 8 0',
+    d: 'M33 47q6.5 6.5 13 0M54 47q6.5 6.5 13 0',
     fill: 'none',
     stroke: '#14233C',
-    'stroke-width': 2.3,
+    'stroke-width': 3.8,
     'stroke-linecap': 'round',
   }));
 
-  // 2. Flat papercraft tucked blanket across lower body/bed (fits cleanly inside 100x170 actor bounds)
+  // 2. High-contrast flat papercraft tucked blanket covering lower body (fits cleanly inside room bounds)
   const blanket = el('g', { class: 'actor-sleep-blanket' });
   blanket.appendChild(el('rect', {
-    x: 10,
-    y: 100,
-    width: 80,
-    height: 68,
-    rx: 12,
+    x: 2,
+    y: 80,
+    width: 96,
+    height: 66,
+    rx: 16,
     fill: pal.body,
     stroke: '#14233C',
-    'stroke-width': 2.2,
+    'stroke-width': 2.8,
   }));
-  // Folded top cuff hem
+  // Accent quilt stripe across middle of blanket
   blanket.appendChild(el('rect', {
-    x: 10,
-    y: 96,
-    width: 80,
-    height: 15,
-    rx: 6,
+    x: 6,
+    y: 112,
+    width: 88,
+    height: 12,
+    rx: 4,
+    fill: pal.stripe,
+    opacity: 0.9,
+  }));
+  // Folded cream top cuff hem
+  blanket.appendChild(el('rect', {
+    x: 2,
+    y: 74,
+    width: 96,
+    height: 20,
+    rx: 8,
     fill: pal.hem,
     stroke: '#14233C',
-    'stroke-width': 2,
+    'stroke-width': 2.4,
   }));
-  // Subtle papercraft crease lines
+  // Crisp papercraft quilt crease lines
   blanket.appendChild(el('path', {
-    d: 'M24 128h52M20 148h60',
+    d: 'M16 102h68M16 134h68',
     fill: 'none',
     stroke: '#FFFDF7',
-    'stroke-width': 2,
+    'stroke-width': 2.2,
     'stroke-linecap': 'round',
-    opacity: 0.32,
+    opacity: 0.42,
   }));
   g.appendChild(blanket);
+  return g;
+}
 
-  // 3. Floating flat SVG "Z z z" above head (strictly pointer-events: none, zero emoji)
-  const zzz = el('g', { class: 'actor-zzz-group', 'pointer-events': 'none' });
+/**
+ * Unflipped floating flat SVG "Z z z" attached directly to .paper-actor (outside .actor-flip)
+ * so letters are never horizontally mirrored and always stay clear of the top-left Lv. pill.
+ */
+function buildSleepZzzNode() {
+  const zzz = el('g', {
+    class: 'actor-zzz-group',
+    'pointer-events': 'none',
+    display: 'none',
+  });
   const zSpecs = [
-    { cls: 'actor-zzz actor-zzz-1', x: 74, y: 20, size: 17, text: 'z' },
-    { cls: 'actor-zzz actor-zzz-2', x: 85, y: 4, size: 22, text: 'Z' },
-    { cls: 'actor-zzz actor-zzz-3', x: 96, y: -14, size: 26, text: 'Z' },
+    { cls: 'actor-zzz actor-zzz-1', x: 46, y: -96, size: 24, text: 'z' },
+    { cls: 'actor-zzz actor-zzz-2', x: 68, y: -112, size: 30, text: 'Z' },
+    { cls: 'actor-zzz actor-zzz-3', x: 92, y: -128, size: 36, text: 'Z' },
   ];
   for (const zs of zSpecs) {
     const t = el('text', {
@@ -243,17 +297,17 @@ function buildSleepKitNode(person) {
       'font-size': zs.size,
       'font-weight': 900,
       'font-family': 'sans-serif',
-      fill: '#FFF6DC',
+      fill: '#FFE47A',
       stroke: '#14233C',
-      'stroke-width': 2.4,
+      'stroke-width': 4.4,
+      'stroke-linejoin': 'round',
       'paint-order': 'stroke',
       'text-anchor': 'middle',
     });
     t.textContent = zs.text;
     zzz.appendChild(t);
   }
-  g.appendChild(zzz);
-  return g;
+  return zzz;
 }
 
 function buildStressFxNode() {
@@ -341,9 +395,25 @@ export function syncActorAnimVisuals(worldEl, state, ctx = {}) {
       whoNode.setAttribute('class', nextWhoClass);
     }
 
-    // Lazily attach flat SVG sleep kit & stress FX inside the 100x170 character wrapper
+    // Lazily attach flat SVG sleep kit (pillow behind head, blanket+eyes in front) & stress FX
     const personWrap = whoNode.firstChild;
     if (personWrap && typeof personWrap.querySelector === 'function') {
+      let sleepPillow = personWrap.querySelector('.actor-sleep-pillow');
+      if (resolved.showSleepKit && !sleepPillow) {
+        sleepPillow = buildSleepPillowNode();
+        if (typeof personWrap.insertBefore === 'function' && personWrap.firstChild) {
+          personWrap.insertBefore(sleepPillow, personWrap.firstChild);
+        } else {
+          personWrap.appendChild(sleepPillow);
+        }
+      }
+      if (sleepPillow) {
+        const wantDisp = resolved.showSleepKit ? 'inline' : 'none';
+        if (sleepPillow.getAttribute('display') !== wantDisp) {
+          sleepPillow.setAttribute('display', wantDisp);
+        }
+      }
+
       let sleepKit = personWrap.querySelector('.actor-sleep-kit');
       if (resolved.showSleepKit && !sleepKit) {
         sleepKit = buildSleepKitNode(p);
@@ -366,6 +436,19 @@ export function syncActorAnimVisuals(worldEl, state, ctx = {}) {
         if (stressFx.getAttribute('display') !== wantDisp) {
           stressFx.setAttribute('display', wantDisp);
         }
+      }
+    }
+
+    // Attach unflipped Z z z directly on .paper-actor (outside .actor-flip) so it never mirrors or collides with Lv. pill
+    let zzzGroup = actorNode.querySelector('.actor-zzz-group');
+    if (resolved.showSleepKit && !zzzGroup) {
+      zzzGroup = buildSleepZzzNode();
+      actorNode.appendChild(zzzGroup);
+    }
+    if (zzzGroup) {
+      const wantDisp = resolved.showSleepKit ? 'inline' : 'none';
+      if (zzzGroup.getAttribute('display') !== wantDisp) {
+        zzzGroup.setAttribute('display', wantDisp);
       }
     }
   }

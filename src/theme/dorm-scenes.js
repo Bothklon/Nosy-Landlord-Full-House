@@ -419,7 +419,44 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
       } else if (aId === 'vending_noodle') {
         fx.appendChild(smoke(ax + 82, f1Y + 52, 2, '#FFF6E6'));
       } else if (aId === 'cafe') {
-        fx.appendChild(smoke(ax + 68, f1Y + 48, 2, '#FFF8EB'));
+        // Steaming coffee cup on counter + crisp high-contrast steam wisps (.waft.fx-cafe-waft) clear of signboard
+        const cafeFx = el('g', { class: 'fx-cafe-steam', 'pointer-events': 'none' });
+        // Flat papercraft hot coffee cup resting on front wooden counter (y = f1Y + 66)
+        cafeFx.appendChild(paperShape(RR(ax + 93, f1Y + 56, 16, 11, 2.5), P.paperWhite, { shadow: 1 }));
+        cafeFx.appendChild(el('path', {
+          d: `M${ax + 109} ${f1Y + 58.5}q5 0 5 3t-5 3`,
+          fill: 'none',
+          stroke: P.paperWhite,
+          'stroke-width': 2,
+          'stroke-linecap': 'round',
+        }));
+        cafeFx.appendChild(el('rect', {
+          x: ax + 95,
+          y: f1Y + 60,
+          width: 12,
+          height: 3.5,
+          rx: 1,
+          fill: P.coralDark,
+        }));
+        const steamOffsets = [
+          { dx: 95, dy: 53, delay: -0.2 },
+          { dx: 102, dy: 51, delay: -1.05 },
+          { dx: 109, dy: 53, delay: -1.85 },
+        ];
+        for (const s of steamOffsets) {
+          const wispWrap = el('g', { transform: `translate(${ax + s.dx} ${f1Y + s.dy})` });
+          wispWrap.appendChild(el('path', {
+            class: 'waft fx-cafe-waft',
+            style: `--delay:${s.delay.toFixed(2)}s`,
+            d: 'M0 0q-4.5-4.5 0-9.5t0-9.5q4.5 4.5 1.5 9.5T3 0z',
+            fill: '#FFFDF7',
+            stroke: P.navyDeep,
+            'stroke-opacity': 0.55,
+            'stroke-width': 1.05,
+          }));
+          cafeFx.appendChild(wispWrap);
+        }
+        fx.appendChild(cafeFx);
       }
     });
   }
