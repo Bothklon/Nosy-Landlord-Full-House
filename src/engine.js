@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.6';
+export const GAME_VERSION = '0.2.6.1';
 export const SAVE_VERSION = 1;
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */

@@ -2,3 +2,7 @@
 Thumbs.db
 node_modules/
 *.log
+PACK_*.md
+SYSTEM_AUDIT.md
+prototype/
+*.png

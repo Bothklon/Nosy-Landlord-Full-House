@@ -244,6 +244,7 @@ html.has-notice .tutorial-guide-card.pos-top {
   gap: 2px;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
   text-align: center;
 }
 
@@ -253,6 +254,13 @@ html.has-notice .tutorial-guide-card.pos-top {
   line-height: 1.15;
   color: #FFF5DC;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-milestone-count {
+  font-variant-numeric: tabular-nums;
 }
 
 .hud-milestone-btn {
@@ -861,7 +869,7 @@ button:active:not(:disabled) {
 }
 
 .family-node-name {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 800;
   color: var(--ink);
   white-space: nowrap;

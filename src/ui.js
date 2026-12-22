@@ -223,12 +223,14 @@ export function renderHud(hudEl, state, timeSnap, uiState) {
     type: 'button',
     class: 'hud-milestone-btn',
     'data-act': 'openMilestones',
-    'aria-label': 'ภารกิจและสมุดเรื่องในหอ',
+    'aria-label': `ภารกิจและสมุดเรื่องในหอ ${msStatus.claimedCount}/${msStatus.totalCount}`,
+    title: `ภารกิจ ${msStatus.claimedCount}/${msStatus.totalCount}`,
   });
   if (msStatus.claimableCount > 0) {
     msBtn.appendChild(h('span', { class: 'gold-dot', 'aria-hidden': 'true' }));
   }
-  msBtn.appendChild(document.createTextNode(`ภารกิจ ${msStatus.claimedCount}/${msStatus.totalCount}`));
+  msBtn.appendChild(createUiIcon('trophy', 15));
+  msBtn.appendChild(h('span', { class: 'hud-milestone-count' }, `${msStatus.claimedCount}/${msStatus.totalCount}`));
   const donateBtn = h('button', { type: 'button', class: 'hud-icon-btn', 'data-act': 'openDonate', 'aria-label': 'สนับสนุน' });
   donateBtn.appendChild(createUiIcon('heart', 17));
   const settingsBtn = h('button', { type: 'button', class: 'hud-icon-btn', 'data-act': 'openSettings', 'aria-label': 'ตั้งค่า' });
@@ -2270,11 +2272,14 @@ export function renderSheet(sheetEl, state, uiState) {
               const statusCls = m.status === 'active' ? 'status-active'
                 : (m.status === 'passed' ? 'status-passed'
                   : (m.status === 'waiting_room' ? 'status-waiting' : 'status-out'));
+              const nodeLabel = `${m.name} (${m.age} ปี · ${m.statusLabel})`;
               const nodeBtn = h('button', {
                 type: 'button',
                 class: `family-node-btn ${statusCls}${isSel ? ' selected' : ''}`,
                 'data-act': 'inspectFamilyMember',
                 'data-person-id': m.id,
+                title: nodeLabel,
+                'aria-label': nodeLabel,
               });
               const bust = h('div', { class: 'bust-frame bust-xs' });
               bust.appendChild(createBustSvg(m.look, m.status === 'passed' ? 'sleepy' : 'main', m.age < 15));

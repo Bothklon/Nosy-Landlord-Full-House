@@ -575,6 +575,8 @@ function handleAction(target) {
   if (act === 'inspectFamilyMember') {
     uiState.modal = { kind: 'alumni', tab: 'family', selectedPersonId: target.dataset.personId || null };
     renderAll();
+    const sheetBody = sheetEl.querySelector('.sheet-body');
+    if (sheetBody) sheetBody.scrollTop = 0;
     return;
   }
   if (act === 'openBuilding') {
@@ -912,7 +914,12 @@ function endPointer(e) {
 stageEl.addEventListener('pointerup', endPointer);
 stageEl.addEventListener('pointercancel', endPointer);
 
-document.addEventListener('visibilitychange', () => syncPauseFlags());
+document.addEventListener('visibilitychange', () => {
+  syncPauseFlags();
+  if (document.hidden) {
+    audioSfx.suspend();
+  }
+});
 new ResizeObserver(() => fitCamera()).observe(stageEl);
 
 // Main rAF loop
@@ -982,13 +989,15 @@ function loop(ts) {
         uiState.lifeQueue.push(...res.report.lifeNotices);
         if (!uiState.lifeNotice) uiState.lifeNotice = uiState.lifeQueue.shift();
       }
+      let playedCoin = false;
       if (res.report.monthlyReport) {
         uiState.monthlyReport = res.report.monthlyReport;
         audioSfx.play('coin', { speed: snap.speed });
+        playedCoin = true;
       }
       const outEntries = Object.entries(res.report.roomOutputs || {});
       if (outEntries.length > 0) {
-        audioSfx.play('coin', { speed: snap.speed });
+        if (!playedCoin) audioSfx.play('coin', { speed: snap.speed });
         outEntries.forEach(([key, out], idx) => {
           const anchor = getOutputAnchor(state, key);
           if (anchor) {

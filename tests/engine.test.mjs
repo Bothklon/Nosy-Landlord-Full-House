@@ -135,12 +135,15 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.6');
+  assert.equal(GAME_VERSION, '0.2.6.1');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
   assert.equal(ver.saveVersion, SAVE_VERSION);
   assert.ok(html.includes(`content="${GAME_VERSION}"`), 'index.html meta app-version must match');
+  assert.ok(html.includes(`./src/core/paper-base.css?v=${GAME_VERSION}`), 'paper-base.css must include cache busting query');
+  assert.ok(html.includes(`./src/paper.css?v=${GAME_VERSION}`), 'paper.css must include cache busting query');
+  assert.ok(html.includes(`./src/main.js?v=${GAME_VERSION}`), 'main.js must include cache busting query');
 });
 
 test('Single Source of Truth: FURN_SLOTS & WEEKS_PER_AGE_YEAR=4 match catalog.json and save.js', () => {
@@ -1735,6 +1738,10 @@ test('v0.2.2: 100% forbidden vocabulary guard across src/ui.js, src/engine.js, d
   const files = [
     'src/ui.js',
     'src/engine.js',
+    'src/theme/dorm-scenes.js',
+    'src/main.js',
+    'src/art.js',
+    'src/notices.js',
     'index.html',
     'data/catalog.json',
     'data/traits.json',
@@ -2426,6 +2433,11 @@ test('v0.2.6: Elevator network (hasElevator + Re-bake + route/mood/outage), v0.2
     'src/save.js',
     'src/engine.js',
     'src/theme/dorm-scenes.js',
+    'data/catalog.json',
+    'data/traits.json',
+    'data/arcs.json',
+    'data/interviews.json',
+    'data/chats.json',
     'data/whatsNew.json',
   ];
   for (const rel of filesToScan) {
@@ -2511,4 +2523,66 @@ test('v0.2.6: Elevator network (hasElevator + Re-bake + route/mood/outage), v0.2
     const pick = pickContextualThaiName(sName, (i * 0.073) % 1, (i * 0.137) % 1, { forcedTone: 'funny' });
     assert.ok(pick.name.length <= 18, `Funny name "${pick.name}" exceeded 18-char cap (${pick.name.length})`);
   }
+});
+
+test('v0.2.6.1: Actor transfer/swap during desiredWorking resets carryProp & resumes commute_out cleanly, plus iOS audio & mobile HUD/Family UX contracts', () => {
+  // 1. Actor transfer while desiredWorking === true must not stall in room_idle
+  let s = createInitialState(2610);
+  s.cash = 80000;
+  s = buildStairs(s, 2).state;
+  const rmA = buildRoom(s, 2, 0, 1); s = rmA.state;
+  const rmB = buildRoom(s, 2, 1, 1); s = rmB.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, rmA.roomId); s = acc.state;
+  const pid = acc.personId;
+  // Force morning shift so isWorking === true at morning, and moveInWeek = 0 so initial spawn is not move_in
+  s.persons[pid].shift = 'morning';
+  s.persons[pid].moveInWeek = 0;
+
+  const motion = createActorMotion(null, createDormMotionAdapter(), { visRng: createVisualRng(2610) });
+
+  // Sync while working in Room A
+  motion.syncActors(s, 'morning');
+  const actorBefore = motion.getActorSnapshot(pid);
+  assert.ok(actorBefore, 'Actor must exist after initial sync');
+  assert.equal(actorBefore.roomId, rmA.roomId);
+  assert.equal(actorBefore.desiredWorking, true);
+
+  // Move household to Room B during the same working shift
+  const mv = executeRoomMove(s, rmA.roomId, rmB.roomId, 'pay_help');
+  assert.equal(mv.ok, true);
+  s = mv.state;
+
+  // Sync again at morning: must reset carryProp and rebuild commute_out from Room B
+  motion.syncActors(s, 'morning');
+  const actorAfterWork = motion.getActorSnapshot(pid);
+  assert.equal(actorAfterWork.roomId, rmB.roomId);
+  assert.equal(actorAfterWork.carryProp, null, 'carryProp must be cleared on room transfer');
+  assert.equal(actorAfterWork.desiredWorking, true, 'desiredWorking must be true while still on shift');
+  assert.equal(actorAfterWork.state, 'commute_out', 'Actor transferred during work shift must rebuild commute_out route instead of freezing in room_idle');
+  assert.ok(actorAfterWork.remainingWaypoints > 0, 'commute_out route must have waypoints');
+
+  // Move back to Room A during off-shift (evening): must stay cleanly in room_idle with desiredWorking === false
+  s.week += 6;
+  const mv2 = executeRoomMove(s, rmB.roomId, rmA.roomId, 'pay_help');
+  assert.equal(mv2.ok, true);
+  s = mv2.state;
+  motion.syncActors(s, 'evening');
+  const actorAfterOff = motion.getActorSnapshot(pid);
+  assert.equal(actorAfterOff.roomId, rmA.roomId);
+  assert.equal(actorAfterOff.carryProp, null);
+  assert.equal(actorAfterOff.desiredWorking, false);
+  assert.equal(actorAfterOff.state, 'room_idle');
+
+  // 2. iOS Safari audio resilience & mobile UX contracts
+  const audioSrc = readFileSync(resolve(rootDir, 'src/audio-sfx.js'), 'utf8');
+  const mainSrc = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
+  const uiSrc = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  const cssSrc = readFileSync(resolve(rootDir, 'src/paper.css'), 'utf8');
+  assert.ok(audioSrc.includes("c.state === 'interrupted'"), 'audio-sfx must recover from iOS interrupted state');
+  assert.ok(audioSrc.includes('function suspend()'), 'audio-sfx must expose suspend()');
+  assert.ok(mainSrc.includes('if (document.hidden)') && mainSrc.includes('audioSfx.suspend()'), 'main.js must suspend audio on hidden tab');
+  assert.ok(cssSrc.includes('.hud-center') && cssSrc.includes('overflow: hidden'), '.hud-center must prevent overlap on 390px screens');
+  assert.ok(cssSrc.includes('.family-node-name') && cssSrc.includes('font-size: 14px'), '.family-node-name must be 14px');
+  assert.ok(uiSrc.includes('title: nodeLabel') && uiSrc.includes("'aria-label': nodeLabel"), 'Family nodes must expose full title & aria-label');
+  assert.ok(mainSrc.includes('sheetBody.scrollTop = 0'), 'Selecting a family member must scroll .sheet-body to top');
 });

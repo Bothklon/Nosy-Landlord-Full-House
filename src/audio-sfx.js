@@ -45,10 +45,19 @@ export function createAudioSfx({ muted = false } = {}) {
   function unlock() {
     const c = ensureContext();
     if (!c) return false;
-    if (c.state === 'suspended' && typeof c.resume === 'function') {
+    if ((c.state === 'suspended' || c.state === 'interrupted') && typeof c.resume === 'function') {
       c.resume().catch(() => {});
     }
     return true;
+  }
+
+  function suspend() {
+    if (!ctx || typeof ctx.suspend !== 'function') return false;
+    if (ctx.state === 'running') {
+      ctx.suspend().catch(() => {});
+      return true;
+    }
+    return false;
   }
 
   function setMuted(nextMuted) {
@@ -68,28 +77,30 @@ export function createAudioSfx({ muted = false } = {}) {
 
   function tone(freqStart, freqEnd, durSec, { type = 'sine', vol = 0.6, delaySec = 0 } = {}) {
     if (!ctx || !masterGain) return;
-    const t0 = ctx.currentTime + delaySec;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freqStart, t0);
-    if (freqEnd !== freqStart) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + durSec);
-    }
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.linearRampToValueAtTime(vol, t0 + Math.min(0.014, durSec * 0.25));
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
-    osc.connect(g);
-    g.connect(masterGain);
-    osc.start(t0);
-    osc.stop(t0 + durSec + 0.02);
+    try {
+      const t0 = ctx.currentTime + delaySec;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freqStart, t0);
+      if (freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t0 + durSec);
+      }
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + Math.min(0.014, durSec * 0.25));
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + durSec);
+      osc.connect(g);
+      g.connect(masterGain);
+      osc.start(t0);
+      osc.stop(t0 + durSec + 0.02);
+    } catch {}
   }
 
   function play(name, { speed = 1, force = false } = {}) {
     if (isMutedFlag) return false;
     const c = ensureContext();
     if (!c) return false;
-    if (c.state === 'suspended' && typeof c.resume === 'function') {
+    if ((c.state === 'suspended' || c.state === 'interrupted') && typeof c.resume === 'function') {
       c.resume().catch(() => {});
     }
 
@@ -131,5 +142,5 @@ export function createAudioSfx({ muted = false } = {}) {
     return true;
   }
 
-  return { unlock, setMuted, isMuted, play };
+  return { unlock, suspend, setMuted, isMuted, play };
 }

@@ -1,6 +1,6 @@
 {
-  "version": "0.2.6",
+  "version": "0.2.6.1",
   "saveVersion": 1,
   "buildDate": "2026-12-22",
-  "codename": "Elevator Network, Web Audio SFX, Juice Feedback & Family Tree"
+  "codename": "Audit Fixes: Actor Transfer, iOS Audio, Cache Busting, HUD 390px, Family Tree UX & Full Sim/Test Coverage"
 }

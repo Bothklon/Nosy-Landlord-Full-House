@@ -11,6 +11,8 @@ import {
   buyFurniture,
   buyRoomUpgrade,
   buyFloorKeycard,
+  buyFloorElevator,
+  buildFamilyTrees,
   inspectRoom,
   decideShadyResident,
   cancelShadyDeal,
@@ -55,6 +57,38 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let totalPageExposes = 0;
   let totalShadyReveals = 0;
   let maxHeatSum = 0;
+  let elevatorsBuilt = 0;
+  let totalFamilyTrees = 0;
+  let familyCycleRuns = 0;
+
+  function hasFamilyCycle(stateObj, famResult) {
+    const persons = stateObj.persons || {};
+    for (const p of Object.values(persons)) {
+      if (!p || !Array.isArray(p.parentIds) || p.parentIds.length === 0) continue;
+      const visited = new Set([p.id]);
+      const stack = [...p.parentIds];
+      while (stack.length > 0) {
+        const curId = stack.pop();
+        if (!curId) continue;
+        if (visited.has(curId)) return true;
+        visited.add(curId);
+        const cur = persons[curId];
+        if (cur && Array.isArray(cur.parentIds)) {
+          for (const pid of cur.parentIds) stack.push(pid);
+        }
+      }
+    }
+    for (const tree of famResult.trees || []) {
+      const seen = new Set();
+      for (const gen of tree.generations || []) {
+        for (const m of gen) {
+          if (seen.has(m.id)) return true;
+          seen.add(m.id);
+        }
+      }
+    }
+    return false;
+  }
 
   for (let i = 0; i < runs; i += 1) {
     const botRng = createRand(seedOffset + i * 31);
@@ -223,6 +257,17 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         }
       }
 
+      if (s.cash >= 8500 && botRng.chance(0.22)) {
+        const fl = s.floors.find((f) => f.kind === 'residential' && f.hasStairs && !f.hasElevator);
+        if (fl) {
+          const res = buyFloorElevator(s, fl.floor);
+          if (res.ok) {
+            s = res.state;
+            elevatorsBuilt += 1;
+          }
+        }
+      }
+
       if (s.cash >= 10000 && w > 0 && w % 48 === 24 && botRng.chance(0.3)) {
         const evRes = hostBigEvent(s, botRng.pick(['merit', 'mookata', 'repaint']));
         if (evRes.ok) s = evRes.state;
@@ -249,6 +294,13 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
 
     if (hasAnyNaN(s)) nanRuns += 1;
     if (s.cash < 1000 && Object.keys(s.households).length === 0) softlockRuns += 1;
+    if (weeksPerRun >= 240) {
+      const fam = buildFamilyTrees(s);
+      totalFamilyTrees += (fam.trees || []).length;
+      if (!Array.isArray(fam.trees) || hasFamilyCycle(s, fam)) {
+        familyCycleRuns += 1;
+      }
+    }
 
     totalCash += s.cash;
     totalBribeCollected += s.stats.totalBribeCollected || 0;
@@ -276,14 +328,20 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   console.log(`Risk Events:     policeRaids=${totalPoliceRaids} | pageExposes=${totalPageExposes} | shadyReveals=${totalShadyReveals}`);
   console.log(`Life Cycle:      marriages=${totalMarriages} (${(totalMarriages / runs).toFixed(2)}/run) | births=${totalBirths} (${(totalBirths / runs).toFixed(2)}/run)`);
   console.log(`Age 20 / 70:     age20 stay=${totalAge20Stay} / rent_local=${totalAge20Rent} / queued=${totalAge20Queued} / move_out=${totalAge20Out} | passedAway(70)=${totalPassed70}`);
+  console.log(`Elevators/Trees: elevatorsBuilt=${elevatorsBuilt}${weeksPerRun >= 240 ? ` | familyTrees=${totalFamilyTrees} | familyCycles=${familyCycleRuns}` : ''}`);
 
-  return { nanRuns, softlockRuns };
+  return { nanRuns, softlockRuns, elevatorsBuilt, totalFamilyTrees, familyCycleRuns };
 }
 
 const s60 = runSuite('Standard Suite (60 Weeks)', 500, 60, 10000);
 const s240 = runSuite('Long-Term Lifecycle Suite (240 Weeks / 60 Years)', 200, 240, 90000);
 
-if (s60.nanRuns > 0 || s60.softlockRuns > 0 || s240.nanRuns > 0 || s240.softlockRuns > 0) {
-  console.error('SIM FAILED: NaN or Softlock detected!');
+if (
+  s60.nanRuns > 0 || s60.softlockRuns > 0 ||
+  s240.nanRuns > 0 || s240.softlockRuns > 0 ||
+  s60.elevatorsBuilt <= 0 || s240.elevatorsBuilt <= 0 ||
+  s240.familyCycleRuns > 0
+) {
+  console.error('SIM FAILED: NaN, Softlock, missing elevators, or Family Tree cycle detected!');
   process.exit(1);
 }
