@@ -8,6 +8,7 @@
  */
 
 import { getUnlockStatus, getCollectionProgress } from './engine.js';
+import { syncActorAnimVisuals } from './anim.js';
 import { B1_GROUND_GAP } from './theme/dorm-scenes.js';
 import {
   DIM,
@@ -81,23 +82,17 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
   let lastSeasonKey = '';
   let lastBakePromise = null;
 
-  function patchDynamicVisuals(state, timeOfDay) {
+  function patchDynamicVisuals(state, timeOfDay, animCtx = null) {
     if (!worldEl || typeof worldEl.querySelector !== 'function') return;
 
-    // 1. Patch resident .who mood class without touching .paper-actor or .actor-flip transforms
-    for (const p of Object.values(state.persons || {})) {
-      if (!p || p.status !== 'active') continue;
-      const actorNode = worldEl.querySelector(`.paper-actor[data-person-id="${p.id}"]`);
-      if (!actorNode || typeof actorNode.querySelector !== 'function') continue;
-      const whoNode = actorNode.querySelector('.who');
-      if (!whoNode) continue;
-      const working = actorNode.getAttribute('data-working') === '1' || isPersonWorkingAt(p, timeOfDay);
-      const { motionCls } = getActorMoodClass(p, timeOfDay, working);
-      const nextCls = `who ${motionCls}`;
-      if (whoNode.getAttribute('class') !== nextCls) {
-        whoNode.setAttribute('class', nextCls);
-      }
-    }
+    // 1. Patch resident living papercraft poses (.paper-actor[data-pose], .who, sleep Zzz, stress FX)
+    //    without touching .paper-actor transform or invalidating Baked Canvas @2x
+    syncActorAnimVisuals(worldEl, state, {
+      timeOfDay,
+      isPaused: Boolean(animCtx?.isPaused),
+      activeBanter: animCtx?.activeBanter || (banterCtrl?.getActiveBanter ? banterCtrl.getActiveBanter() : null),
+      animEnabled: animCtx?.animEnabled !== false,
+    });
 
     // 2. Patch .night-clue-badge on each built room in #layer-hits (never invalidates Baked plates!)
     for (const roomObj of Object.values(state.rooms || {})) {
@@ -138,7 +133,7 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
     });
   }
 
-  function redraw(state, { timeOfDay = 'morning', tutorialTarget = null, seasonInfo = null, force = false } = {}) {
+  function redraw(state, { timeOfDay = 'morning', tutorialTarget = null, seasonInfo = null, force = false, animCtx = null } = {}) {
     const key = computeStructureKey(state, tutorialTarget);
     const seasonKey = seasonInfo ? `${seasonInfo.id}:${seasonInfo.isRainy ? 1 : 0}:${seasonInfo.isFestival ? 1 : 0}` : '';
     if (force || key !== lastStructureKey) {
@@ -154,6 +149,7 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
       if (banterCtrl) {
         banterCtrl.bindWorld(worldEl);
       }
+      patchDynamicVisuals(state, timeOfDay, animCtx);
       triggerBake(state, key, timeOfDay);
       return { rebuilt: true };
     }
@@ -172,7 +168,7 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
       lastSeasonKey = seasonKey;
     }
 
-    patchDynamicVisuals(state, timeOfDay);
+    patchDynamicVisuals(state, timeOfDay, animCtx);
     return { rebuilt: false };
   }
 

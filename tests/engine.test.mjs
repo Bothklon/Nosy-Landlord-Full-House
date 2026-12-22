@@ -1,5 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  ANIM_PREFS_KEY,
+  loadAnimPrefs,
+  saveAnimPrefs,
+  computeSpeedAnimScale,
+  shouldPersonSleepAtNight,
+  resolveActorAnimPose,
+} from '../src/anim.js';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -213,7 +221,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.12');
+  assert.equal(GAME_VERSION, '0.3.13');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -291,7 +299,7 @@ test('building rules: stairs required before room, F1 amenities weekly income, r
   assert.equal(res.ok, true);
   s = res.state;
   const tick = tickWeek(s);
-  assert.equal(tick.report.f1Income, 200);
+  assert.equal(tick.report.f1Income, 260);
 
   res = buildFloor(s);
   assert.equal(res.ok, true);
@@ -4535,13 +4543,13 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.12');
+  assert.equal(GAME_VERSION, '0.3.13');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
   assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
-  assert.equal(shouldNotifyVersionChange('0.3.11', '0.3.12'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.12', '0.3.12'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.12', '0.3.13'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.13', '0.3.13'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -5027,4 +5035,87 @@ test('v0.3.12: BOTHKLON1K gift code, dual badges + NLFH1 persistence, neutral pl
   assert.equal(boomPayload.choices[0].subLabel, '(-2,400 · อารมณ์ +8 · เพจแฉ -5%)');
   assert.equal(boomPayload.choices[1].title, 'ติดป้ายขอโทษ + แจกลูกชิ้นทอด');
   assert.equal(boomPayload.choices[1].subLabel, '(-650 · อารมณ์ +4 · ได้ผู้สมัครเพิ่ม)');
+});
+
+test('v0.3.13: early-game economy boost, furniture positive ROI, living papercraft animations & anim prefs safety', () => {
+  // 1. Starting cash boosted to 18,500 without overwriting old saves or drifting RNG
+  const fresh = createInitialState(313001);
+  assert.equal(fresh.cash, 18500);
+  const oldSave = normalizeState({
+    v: 1,
+    gameVersion: '0.3.12',
+    week: 5,
+    cash: 7420,
+    rngState: 11223344,
+    hrRngState: 55667788,
+  });
+  assert.equal(oldSave.cash, 7420, 'normalizeState must preserve existing save cash');
+  assert.equal(oldSave.rngState, 11223344);
+  assert.equal(oldSave.hrRngState, 55667788);
+
+  // 2. Early-game Lv.1-Lv.2 rent & F1 boosts + positive ROI on every furniture item
+  const cat = JSON.parse(readFileSync(resolve(rootDir, 'data/catalog.json'), 'utf8'));
+  assert.equal(cat.ROOM_TIERS['1'].baseRent, 2300);
+  assert.equal(cat.ROOM_TIERS['2'].baseRent, 3950);
+  assert.equal(cat.ROOM_TIERS['3'].baseRent, 5100);
+  assert.equal(cat.BUILDING.upkeepPerFurniture, 110);
+  for (const furn of cat.FURNITURE) {
+    assert.ok(
+      furn.rentBonus > cat.BUILDING.upkeepPerFurniture,
+      `Furniture ${furn.id} rentBonus (${furn.rentBonus}) must beat upkeepPerFurniture (${cat.BUILDING.upkeepPerFurniture})`
+    );
+  }
+  const laundry = cat.F1_AMENITIES.find((a) => a.id === 'coin_laundry');
+  const noodle = cat.F1_AMENITIES.find((a) => a.id === 'vending_noodle');
+  assert.equal(laundry.tiers[0].weeklyIncome, 260);
+  assert.equal(laundry.tiers[1].weeklyIncome, 520);
+  assert.equal(laundry.tiers[2].weeklyIncome, 680);
+  assert.equal(noodle.tiers[0].weeklyIncome, 320);
+  assert.equal(noodle.tiers[1].weeklyIncome, 600);
+  assert.equal(noodle.tiers[2].weeklyIncome, 780);
+
+  // 3. Deterministic actor pose resolver (sleep/night_owl/day/talk/happy/stressed/walk/paused)
+  const dayTenant = { id: 'p_day', shift: 'morning', traits: ['tidy'], mood: 65 };
+  const nightOwl = { id: 'p_owl', shift: 'morning', traits: ['night_owl'], mood: 65 };
+  const nightWorker = { id: 'p_nw', shift: 'night', traits: [], mood: 65 };
+
+  assert.equal(shouldPersonSleepAtNight(dayTenant, { timeOfDay: 'night', isWorking: false }), true);
+  assert.equal(shouldPersonSleepAtNight(dayTenant, { timeOfDay: 'morning', isWorking: false }), false);
+  assert.equal(shouldPersonSleepAtNight(nightOwl, { timeOfDay: 'night', isWorking: false }), false);
+  assert.equal(shouldPersonSleepAtNight(nightWorker, { timeOfDay: 'night', isWorking: false }), false);
+
+  const sleepPose = resolveActorAnimPose(dayTenant, { timeOfDay: 'night', isWorking: false, isMoving: false });
+  assert.equal(sleepPose.pose, 'sleep');
+  assert.equal(sleepPose.showSleepKit, true);
+
+  const talkPose = resolveActorAnimPose(dayTenant, { timeOfDay: 'morning', isTalking: true });
+  assert.equal(talkPose.pose, 'talk');
+
+  const happyPose = resolveActorAnimPose({ ...dayTenant, mood: 85 }, { timeOfDay: 'morning', isMoving: false });
+  assert.equal(happyPose.pose, 'happy');
+
+  const stressPose = resolveActorAnimPose({ ...dayTenant, mood: 22 }, { timeOfDay: 'morning', isPaused: false });
+  assert.equal(stressPose.pose, 'stressed');
+  assert.equal(stressPose.showStressFx, true);
+
+  const boomStress = resolveActorAnimPose(dayTenant, { timeOfDay: 'morning', isServerBoom: true, isPaused: false });
+  assert.equal(boomStress.pose, 'stressed');
+
+  const walkPose = resolveActorAnimPose(dayTenant, { timeOfDay: 'morning', isMoving: true, isPaused: false });
+  assert.equal(walkPose.pose, 'walk');
+
+  const pausedPose = resolveActorAnimPose(dayTenant, { timeOfDay: 'morning', isMoving: true, isPaused: true });
+  assert.equal(pausedPose.pose, 'idle');
+
+  // 4. Speed pacing & Node-safe animation prefs (zero RNG mutation)
+  assert.equal(computeSpeedAnimScale(1), 1);
+  assert.ok(computeSpeedAnimScale(2) < 1 && computeSpeedAnimScale(2) > 0.7);
+  assert.equal(ANIM_PREFS_KEY, 'nlfh_anim_prefs_v1');
+  assert.equal(typeof loadAnimPrefs().enabled, 'boolean');
+  assert.deepEqual(saveAnimPrefs({ enabled: false }), { enabled: false });
+
+  // 5. sw.js precaches ./src/anim.js and never caches version.json
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.13';"));
 });

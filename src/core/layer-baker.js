@@ -158,6 +158,8 @@ export function createLayerBaker(svgRoot, opts = {}) {
     domAfter: 0,
     lastBakeMs: 0,
     cacheSize: 0,
+    bakeCount: 0,
+    cacheHits: 0,
     dpr: 1,
     bakeBox: null,
   };
@@ -273,6 +275,7 @@ export function createLayerBaker(svgRoot, opts = {}) {
       cache.delete(cacheKey);
       cache.set(cacheKey, hit);
       applyPlates(worldEl, hit);
+      stats.cacheHits += 1;
       stats.lastBakeMs = 0;
       return getStats();
     }
@@ -328,6 +331,7 @@ export function createLayerBaker(svgRoot, opts = {}) {
       }
 
       const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      stats.bakeCount += 1;
       const entry = {
         l2l3Url: resBack.url,
         l2l3IsObj: resBack.isObjectUrl,

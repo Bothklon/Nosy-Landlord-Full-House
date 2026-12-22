@@ -1,34 +1,52 @@
 /* Core Papercut Motion & Animation Primitives (Generic, transform/opacity only, Zero blur/filter) */
 
-/* Character idle/mood motion: origin (0,0) = feet center so props never skew pivot */
+/* Character idle/mood/living poses: origin (0,0) = feet center so props never skew pivot */
 .who {
   transform-origin: 0 0;
-  animation: sway calc(2.5s + var(--vary, 0s)) cubic-bezier(0.37, 0, 0.63, 1) var(--delay, 0s) infinite;
+  animation: sway calc((2.6s + var(--vary, 0s)) * var(--anim-speed-scale, 1)) cubic-bezier(0.37, 0, 0.63, 1) var(--delay, 0s) infinite;
 }
 
 .who.bounce,
-.bounce .who {
-  animation: bounce calc(1s + var(--vary, 0s) / 3) cubic-bezier(0.34, 1.56, 0.64, 1) var(--delay, 0s) infinite;
+.bounce .who,
+.paper-actor[data-pose="happy"] .who {
+  animation: happyHop calc((3.2s + var(--vary, 0s)) * var(--anim-speed-scale, 1)) ease-in-out var(--delay, 0s) infinite;
 }
 
 .who.annoyed,
-.annoyed .who {
-  animation: shiver 1.55s ease-in-out var(--delay, 0s) infinite;
+.annoyed .who,
+.paper-actor[data-pose="stressed"] .who {
+  animation: shiver calc(1.55s * var(--anim-speed-scale, 1)) ease-in-out var(--delay, 0s) infinite;
 }
 
 .who.quiet,
-.quiet .who {
-  animation: doze 4s cubic-bezier(0.45, 0, 0.55, 1) var(--delay, 0s) infinite;
+.quiet .who,
+.paper-actor[data-pose="sleep"] .who {
+  animation: sleepBreathe calc(3.8s * var(--anim-speed-scale, 1)) ease-in-out var(--delay, 0s) infinite;
+}
+
+.paper-actor[data-pose="talk"] .who {
+  animation: talkBob calc(0.68s * var(--anim-speed-scale, 1)) steps(2, end) infinite;
+}
+
+.paper-actor[data-pose="walk"] .who {
+  animation: walkTilt calc(0.56s * var(--anim-speed-scale, 1)) ease-in-out infinite;
 }
 
 @keyframes sway {
-  0%, 100% { transform: rotate(-2.5deg) scaleY(1); }
-  50% { transform: rotate(2.5deg) scaleY(0.97); }
+  0%, 100% { transform: rotate(-2.2deg) scaleY(1); }
+  50% { transform: rotate(2.2deg) scaleY(0.975); }
 }
 
 @keyframes bounce {
   0%, 100% { transform: translateY(0) scale(1.04, 0.96); }
   50% { transform: translateY(calc(-4 * var(--u, 2.5px))) scale(0.96, 1.06); }
+}
+
+@keyframes happyHop {
+  0%, 72%, 100% { transform: translateY(0) scale(1, 1); }
+  80% { transform: translateY(calc(-5 * var(--u, 2.5px))) scale(0.97, 1.05); }
+  88% { transform: translateY(0) scale(1.04, 0.96); }
+  94% { transform: translateY(calc(-2.5 * var(--u, 2.5px))) scale(0.99, 1.02); }
 }
 
 @keyframes shiver {
@@ -40,6 +58,73 @@
 @keyframes doze {
   0%, 100% { transform: rotate(0deg) scaleY(1); }
   50% { transform: rotate(3deg) scaleY(0.96); }
+}
+
+@keyframes sleepBreathe {
+  0%, 100% { transform: scaleY(1) translateY(0); }
+  50% { transform: scaleY(0.965) translateY(1.5px); }
+}
+
+@keyframes talkBob {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(calc(-2.2 * var(--u, 2.5px))) rotate(-1.5deg); }
+}
+
+@keyframes walkTilt {
+  0%, 100% { transform: rotate(-2.8deg); }
+  50% { transform: rotate(2.8deg); }
+}
+
+/* Flat SVG floating Z z z for sleeping residents */
+.actor-zzz {
+  animation: zzzFloat calc(3.2s * var(--anim-speed-scale, 1)) ease-in-out infinite;
+  opacity: 0;
+}
+.actor-zzz-1 { animation-delay: -0.6s; }
+.actor-zzz-2 { animation-delay: -1.55s; }
+.actor-zzz-3 { animation-delay: -2.45s; }
+
+@keyframes zzzFloat {
+  0% { transform: translate(0, 6px) scale(0.84); opacity: 0; }
+  22% { opacity: 0.96; }
+  75% { opacity: 0.88; }
+  100% { transform: translate(7px, -16px) scale(1.06); opacity: 0; }
+}
+
+/* Living decorative props in #layer-live-fx (transform/opacity only, zero rebake) */
+.fx-laundry-piece {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: laundrySway calc(3.4s * var(--anim-speed-scale, 1)) ease-in-out var(--laundry-d, 0s) infinite;
+}
+
+#world[data-season="rainy"] .fx-laundry-piece {
+  animation-duration: calc(1.7s * var(--anim-speed-scale, 1));
+}
+
+@keyframes laundrySway {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(5deg); }
+}
+
+.fx-lucky-cat-paw {
+  transform-box: fill-box;
+  transform-origin: 50% 85%;
+  animation: luckyCatWave calc(2.4s * var(--anim-speed-scale, 1)) ease-in-out infinite;
+}
+
+@keyframes luckyCatWave {
+  0%, 100% { transform: rotate(-8deg); }
+  50% { transform: rotate(10deg); }
+}
+
+.fx-neon-bulb {
+  animation: neonBulbStep calc(1.8s * var(--anim-speed-scale, 1)) steps(2, end) var(--bulb-d, 0s) infinite;
+}
+
+@keyframes neonBulbStep {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.28; }
 }
 
 /* Steam / smoke wisps */
@@ -85,14 +170,25 @@
   to { transform: translateX(var(--go, 1200px)); }
 }
 
-/* Pause all decorative/actor SVG animations while panning/zooming or when a modal dialog is open */
+/* Pause all decorative/actor SVG animations while panning/zooming, hidden tab, anim-off, or modal open */
 #stage.moving *,
+#stage.is-hidden *,
+#stage.anim-off *,
 #app:has(~ dialog[open]) #stage * {
   animation-play-state: paused !important;
 }
 
+#stage.anim-off .actor-zzz,
+#stage.anim-off .actor-stress-fx {
+  opacity: 0.85;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .who,
+  .actor-zzz,
+  .fx-laundry-piece,
+  .fx-lucky-cat-paw,
+  .fx-neon-bulb,
   .waft,
   .neon,
   .zz,

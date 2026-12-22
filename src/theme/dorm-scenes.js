@@ -407,7 +407,7 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
   addCone(bX - 102, 1);
   addCone(bRight + 22, -1);
 
-  // 2. Animated steam wisps (.waft) for F1 coin_laundry and vending_noodle
+  // 2. Animated steam wisps (.waft) for F1 coin_laundry, vending_noodle, and cafe
   const f1 = (state?.floors || []).find((fl) => fl.floor === 1);
   const f1Y = floorTopY(state, 1);
   if (f1 && Array.isArray(f1.amenities)) {
@@ -418,8 +418,89 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
         fx.appendChild(smoke(ax + 36, f1Y + 44, 2, '#FFFDF7'));
       } else if (aId === 'vending_noodle') {
         fx.appendChild(smoke(ax + 82, f1Y + 52, 2, '#FFF6E6'));
+      } else if (aId === 'cafe') {
+        fx.appendChild(smoke(ax + 68, f1Y + 48, 2, '#FFF8EB'));
       }
     });
+  }
+
+  // 2b. Living rooftop props in #layer-live-fx (zero rebake delta):
+  // - Hanging clothes on rooftop drying_deck (sways gently; faster in rainy season)
+  const rItems = Array.isArray(state?.communal?.R) ? state.communal.R : [];
+  const deckY = bTop - 16;
+  for (const item of rItems) {
+    if (!item || item.id !== 'drying_deck') continue;
+    const slots = Math.max(1, item.slots || 2);
+    const ix = slotLeftX(item.startSlot || 0) + 4;
+    const iw = slots * 148 - 8;
+    const laundryG = el('g', {
+      class: 'fx-laundry-group',
+      transform: `translate(${ix} ${deckY - 56})`,
+      'pointer-events': 'none',
+    });
+    const clothColors = [P.mustard, P.paperWhite, P.coral, P.tealSoft, P.peach, P.leafLight];
+    for (let cx = 24, idx = 0; cx < iw - 28; cx += 24, idx += 1) {
+      const piece = el('g', {
+        class: 'fx-laundry-piece',
+        style: `--laundry-d:${(-0.35 * (idx % 5)).toFixed(2)}s`,
+      });
+      piece.appendChild(paperShape(RR(cx, 17, 15, 16, 2), clothColors[idx % clothColors.length], { shadow: 1 }));
+      laundryG.appendChild(piece);
+    }
+    fx.appendChild(laundryG);
+  }
+
+  // - Beckoning paw for Giant Lucky Cat (body stays razor-sharp in Baked L5)
+  const pp = state?.prestigeProps || {};
+  const baseRoofY = bTop - 16;
+  const signWRef = Math.min(260, bounds.buildingW - 180);
+  const signXRef = bX + (bounds.buildingW - signWRef) / 2;
+  if (pp.luckyCat) {
+    const catX = signXRef + signWRef + 24;
+    const catY = baseRoofY;
+    const pawG = el('g', {
+      class: 'fx-lucky-cat-paw',
+      'data-prop-fx': 'luckyCatPaw',
+      'pointer-events': 'none',
+    });
+    pawG.appendChild(paperShape(RR(catX + 10, catY - 38, 8, 16, 4), '#FFFDF7', { shadow: 1 }));
+    fx.appendChild(pawG);
+  }
+
+  // - Stepped opacity-only chase bulbs around customSign (120k neon signboard, zero blur/filter)
+  if (pp.customSign) {
+    const neonW = Math.min(296, bounds.buildingW - 180);
+    const neonX = bX + (bounds.buildingW - neonW) / 2;
+    const neonY = bTop - 102;
+    const neonH = 38;
+    const bulbsG = el('g', {
+      class: 'fx-neon-bulbs',
+      'data-prop-fx': 'customSignBulbs',
+      'pointer-events': 'none',
+    });
+    const bulbCount = Math.max(6, Math.floor(neonW / 32));
+    for (let i = 0; i < bulbCount; i += 1) {
+      const bx = Math.round(neonX + 12 + (i * (neonW - 24)) / Math.max(1, bulbCount - 1));
+      const dTop = (-0.25 * (i % 4)).toFixed(2);
+      const dBot = (-0.25 * ((i + 2) % 4)).toFixed(2);
+      bulbsG.appendChild(el('circle', {
+        class: 'fx-neon-bulb',
+        cx: bx,
+        cy: neonY + 3,
+        r: 2.3,
+        fill: '#FFE594',
+        style: `--bulb-d:${dTop}s`,
+      }));
+      bulbsG.appendChild(el('circle', {
+        class: 'fx-neon-bulb',
+        cx: bx,
+        cy: neonY + neonH - 3,
+        r: 2.3,
+        fill: '#FFE594',
+        style: `--bulb-d:${dBot}s`,
+      }));
+    }
+    fx.appendChild(bulbsG);
   }
 
   // 3. Seasonal Rain Streaks (#fx-rain, toggled via display without rebuilding #world)
@@ -567,8 +648,7 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
     catG.appendChild(paperShape(`M${catX + 11} ${catY - 31}L${catX + 14} ${catY - 41}L${catX + 4} ${catY - 34}Z`, '#FFFDF7', { shadow: 1 }));
     catG.appendChild(f(`M${catX - 10} ${catY - 32}L${catX - 12} ${catY - 38}L${catX - 6} ${catY - 34}Z`, '#F29DA5'));
     catG.appendChild(f(`M${catX + 10} ${catY - 32}L${catX + 12} ${catY - 38}L${catX + 6} ${catY - 34}Z`, '#F29DA5'));
-    // Raised beckoning paw
-    catG.appendChild(paperShape(RR(catX + 10, catY - 38, 8, 16, 4), '#FFFDF7', { shadow: 1 }));
+    // Raised beckoning paw is rendered live in #layer-live-fx (.fx-lucky-cat-paw) so it waves cleanly without rebake
     // Red collar + gold bell + golden koban coin
     catG.appendChild(paperShape(RR(catX - 12, catY - 21, 24, 4, 2), '#D95C66', { shadow: 0 }));
     catG.appendChild(circle(catX, catY - 18, 3.2, '#F2C14E'));
@@ -2122,10 +2202,7 @@ export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotL
       poles.forEach((px) => itemG.appendChild(l(`M${px} 12v38`, P.tealDark, 2.6)));
       itemG.appendChild(l(`M14 16H${iw - 14}`, P.navyDeep, 1.5));
       itemG.appendChild(l(`M14 28H${iw - 14}`, P.navyDeep, 1.3));
-      const clothColors = [P.mustard, P.paperWhite, P.coral, P.tealSoft, P.peach, P.leafLight];
-      for (let cx = 24, idx = 0; cx < iw - 28; cx += 24, idx += 1) {
-        itemG.appendChild(paperShape(RR(cx, 17, 15, 16, 2), clothColors[idx % clothColors.length], { shadow: 1 }));
-      }
+      // Hanging clothes pieces are rendered live in #layer-live-fx (.fx-laundry-piece) for gentle sway without rebake
       itemG.appendChild(paperSign(iw / 2 - 68, -6, 136, 18, `ลานตากผ้า (${slots} ช่อง)`, {
         frameFill: P.tealDark,
         innerFill: P.paperWhite,

@@ -106,6 +106,7 @@ import {
   resolveBgmMood,
   resolveAmbientScene,
 } from './audio-bgm.js';
+import { loadAnimPrefs, saveAnimPrefs, applyAnimPrefsToDom, syncActorAnimVisuals } from './anim.js';
 import { createActorMotion } from './core/actor-motion.js';
 import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
@@ -218,6 +219,7 @@ const timeCtrl = createTimeController({ speed: 1 });
 const visRng = createVisualRng(Date.now());
 const audioSfx = createAudioSfx({ muted: false });
 const initialAudioPrefs = loadAudioPrefs();
+const initialAnimPrefs = loadAnimPrefs();
 const audioBgm = createAudioBgm({ audioSfx, prefs: initialAudioPrefs });
 ensureShadowboxDefs(sceneEl);
 const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
@@ -259,6 +261,33 @@ if (typeof window !== 'undefined') {
       saveAudioPrefs(audioBgm.getPrefs());
       return next;
     },
+  });
+  window.__nlfhAnim = Object.freeze({
+    isEnabled: () => uiState.sceneAnimEnabled !== false,
+    setEnabled: (v) => {
+      uiState.sceneAnimEnabled = Boolean(v);
+      saveAnimPrefs({ enabled: uiState.sceneAnimEnabled });
+      applyAnimPrefsToDom(stageEl, { enabled: uiState.sceneAnimEnabled }, {
+        hidden: document.hidden,
+        speed: timeCtrl.getSnapshot().speed,
+      });
+      return uiState.sceneAnimEnabled;
+    },
+    fastForwardToTod: (targetTod) => {
+      const prevSpeed = timeCtrl.getSnapshot().speed;
+      timeCtrl.setSpeed(8);
+      for (let i = 0; i < 120; i += 1) {
+        if (timeCtrl.getSnapshot().timeOfDay === targetTod) break;
+        timeCtrl.advance(250);
+      }
+      timeCtrl.setSpeed(prevSpeed);
+      return timeCtrl.getSnapshot().timeOfDay;
+    },
+    getDomState: () => ({
+      animOff: stageEl.classList.contains('anim-off'),
+      isHidden: stageEl.classList.contains('is-hidden'),
+      isPaused: stageEl.classList.contains('is-paused'),
+    }),
   });
   window.__nlfhJuice = Object.freeze({
     spawn: (opts) => spawnSceneJuiceFx(worldEl, opts),
@@ -358,6 +387,7 @@ const uiState = {
   soundMuted: false,
   bgmEnabled: initialAudioPrefs.bgmEnabled,
   ambientEnabled: initialAudioPrefs.ambientEnabled,
+  sceneAnimEnabled: initialAnimPrefs.enabled,
   bgmVolume: initialAudioPrefs.bgmVolume,
   ambientVolume: initialAudioPrefs.ambientVolume,
   bgmMoodLabel: 'ซอย 9 ชิล ๆ',
@@ -512,6 +542,10 @@ function renderAll(forceWorld = false) {
   const snap = timeCtrl.getSnapshot();
   stageEl.dataset.tod = snap.timeOfDay;
   stageEl.classList.toggle('is-paused', !timeCtrl.isRunning());
+  applyAnimPrefsToDom(stageEl, { enabled: uiState.sceneAnimEnabled }, {
+    hidden: document.hidden,
+    speed: snap.speed,
+  });
   appEl.classList.toggle('is-title-open', Boolean(uiState.showTitle));
   renderHud(hudEl, state, snap, uiState);
   renderDock(dockEl, state, snap, uiState);
@@ -686,6 +720,18 @@ function handleAction(target) {
     const next = audioBgm.setAmbientVolume(vol);
     uiState.ambientVolume = next;
     saveAudioPrefs(audioBgm.getPrefs());
+    renderAll();
+    return;
+  }
+  if (act === 'toggleSceneAnim') {
+    const next = !(uiState.sceneAnimEnabled !== false);
+    uiState.sceneAnimEnabled = next;
+    saveAnimPrefs({ enabled: next });
+    applyAnimPrefsToDom(stageEl, { enabled: next }, {
+      hidden: document.hidden,
+      speed: timeCtrl.getSnapshot().speed,
+    });
+    showToast(next ? 'เปิดอนิเมชั่นฉากแล้ว' : 'ปิดอนิเมชั่นฉากแล้ว');
     renderAll();
     return;
   }
@@ -1475,7 +1521,7 @@ document.addEventListener('click', (e) => {
   const target = e.target.closest('[data-act]');
   if (!target) return;
   const actName = target.dataset.act;
-  if (!['toggleSound', 'testSound', 'toggleBgm', 'setBgmVolume', 'toggleAmbient', 'setAmbientVolume', 'inspectRoom', 'confirmBuyElevator', 'confirmBuyKeycard'].includes(actName)) {
+  if (!['toggleSound', 'testSound', 'toggleBgm', 'setBgmVolume', 'toggleAmbient', 'setAmbientVolume', 'toggleSceneAnim', 'inspectRoom', 'confirmBuyElevator', 'confirmBuyKeycard'].includes(actName)) {
     audioSfx.play('tap');
   }
   handleAction(target);
@@ -1563,6 +1609,10 @@ stageEl.addEventListener('pointercancel', endPointer);
 
 document.addEventListener('visibilitychange', () => {
   syncPauseFlags();
+  applyAnimPrefsToDom(stageEl, { enabled: uiState.sceneAnimEnabled }, {
+    hidden: document.hidden,
+    speed: timeCtrl.getSnapshot().speed,
+  });
   if (document.hidden) {
     audioBgm.setHidden(true);
     audioSfx.suspend();
@@ -1601,6 +1651,10 @@ function loop(ts) {
     updateTimeBarOnly(snap);
     stageEl.dataset.tod = snap.timeOfDay;
     stageEl.classList.toggle('is-paused', !running);
+    applyAnimPrefsToDom(stageEl, { enabled: uiState.sceneAnimEnabled }, {
+      hidden: document.hidden,
+      speed: snap.speed,
+    });
     if (snap.timeOfDay !== lastLoopTod) {
       lastLoopTod = snap.timeOfDay;
       syncAudioContext();
@@ -1608,14 +1662,29 @@ function loop(ts) {
         timeOfDay: snap.timeOfDay,
         tutorialTarget: getTutorialTargetKey(),
         seasonInfo: getSeasonInfo(state.week, state.mutator),
+        animCtx: {
+          isPaused: !running,
+          activeBanter: banterCtrl.getActiveBanter(),
+          animEnabled: uiState.sceneAnimEnabled !== false,
+        },
       });
     }
-    actorMotion.step(dt, state, { running, speed: snap.speed, timeOfDay: snap.timeOfDay });
+    actorMotion.step(dt, state, {
+      running: running && uiState.sceneAnimEnabled !== false,
+      speed: snap.speed,
+      timeOfDay: snap.timeOfDay,
+    });
     banterCtrl.step(dt, state, {
       running,
       speed: snap.speed,
       timeOfDay: snap.timeOfDay,
       weather: getSeasonInfo(state.week, state.mutator).isRainy ? 'rain' : 'clear',
+    });
+    syncActorAnimVisuals(worldEl, state, {
+      timeOfDay: snap.timeOfDay,
+      isPaused: !running,
+      activeBanter: banterCtrl.getActiveBanter(),
+      animEnabled: uiState.sceneAnimEnabled !== false,
     });
 
     // Bubble TTL (8000ms) & spawn cooldown decrement ONLY while timeCtrl.isRunning() === true

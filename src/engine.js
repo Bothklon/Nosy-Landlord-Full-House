@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.12';
+export const GAME_VERSION = '0.3.13';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -372,13 +372,13 @@ const DEFAULT_DATA = {
       upkeepPerFloorPerExtraSlot: 220,
       progressiveFloorStep: 1150,
       upkeepPerRoom: 700,
-      upkeepPerFurniture: 310,
+      upkeepPerFurniture: 110,
       monthlyRepairBase: 350,
       monthlyRepairPerRoom: 140,
     },
     ROOM_TIERS: {
-      1: { level: 1, width: 1, maxOccupants: 3, buildCost: 3200, baseRent: 1850, label: 'ห้องเดี่ยว Lv.1' },
-      2: { level: 2, width: 2, maxOccupants: 4, buildCost: 5800, upgradeCost: 3800, baseRent: 3300, label: 'ห้องคู่ Lv.2' },
+      1: { level: 1, width: 1, maxOccupants: 3, buildCost: 3200, baseRent: 2300, label: 'ห้องเดี่ยว Lv.1' },
+      2: { level: 2, width: 2, maxOccupants: 4, buildCost: 5800, upgradeCost: 3800, baseRent: 3950, label: 'ห้องคู่ Lv.2' },
       3: { level: 3, width: 3, maxOccupants: 5, buildCost: 9400, upgradeCost: 5600, baseRent: 5100, label: 'ห้องครอบครัว Lv.3' },
     },
     F1_AMENITIES: [],
@@ -541,7 +541,7 @@ export function createInitialState(seedOrOpts = 20261221) {
     hrRngState: hr.getState(),
     seq: 10,
     week: 1,
-    cash: 12000,
+    cash: 18500,
     bribePool: 0,
     monthlyBribeIncome: 0,
     monthlyF1Income: 0,
@@ -5179,7 +5179,7 @@ export function computeMonthlyUpkeep(state) {
     (sum, f) => sum
       + safeNum(cfg.upkeepPerFloor, 820)
       + extraCols * perExtraSlot
-      + Math.max(0, f.floor - 2) * safeNum(cfg.progressiveFloorStep, 1150),
+      + Math.max(0, f.floor - 2) * safeNum(cfg.progressiveFloorStep, 2150),
     0
   );
   const rooms = Object.values(state.rooms || {});
@@ -5197,7 +5197,7 @@ export function computeMonthlyUpkeep(state) {
     }
   }
   const roomUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 700)
-    + furnCount * safeNum(cfg.upkeepPerFurniture, 310)
+    + furnCount * safeNum(cfg.upkeepPerFurniture, 110)
     + hiddenRoommateUpkeep;
   const repairCost = safeNum(cfg.monthlyRepairBase, 350)
     + roomCount * safeNum(cfg.monthlyRepairPerRoom, 140)

@@ -3379,6 +3379,26 @@ export function renderSheet(sheetEl, state, uiState) {
     );
     ambCard.append(ambRow, makeVolRow('setAmbientVolume', uiState.ambientVolume, !ambOn));
 
+    const animOn = uiState.sceneAnimEnabled !== false;
+    const animCard = h('div', { class: 'card-item anim-toggle-card' });
+    const animRow = h('div', { class: 'rule-row' });
+    const animInfo = h('div', {});
+    animInfo.append(
+      hIcon('div', { class: 'card-title' }, 'sparkle', 'อนิเมชั่นฉาก', 16),
+      h('p', { class: 'card-desc' }, animOn ? 'เปิดท่าขยับกระดาษตัด ท่านอนหลับกลางคืน และของตกแต่งมีชีวิต' : 'ปิดอนิเมชั่นฉากอยู่ (ตัวละครและของตกแต่งนิ่ง ประหยัดแบต)')
+    );
+    animRow.append(
+      animInfo,
+      h('button', {
+        type: 'button',
+        id: 'scene-anim-toggle-btn',
+        class: animOn ? 'btn-sage rule-toggle-btn' : 'btn-ghost rule-toggle-btn',
+        'data-act': 'toggleSceneAnim',
+        'aria-pressed': String(animOn),
+      }, animOn ? 'เปิดอยู่' : 'ปิดอยู่')
+    );
+    animCard.appendChild(animRow);
+
     const saveCard = h('div', { class: 'card-item' });
     saveCard.append(
       h('span', { class: 'card-title' }, 'รหัสย้ายเครื่อง (NLFH1.)'),
@@ -3456,6 +3476,7 @@ export function renderSheet(sheetEl, state, uiState) {
       soundCard,
       bgmCard,
       ambCard,
+      animCard,
       saveCard,
       giftCard
     );
