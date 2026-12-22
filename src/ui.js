@@ -30,6 +30,8 @@ import {
   getCommunalCatalog,
   getCommunalZoneSummary,
   getCommunalItemMeta,
+  getStaffCatalog,
+  getMajorEventChoices,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -871,6 +873,35 @@ export function renderSheet(sheetEl, state, uiState) {
     const recordMsgs = list.filter((m) => m.kind === 'note' || m.kind === 'fine');
     titleEl.textContent = 'แชทนิติ (กรุ๊ปหอพัก)';
 
+    // v0.2.9: Prominent Major Multi-Week Event Card at top of Juristic Chat
+    if (state.majorEvent && state.majorEvent.id) {
+      const mev = state.majorEvent;
+      const mCard = h('div', { class: 'card-item major-event-card', 'data-major-event-id': mev.id });
+      const mTop = h('div', { class: 'card-top' });
+      mTop.append(
+        hIcon('span', { class: 'card-title' }, 'warn', `เหตุการณ์ใหญ่: ${mev.title}`, 16),
+        h('span', { class: 'tag shady' }, `สัปดาห์ ${mev.stage || 1}/${mev.maxStages || 2}`)
+      );
+      mCard.append(mTop, h('p', { class: 'card-desc' }, mev.desc || ''));
+      if (mev.pendingChoice) {
+        const choices = getMajorEventChoices(state, mev.id);
+        const mBtns = h('div', { class: 'major-event-actions' });
+        for (const ch of choices) {
+          mBtns.appendChild(h('button', {
+            type: 'button',
+            class: ch.cls || 'btn-ghost',
+            'data-act': 'resolveMajorEvent',
+            'data-choice-id': ch.id,
+            disabled: ch.cost > 0 && state.cash < ch.cost,
+          }, ch.label));
+        }
+        mCard.appendChild(mBtns);
+      } else if (mev.summary) {
+        mCard.appendChild(hIcon('p', { class: 'card-desc note-line' }, 'check', `ผลดำเนินการ: ${mev.summary}`, 14));
+      }
+      body.appendChild(mCard);
+    }
+
     const chatTabs = h('div', { class: 'tab-bar', role: 'tablist', 'aria-label': 'แท็บแชทนิติ' });
     chatTabs.append(
       h('button', {
@@ -930,7 +961,7 @@ export function renderSheet(sheetEl, state, uiState) {
       quest: { label: 'คำขอพิเศษ', icon: 'quest' },
       alumni_visit: { label: 'ศิษย์เก่าแวะเยี่ยม', icon: 'alumni' },
       zone_drama: { label: 'เหตุเฉพาะโซน', icon: 'warn' },
-      legacy_drama: { label: 'ความทรงจำห้อง', icon: 'quest' },
+      legacy_drama: { label: 'ประวัติห้อง', icon: 'quest' },
     };
 
     if (activeChatTab === 'feed') {
@@ -1909,25 +1940,35 @@ export function renderSheet(sheetEl, state, uiState) {
     const floorUpkeepAdd = (cfg.upkeepPerFloor || 820) + extraCols * (cfg.upkeepPerFloorPerExtraSlot || 220) + Math.max(0, nextFloorNum - 2) * (cfg.progressiveFloorStep || 1150);
     const sideUpkeepAdd = state.floors.length * (cfg.upkeepPerFloorPerExtraSlot || 220) + 180;
 
-    const activeBuildTab = modal.tab === 'communal' ? 'communal' : 'structure';
+    const activeBuildTab = modal.tab === 'communal'
+      ? 'communal'
+      : (modal.tab === 'staff' ? 'staff' : 'structure');
     titleEl.textContent = activeBuildTab === 'communal'
       ? 'ส่วนกลาง B1/F1/R'
-      : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`;
+      : (activeBuildTab === 'staff'
+        ? 'พนักงานหอ & รีวิว'
+        : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`);
 
-    const bTabBar = h('div', { class: 'tab-bar' });
+    const bTabBar = h('div', { class: 'tab-bar building-tab-bar' });
     bTabBar.append(
       h('button', {
         type: 'button',
         class: activeBuildTab === 'structure' ? 'btn-primary' : 'btn-ghost',
         'data-act': 'switchBuildingTab',
         'data-tab': 'structure',
-      }, 'โครงสร้าง & กฎหอ'),
+      }, 'โครงสร้าง & กฎ'),
       h('button', {
         type: 'button',
         class: activeBuildTab === 'communal' ? 'btn-primary' : 'btn-ghost',
         'data-act': 'switchBuildingTab',
         'data-tab': 'communal',
-      }, 'ส่วนกลาง (B1/F1/R)')
+      }, 'ส่วนกลาง B1/F1/R'),
+      h('button', {
+        type: 'button',
+        class: activeBuildTab === 'staff' ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'switchBuildingTab',
+        'data-tab': 'staff',
+      }, 'พนักงานหอ')
     );
     body.appendChild(bTabBar);
 
@@ -2044,6 +2085,84 @@ export function renderSheet(sheetEl, state, uiState) {
           disabled: !canBuild,
         }, !ul.unlocked ? 'ยังไม่ปลดล็อก' : (hasSpace ? `ติดตั้ง (${needSlots} ช่อง · ${item.cost.toLocaleString()} บาท)` : 'ช่องเต็มแล้ว')));
         body.appendChild(cCard);
+      }
+    } else if (activeBuildTab === 'staff') {
+      // v0.2.9: Map Rating Review Management Card
+      const ratingVal = Number(state.mapRating ?? 4.2);
+      const ratingCard = h('div', { class: 'card-item rating-card' });
+      const rTop = h('div', { class: 'card-top' });
+      rTop.append(
+        hIcon('span', { class: 'card-title' }, 'star', 'รีวิวแอปแผนที่หอพัก', 16),
+        h('span', { class: ratingVal >= 4.0 ? 'tag' : 'tag shady' }, `${ratingVal.toFixed(2)} / 5.0 ดาว`)
+      );
+      const rHint = ratingVal >= 4.5
+        ? 'เรตติ้งรีวิวดีเยี่ยม ช่วยดึงผู้สมัครเช่าใหม่เข้ามาเพิ่มขึ้น'
+        : (ratingVal < 3.0
+          ? 'เรตติ้งรีวิวต่ำ ผู้สมัครใหม่ลดลง ควรเร่งกู้ชื่อเสียงหอพัก'
+          : 'เรตติ้งรีวิวระดับกลาง สามารถกู้ชื่อเสียงเพิ่มเพื่อดึงใบสมัครใหม่');
+      ratingCard.append(rTop, h('p', { class: 'card-desc' }, rHint));
+      if (ratingVal < 4.5) {
+        const rActions = h('div', { class: 'major-event-actions' });
+        rActions.append(
+          h('button', {
+            type: 'button',
+            class: 'btn-primary',
+            'data-act': 'manageMapReview',
+            'data-mode': 'boost',
+            disabled: state.cash < 1200,
+          }, 'จ้างหน้าม้าปั่น 5 ดาว (1,200 · เรตติ้ง +0.4, เพจแฉ +4%)'),
+          h('button', {
+            type: 'button',
+            class: 'btn-sage',
+            'data-act': 'manageMapReview',
+            'data-mode': 'apologize',
+            disabled: state.cash < 2000,
+          }, 'ทักขอโทษ+คืนมัดจำ (2,000 · เรตติ้ง +0.3, เพจแฉ -2%)')
+        );
+        ratingCard.appendChild(rActions);
+      }
+      body.appendChild(ratingCard);
+
+      // v0.2.9: 3 Building Staff Positions (Money Sink)
+      const staffList = getStaffCatalog();
+      const totalWeeklyPay = staffList.reduce((sum, st) => sum + (state.staff?.[st.id] ? (st.weeklySalary || 0) : 0), 0);
+      const paySummary = h('div', { class: 'card-item' });
+      paySummary.append(
+        h('span', { class: 'card-title' }, 'พนักงานประจำหอพัก (3 ตำแหน่ง)'),
+        h('p', { class: 'card-desc' }, `ค่าจ้างรายสัปดาห์รวมตอนนี้: ${totalWeeklyPay.toLocaleString()} บาท/สัปดาห์ (หักอัตโนมัติทุกสัปดาห์)`)
+      );
+      body.appendChild(paySummary);
+
+      for (const st of staffList) {
+        const hired = Boolean(state.staff?.[st.id]);
+        const sCard = h('div', { class: 'card-item staff-card' });
+        const sTop = h('div', { class: 'card-top' });
+        sTop.append(
+          h('span', { class: 'card-title' }, st.name),
+          h('span', { class: hired ? 'tag tag-juristic' : 'tag' }, hired ? 'ประจำการแล้ว' : 'ยังไม่จ้าง')
+        );
+        sCard.append(
+          sTop,
+          h('p', { class: 'card-desc' }, st.desc),
+          h('p', { class: 'communal-stat-line' }, `ค่าจ้างแรกเข้า ${st.hireCost.toLocaleString()} บาท · เงินเดือน ${st.weeklySalary.toLocaleString()} บาท/สัปดาห์`)
+        );
+        if (hired) {
+          sCard.appendChild(h('button', {
+            type: 'button',
+            class: 'btn-ghost staff-action-btn',
+            'data-act': 'fireStaff',
+            'data-role': st.id,
+          }, `เลิกจ้าง ${st.name}`));
+        } else {
+          sCard.appendChild(h('button', {
+            type: 'button',
+            class: 'btn-sage staff-action-btn',
+            'data-act': 'hireStaff',
+            'data-role': st.id,
+            disabled: state.cash < st.hireCost,
+          }, `จ้าง ${st.name} (${st.hireCost.toLocaleString()} บาท)`));
+        }
+        body.appendChild(sCard);
       }
     } else {
     // Dorm Identity + Soi 9 Market Trend + Current Season Banner

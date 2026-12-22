@@ -32,6 +32,10 @@ import {
   markChatNoticesRead,
   resolveRentDeferChat,
   replyJuristicChat,
+  resolveMajorEvent,
+  hireStaff,
+  fireStaff,
+  manageMapReview,
   acceptTenantQuest,
   declineTenantQuest,
   hostBigEvent,
@@ -426,6 +430,43 @@ function handleAction(target) {
     audioSfx.play((replyAct === 'voucher' || replyAct === 'investigate') ? 'coin' : 'click', { force: true });
     const statusLabel = res.threadStatus === 'resolved' ? 'เคลียร์แล้ว' : 'ตึงต่อ';
     commit(res.state, `ลูกบ้านตอบกลับ (${res.tenantBubble?.badge || 'ตอบกลับ'} · ${statusLabel})`);
+    return;
+  }
+  if (act === 'resolveMajorEvent') {
+    const res = resolveMajorEvent(state, target.dataset.choiceId);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอสำหรับทางเลือกนี้');
+      return showToast('ไม่สามารถดำเนินการเหตุการณ์ใหญ่ได้');
+    }
+    audioSfx.play('coin', { force: true });
+    commit(res.state, res.summary || 'จัดการเหตุการณ์ใหญ่เรียบร้อย');
+    return;
+  }
+  if (act === 'hireStaff') {
+    const res = hireStaff(state, target.dataset.role);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอจ่ายค่าจ้างแรกเข้า');
+      return showToast('ไม่สามารถจ้างพนักงานตำแหน่งนี้ได้');
+    }
+    audioSfx.play('build', { force: true });
+    commit(res.state, `จ้าง ${res.staff?.name || 'พนักงาน'} เข้าประจำหอเรียบร้อย!`);
+    return;
+  }
+  if (act === 'fireStaff') {
+    const res = fireStaff(state, target.dataset.role);
+    if (!res.ok) return showToast('ไม่พบพนักงานตำแหน่งนี้');
+    audioSfx.play('click', { force: true });
+    commit(res.state, `เลิกจ้าง ${res.staff?.name || 'พนักงาน'} เรียบร้อย`);
+    return;
+  }
+  if (act === 'manageMapReview') {
+    const res = manageMapReview(state, target.dataset.mode);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอจัดการรีวิวแผนที่');
+      return showToast('ไม่สามารถจัดการรีวิวได้');
+    }
+    audioSfx.play('coin', { force: true });
+    commit(res.state, `อัปเดตเรตติ้งรีวิวแผนที่เป็น ${res.mapRating.toFixed(2)} ดาว`);
     return;
   }
   if (act === 'openMoveSelect') {

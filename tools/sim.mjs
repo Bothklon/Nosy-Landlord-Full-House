@@ -30,6 +30,9 @@ import {
   resolveAnnualAward,
   resolveRentDeferChat,
   replyJuristicChat,
+  resolveMajorEvent,
+  hireStaff,
+  manageMapReview,
   acceptTenantQuest,
   hostBigEvent,
   getMilestonesStatus,
@@ -68,6 +71,10 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let zoneDramaCount = 0;
   let legacyDramaCount = 0;
   let chatInvestigateCount = 0;
+  let majorEventsTriggered = 0;
+  let staffHired = 0;
+  let molesCaught = 0;
+  let mapRatingSum = 0;
 
   function hasFamilyCycle(stateObj, famResult) {
     const persons = stateObj.persons || {};
@@ -128,7 +135,40 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         if (res.ok) s = res.state;
       }
 
-      // Reply to pending rent_defer, quest, and interactive juristic chats
+      // Resolve v0.2.9 Major Multi-Week Event if pendingChoice
+      if (s.majorEvent && s.majorEvent.pendingChoice) {
+        const eid = s.majorEvent.id;
+        let pickChoice = 'skip';
+        if (eid === 'flood_soi9') {
+          const pumpCost = s.staff?.tech ? 1200 : 2500;
+          pickChoice = s.cash >= pumpCost ? 'pump' : 'evacuate';
+        } else if (eid === 'youtuber_raid') {
+          pickChoice = s.heat < 30 ? 'welcome' : (s.cash >= 5000 ? 'hush' : 'decline');
+        } else if (eid === 'rooftop_festival') {
+          pickChoice = s.cash >= 8000 ? 'grand' : (s.cash >= 2500 ? 'budget' : 'skip');
+        } else if (eid === 'rival_dorm') {
+          pickChoice = s.cash >= 4000 ? (botRng.chance(0.5) ? 'promo' : 'spy') : 'discount';
+        }
+        const mRes = resolveMajorEvent(s, pickChoice);
+        if (mRes.ok) s = mRes.state;
+      }
+
+      // Hire building staff when cash is healthy (Money Sink)
+      if (s.cash >= 16000 && botRng.chance(0.15)) {
+        const nextRole = ['guard', 'maid', 'tech'].find((role) => !s.staff?.[role]);
+        if (nextRole) {
+          const hRes = hireStaff(s, nextRole);
+          if (hRes.ok) s = hRes.state;
+        }
+      }
+
+      // Manage map rating if it dips below 3.8
+      if ((s.mapRating || 4.2) < 3.8 && s.cash >= 6000 && botRng.chance(0.25)) {
+        const mrRes = manageMapReview(s, botRng.chance(0.6) ? 'apologize' : 'boost');
+        if (mrRes.ok) s = mrRes.state;
+      }
+
+      // Reply to pending rent_defer, quest, mole clues, and interactive juristic chats
       for (const chat of s.chats || []) {
         if (chat.kind === 'rent_defer' && chat.actionState === 'pending') {
           const rRes = resolveRentDeferChat(s, chat.id, botRng.chance(0.6) ? 'defer' : 'fine');
@@ -138,6 +178,11 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         if (chat.kind === 'quest' && chat.actionState === 'pending') {
           const qRes = acceptTenantQuest(s, chat.id);
           if (qRes.ok) s = qRes.state;
+          break;
+        }
+        if (chat.meta?.moleClue && chat.threadStatus !== 'resolved' && s.cash >= 150) {
+          const mChatRes = replyJuristicChat(s, chat.id, 'investigate');
+          if (mChatRes.ok) s = mChatRes.state;
           break;
         }
         if (['zone_drama', 'legacy_drama', 'complaint'].includes(chat.kind) && chat.threadStatus !== 'resolved' && (chat.replyTurns || 0) < 3) {
@@ -357,10 +402,15 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     zoneDramaCount += s.stats.zoneDramaCount || 0;
     legacyDramaCount += s.stats.legacyDramaCount || 0;
     chatInvestigateCount += s.stats.chatInvestigateCount || 0;
+    majorEventsTriggered += s.stats.majorEventsTriggered || 0;
+    staffHired += s.stats.staffHired || 0;
+    molesCaught += s.stats.molesCaught || 0;
+    mapRatingSum += (s.mapRating ?? 4.2);
     maxHeatSum += peakHeat;
   }
 
   const monthsPerRun = Math.max(1, weeksPerRun / 4);
+  const avgMapRating = Number((mapRatingSum / runs).toFixed(2));
   console.log(`\n=== ${label} (${runs} runs × ${weeksPerRun} weeks / ${Math.round(weeksPerRun / 4)} in-game years) ===`);
   console.log(`NaN Rate:        ${((nanRuns / runs) * 100).toFixed(2)}% (${nanRuns}/${runs})`);
   console.log(`Softlock Rate:   ${((softlockRuns / runs) * 100).toFixed(2)}% (${softlockRuns}/${runs})`);
@@ -371,8 +421,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   console.log(`Age 20 / 70:     age20 stay=${totalAge20Stay} / rent_local=${totalAge20Rent} / queued=${totalAge20Queued} / move_out=${totalAge20Out} | passedAway(70)=${totalPassed70}`);
   console.log(`Elevators/Trees: elevatorsBuilt=${elevatorsBuilt} | communalBuilt=${communalBuilt}${weeksPerRun >= 240 ? ` | familyTrees=${totalFamilyTrees} | familyCycles=${familyCycleRuns}` : ''}`);
   console.log(`v0.2.8 Events:   zoneDramaCount=${zoneDramaCount} | legacyDramaCount=${legacyDramaCount} | chatInvestigateCount=${chatInvestigateCount}`);
+  console.log(`v0.2.9 Systems:  majorEventsTriggered=${majorEventsTriggered} | staffHired=${staffHired} | molesCaught=${molesCaught} | avgMapRating=${avgMapRating.toFixed(2)}`);
 
-  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount };
+  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount, majorEventsTriggered, staffHired, molesCaught, avgMapRating };
 }
 
 const s60 = runSuite('Standard Suite (60 Weeks)', 500, 60, 10000);

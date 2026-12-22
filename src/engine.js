@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.8';
+export const GAME_VERSION = '0.2.9';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 
@@ -417,6 +417,17 @@ export function createInitialState(seed = 20261221) {
     ratingPenaltyWeeks: 0,
     zoneDramaCooldown: 0,
     legacyEventCooldown: 0,
+    majorEvent: null,
+    majorEventCooldown: 0,
+    viralWeeks: 0,
+    rentDiscountWeeks: 0,
+    staff: {
+      guard: false,
+      maid: false,
+      tech: false,
+    },
+    mapRating: 4.2,
+    moleRoomId: null,
     buildingWidth: baseW,
     dormRules: {
       allowPets: false,
@@ -473,6 +484,9 @@ export function createInitialState(seed = 20261221) {
       zoneDramaCount: 0,
       legacyDramaCount: 0,
       chatInvestigateCount: 0,
+      majorEventsTriggered: 0,
+      staffHired: 0,
+      molesCaught: 0,
     },
   };
 }
@@ -1671,6 +1685,9 @@ function ensureApplicantsForVacancy(state) {
     const hasLv3Noodle = f1.amenities.some((aId, i) => aId === 'vending_noodle' && safeNum(f1.amenityLevels?.[i], 1) >= 3);
     if (hasLv3Noodle) baseDesired = Math.min(5, baseDesired + 1);
   }
+  const mapRating = clamp(safeNum(state.mapRating, 4.2), 1.0, 5.0);
+  if (mapRating >= 4.5) baseDesired = Math.min(5, baseDesired + 1);
+  else if (mapRating < 3.0) baseDesired = Math.max(1, baseDesired - 1);
 
   const desired = safeNum(state.ratingPenaltyWeeks, 0) > 0 ? Math.max(1, baseDesired - 2) : baseDesired;
   while (state.applicants.length < desired) {
@@ -1990,7 +2007,9 @@ export function getRoomRent(state, roomId, chemSummary = null) {
     const keycardPct = fl?.hasKeycard ? 0.05 : 0;
     const legacyPct = room.legacy === 'blessed' ? 0.08 : 0;
     const trendPct = state.marketTrend?.id === 'transit_boom' ? 0.06 : 0;
-    rent *= rentMod * (1 + chemBonusPct + keycardPct + legacyPct + trendPct);
+    const viralPct = safeNum(state.viralWeeks, 0) > 0 ? 0.20 : 0;
+    const discountPct = safeNum(state.rentDiscountWeeks, 0) > 0 ? -0.15 : 0;
+    rent *= rentMod * Math.max(0.5, 1 + chemBonusPct + keycardPct + legacyPct + trendPct + viralPct + discountPct);
   }
   return Math.round(rent);
 }
@@ -2048,11 +2067,16 @@ function vacateHousehold(state, hhId, reason, summaryText, opts = {}) {
     };
   }
 
+  const unhappyExit = members.some((p) => safeNum(p.mood, 50) < 35);
   for (const pid of [...hh.memberIds]) {
     const p = state.persons[pid];
     if (p && p.status === 'active') {
       archivePerson(state, p, reason, lastFloor, summaryText);
     }
+  }
+  if (unhappyExit && reason !== 'passed') {
+    state.mapRating = Math.round(clamp(safeNum(state.mapRating, 4.2) - 0.25, 1.0, 5.0) * 100) / 100;
+    pushLog(state, `ลูกบ้านย้ายออกด้วยความไม่พอใจ กดรีวิว 1 ดาวบนแอปแผนที่ (เรตติ้งเหลือ ${state.mapRating.toFixed(2)})`, 'event');
   }
   if (room) {
     if (reason === 'arrested' || reason === 'crisis' || safeNum(room.wearScore, 0) >= 12) {
@@ -3346,7 +3370,30 @@ export function replyJuristicChat(state, chatId, action) {
     next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - CHAT_INVESTIGATE_COST));
     if (!next.stats || typeof next.stats !== 'object') next.stats = {};
     next.stats.chatInvestigateCount = safeNum(next.stats.chatInvestigateCount, 0) + 1;
-    if (isShady) {
+    const hasMaid = Boolean(next.staff?.maid);
+    const linkedRooms = [targetRoomId, msg.sourceRoomId, msg.roomId, msg.meta?.moleRoomId].filter(Boolean);
+    const caughtMole = Boolean(next.moleRoomId && linkedRooms.includes(next.moleRoomId));
+    if (caughtMole) {
+      next.moleRoomId = null;
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 8, 0, 100);
+      for (const p of Object.values(next.persons || {})) {
+        if (p && p.status === 'active') {
+          p.mood = clamp(safeNum(p.mood, 50) + 3, 0, 100);
+        }
+      }
+      for (const m of targetMembers) {
+        if (m.secretTrait && !m.hiddenRevealed) {
+          m.hiddenRevealed = true;
+          next.stats.shadyReveals = safeNum(next.stats.shadyReveals, 0) + 1;
+        }
+      }
+      next.stats.molesCaught = safeNum(next.stats.molesCaught, 0) + 1;
+      nextStatus = 'resolved';
+      tenantBadge = 'จับหนอนบ่อนไส้ได้แล้ว';
+      tenantTone = 'scrutiny';
+      tenantText = 'จับหนอนบ่อนไส้ได้คาหนังคาเขาแล้ว นิติเคลียร์หลักฐานและตักเตือนเด็ดขาด ทั้งตึกโล่งอกขึ้นเยอะ';
+      effectNote = `จ่าย ${CHAT_INVESTIGATE_COST} บาท · จับหนอนบ่อนไส้สำเร็จ! เพจแฉ -8%, อารมณ์ +3 ทั้งตึก`;
+    } else if (isShady) {
       let newlyRevealed = 0;
       for (const m of targetMembers) {
         if (m.secretTrait && !m.hiddenRevealed) {
@@ -3357,22 +3404,24 @@ export function replyJuristicChat(state, chatId, action) {
       if (newlyRevealed > 0) {
         next.stats.shadyReveals = safeNum(next.stats.shadyReveals, 0) + newlyRevealed;
       }
+      const heatDrop = hasMaid ? 3 : 2;
       next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 3, 0, 100);
-      next.heat = clamp(safeNum(next.heat, 0) - 2, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) - heatDrop, 0, 100);
       nextStatus = 'resolved';
       tenantBadge = 'จับมือปล่อยข่าวได้';
       tenantTone = 'scrutiny';
       tenantText = 'เจอหลักฐานคาตาแล้ว ที่แท้แอบทำเรื่องลับหลังห้องนี้เอง นิติสั่งยุติและเก็บกวาดเรื่องเรียบร้อย';
-      effectNote = `จ่าย ${CHAT_INVESTIGATE_COST} บาท · เปิดโปงพิรุธลับ, เพจแฉ -3%, เพ่งเล็ง -2%`;
+      effectNote = `จ่าย ${CHAT_INVESTIGATE_COST} บาท · เปิดโปงพิรุธลับ, เพจแฉ -3%, เพ่งเล็ง -${heatDrop}%${hasMaid ? ' (ป้าแม่บ้านช่วยชี้เป้า)' : ''}`;
     } else {
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      const riskDrop = hasMaid ? 3 : 2;
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - riskDrop, 0, 100);
       for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) - 2, 0, 100);
-      if (hVal % 2 === 0) {
+      if (hasMaid || hVal % 2 === 0) {
         nextStatus = 'resolved';
         tenantBadge = 'เคลียร์ข่าวลือ';
         tenantTone = 'accept';
         tenantText = 'เช็กกล้องแล้วไม่พบพิรุธ เป็นแค่เรื่องเข้าใจผิดกันเอง ฝั่งห้องต้นเรื่องฝากบอกว่ารอบหน้าอย่าเพิ่งด่วนสงสัย';
-        effectNote = `จ่าย ${CHAT_INVESTIGATE_COST} บาท · เพจแฉ -2%, อารมณ์ห้องต้นเรื่อง -2`;
+        effectNote = `จ่าย ${CHAT_INVESTIGATE_COST} บาท · เพจแฉ -${riskDrop}%, อารมณ์ห้องต้นเรื่อง -2${hasMaid ? ' (ป้าแม่บ้านช่วยยืนยัน)' : ''}`;
       } else {
         nextStatus = 'tense';
         tenantBadge = 'ไม่พอใจที่ถูกสงสัย';
@@ -3467,6 +3516,262 @@ export function replyJuristicChat(state, chatId, action) {
     tenantBubble,
     witnessBubble,
   };
+}
+
+const DEFAULT_BUILDING_STAFF = [
+  {
+    id: 'guard',
+    name: 'ลุงยามกะดึก',
+    hireCost: 6000,
+    weeklySalary: 450,
+    desc: 'เฝ้าหน้าหอทั้งคืน ลดสายตาเพ่งเล็งรายสัปดาห์ และปรามพวกเบิ้ลเครื่องหรือคนแปลกหน้า',
+    quitMsg: 'เงินหอไม่พอจ่ายเงินเดือน ลุงยามกะดึกขอลาออกไปเฝ้าซอยอื่นก่อน',
+  },
+  {
+    id: 'maid',
+    name: 'ป้าแม่บ้านสายเม้าท์',
+    hireCost: 5000,
+    weeklySalary: 400,
+    desc: 'เก็บกวาดเนี๊ยบพร้อมเก็บข่าวไว ช่วยให้อารมณ์ตึกดีขึ้นและสืบต้นตอแม่นขึ้น',
+    quitMsg: 'เงินหอไม่พอจ่ายเงินเดือน ป้าแม่บ้านสายเม้าท์ขอเก็บไม้กวาดลาออก',
+  },
+  {
+    id: 'tech',
+    name: 'ช่างซ่อมประจำหอ',
+    hireCost: 7500,
+    weeklySalary: 550,
+    desc: 'ซ่อมตู้ส่วนกลางทันใจ ลดผลกระทบเครื่องรวน และช่วยลดค่าเครื่องสูบน้ำยามน้ำท่วม',
+    quitMsg: 'เงินหอไม่พอจ่ายเงินเดือน ช่างซ่อมประจำหอขอเก็บกล่องเครื่องมือลาออก',
+  },
+];
+
+const DEFAULT_MAJOR_EVENTS = [
+  {
+    id: 'flood_soi9',
+    title: 'น้ำท่วมซอย 9',
+    desc: 'ฝนตกหนักจนน้ำเอ่อหน้าซอยและเริ่มไหลลงทางลาดชั้นล่าง ลูกบ้านลุ้นหนักว่านิติจะรับมือยังไง',
+    maxStages: 2,
+  },
+  {
+    id: 'youtuber_raid',
+    title: 'ยูทูบเบอร์สายแฉบุกขอถ่ายรีวิว',
+    desc: 'ทีมกล้องมาจอดหน้าหอขอเดินถ่ายรีวิวชีวิตลูกบ้าน ถ้าตึกใสสะอาดได้ยอดดังพุ่ง แต่ถ้ามีแผลลับโดนแฉยับแน่',
+    maxStages: 2,
+  },
+  {
+    id: 'rooftop_festival',
+    title: 'เทศกาลใหญ่ดาดฟ้า',
+    desc: 'ลูกบ้านรวมตัวชวนจัดงานเลี้ยงดาดฟ้าประจำปี ทั้งตึกกำลังรอดูงบจากนิติว่าจะจัดเล็กหรือจัดใหญ่',
+    maxStages: 2,
+  },
+  {
+    id: 'rival_dorm',
+    title: 'หอคู่แข่งเปิดใหม่ปากซอยตัดราคา',
+    desc: 'ตึกใหม่ปากซอยติดป้ายลดค่าเช่าล่อตาลูกบ้าน เริ่มมีคนแอบถามเรื่องย้ายออกในแชทกลุ่มแล้ว',
+    maxStages: 2,
+  },
+];
+
+function clampMapRating(val) {
+  return Math.round(clamp(safeNum(val, 4.2), 1.0, 5.0) * 100) / 100;
+}
+
+export function getStaffCatalog() {
+  const list = Array.isArray(activeData.catalog?.BUILDING_STAFF) && activeData.catalog.BUILDING_STAFF.length > 0
+    ? activeData.catalog.BUILDING_STAFF
+    : DEFAULT_BUILDING_STAFF;
+  return list;
+}
+
+export function hireStaff(state, role) {
+  const meta = getStaffCatalog().find((s) => s && s.id === role);
+  if (!meta) return { ok: false, error: 'UNKNOWN_STAFF_ROLE', state };
+  const next = cloneState(state);
+  if (!next.staff || typeof next.staff !== 'object') {
+    next.staff = { guard: false, maid: false, tech: false };
+  }
+  if (next.staff[role]) return { ok: false, error: 'ALREADY_HIRED', state };
+  const cost = Math.max(0, Math.round(safeNum(meta.hireCost, 0)));
+  if (safeNum(next.cash, 0) < cost) return { ok: false, error: 'INSUFFICIENT_CASH', state };
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - cost));
+  next.staff[role] = true;
+  if (!next.stats || typeof next.stats !== 'object') next.stats = {};
+  next.stats.staffHired = safeNum(next.stats.staffHired, 0) + 1;
+  pushLog(next, `จ้างพนักงานหอ: ${meta.name} (ค่าแรกเข้า ${cost.toLocaleString()} บาท · เงินเดือน ${meta.weeklySalary}/สัปดาห์)`, 'info');
+  return { ok: true, state: next, role, staff: meta };
+}
+
+export function fireStaff(state, role) {
+  const meta = getStaffCatalog().find((s) => s && s.id === role);
+  if (!meta) return { ok: false, error: 'UNKNOWN_STAFF_ROLE', state };
+  const next = cloneState(state);
+  if (!next.staff || !next.staff[role]) return { ok: false, error: 'NOT_HIRED', state };
+  next.staff[role] = false;
+  pushLog(next, `เลิกจ้างพนักงานหอ: ${meta.name}`, 'info');
+  return { ok: true, state: next, role, staff: meta };
+}
+
+export function manageMapReview(state, mode) {
+  if (!['boost', 'apologize'].includes(mode)) {
+    return { ok: false, error: 'UNKNOWN_REVIEW_MODE', state };
+  }
+  const next = cloneState(state);
+  const cost = mode === 'boost' ? 1200 : 2000;
+  if (safeNum(next.cash, 0) < cost) {
+    return { ok: false, error: 'INSUFFICIENT_CASH', state };
+  }
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - cost));
+  if (mode === 'boost') {
+    next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.4);
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 4, 0, 100);
+    pushLog(next, `จ้างหน้าม้าปั่นรีวิว 5 ดาว (-1,200 บาท · เรตติ้งแผนที่เป็น ${next.mapRating.toFixed(2)}, เพจแฉ +4%)`, 'event');
+  } else {
+    next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+    pushLog(next, `ทักขอโทษพร้อมคืนมัดจำแก้รีวิว (-2,000 บาท · เรตติ้งแผนที่เป็น ${next.mapRating.toFixed(2)}, เพจแฉ -2%)`, 'event');
+  }
+  return { ok: true, state: next, mode, mapRating: next.mapRating };
+}
+
+export function getMajorEventChoices(state, eventId) {
+  const hasTech = Boolean(state?.staff?.tech);
+  if (eventId === 'flood_soi9') {
+    const pumpCost = hasTech ? 1200 : 2500;
+    return [
+      { id: 'pump', label: `ซื้อเครื่องสูบน้ำ (${pumpCost.toLocaleString()} บาท)${hasTech ? ' · ลดราคาโดยช่างหอ' : ''}`, cost: pumpCost, cls: 'btn-sage' },
+      { id: 'evacuate', label: 'อพยพรถขึ้นหน้าซอย (ฟรี · เพจแฉ +3%, เพ่งเล็ง +2%)', cost: 0, cls: 'btn-primary' },
+      { id: 'ignore', label: 'ปล่อยจอย (ฟรี · อารมณ์ -8 ทั้งตึก, เพจแฉ +4%)', cost: 0, cls: 'btn-ghost' },
+    ];
+  }
+  if (eventId === 'youtuber_raid') {
+    return [
+      { id: 'welcome', label: 'เปิดรับถ่ายทำ (หอสะอาดได้ไวรัล +20% ค่าเช่า / มีพิรุธโดนแฉ)', cost: 0, cls: 'btn-sage' },
+      { id: 'decline', label: 'ปฏิเสธสุภาพ (ฟรี · เพจแฉ +2%)', cost: 0, cls: 'btn-ghost' },
+      { id: 'hush', label: 'จ่ายค่าปิดปาก (3,000 บาท · เพ่งเล็ง +4%, เพจแฉ -2%)', cost: 3000, cls: 'btn-primary' },
+    ];
+  }
+  if (eventId === 'rooftop_festival') {
+    return [
+      { id: 'budget', label: 'งบประหยัด (1,500 บาท · อารมณ์ +5 ทั้งตึก)', cost: 1500, cls: 'btn-sage' },
+      { id: 'grand', label: 'จัดเต็มหมอลำ (5,000 บาท · อารมณ์ +12, เพจแฉ -5%, เรตติ้ง +0.2)', cost: 5000, cls: 'btn-primary' },
+      { id: 'skip', label: 'งดจัดปีนี้ (ฟรี · อารมณ์ -3)', cost: 0, cls: 'btn-ghost' },
+    ];
+  }
+  if (eventId === 'rival_dorm') {
+    return [
+      { id: 'discount', label: 'ลดค่าเช่าสู้ 15% นาน 4 สัปดาห์ (ฟรี)', cost: 0, cls: 'btn-sage' },
+      { id: 'promo', label: 'จัดโปรส่วนกลางฟรี (2,000 บาท · คงค่าเช่า, อารมณ์ +4)', cost: 2000, cls: 'btn-primary' },
+      { id: 'spy', label: 'ส่งสายข่าวสืบจุดอ่อน (1,200 บาท · ลุ้นเรตติ้ง +0.3 หรือเพจแฉ +4%)', cost: 1200, cls: 'btn-ghost' },
+    ];
+  }
+  return [];
+}
+
+/**
+ * v0.2.9: Resolve Major Multi-Week Event choice (deterministic, never consumes hrRngState/rngState)
+ */
+export function resolveMajorEvent(state, choiceId) {
+  const ev = state?.majorEvent;
+  if (!ev || !ev.id) return { ok: false, error: 'NO_MAJOR_EVENT', state };
+  if (!ev.pendingChoice) return { ok: false, error: 'ALREADY_RESOLVED', state };
+
+  const choices = getMajorEventChoices(state, ev.id);
+  const picked = choices.find((c) => c.id === choiceId);
+  if (!picked) return { ok: false, error: 'UNKNOWN_CHOICE', state };
+
+  const next = cloneState(state);
+  const cost = Math.max(0, Math.round(safeNum(picked.cost, 0)));
+  if (cost > 0 && safeNum(next.cash, 0) < cost) {
+    return { ok: false, error: 'INSUFFICIENT_CASH', state };
+  }
+  if (cost > 0) {
+    next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - cost));
+  }
+
+  const activePersons = Object.values(next.persons || {}).filter((p) => p && p.status === 'active');
+  let summary = '';
+
+  if (ev.id === 'flood_soi9') {
+    if (choiceId === 'pump') {
+      summary = next.staff?.tech
+        ? 'ช่างประจำหอช่วยติดตั้งเครื่องสูบน้ำราคาพิเศษ (1,200 บาท) หอรอดพ้นน้ำท่วมปลอดภัย'
+        : 'ซื้อเครื่องสูบน้ำ (2,500 บาท) สูบน้ำออกทันเวลา หอรอดพ้นความเสียหาย';
+    } else if (choiceId === 'evacuate') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 3, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) + 2, 0, 100);
+      summary = 'อพยพรถขึ้นหน้าซอยกันวุ่นวาย (เพจแฉ +3%, เพ่งเล็ง +2%)';
+    } else {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) - 8, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 4, 0, 100);
+      summary = 'ปล่อยน้ำขังจนลูกบ้านเดือดร้อนทั่วตึก (อารมณ์ -8 ทั้งตึก, เพจแฉ +4%)';
+    }
+  } else if (ev.id === 'youtuber_raid') {
+    if (choiceId === 'welcome') {
+      const hasHiddenOrShady = activePersons.some((p) => Boolean(p.secretTrait))
+        || Object.values(next.households || {}).some((h) => h && h.shadyDealActive);
+      const isCleanBuilding = !hasHiddenOrShady && safeNum(next.heat, 0) < 35;
+      if (isCleanBuilding) {
+        next.viralWeeks = Math.max(safeNum(next.viralWeeks, 0), 4);
+        next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
+        summary = 'คลิปออกมาดีเกินคาด! หอติดกระแสไวรัล 4 สัปดาห์ (ค่าเช่า +20%, เรตติ้งแผนที่ +0.3)';
+      } else {
+        next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 10, 0, 100);
+        next.heat = clamp(safeNum(next.heat, 0) + 5, 0, 100);
+        summary = 'ทีมกล้องจับพิรุธลับในหอได้ โดนทำคลิปแฉสนั่นซอย (เพจแฉ +10%, เพ่งเล็ง +5%)';
+      }
+    } else if (choiceId === 'decline') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 2, 0, 100);
+      summary = 'ปฏิเสธการถ่ายทำอย่างสุภาพ แต่ช่องแอบแซะเล็กน้อย (เพจแฉ +2%)';
+    } else {
+      next.heat = clamp(safeNum(next.heat, 0) + 4, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      summary = 'จ่ายค่าปิดปาก 3,000 บาท คลิปไม่ลงแต่มีคนเริ่มจับตา (เพ่งเล็ง +4%, เพจแฉ -2%)';
+    }
+  } else if (ev.id === 'rooftop_festival') {
+    if (choiceId === 'budget') {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 5, 0, 100);
+      summary = 'จัดงานเลี้ยงดาดฟ้าแบบอบอุ่นประหยัดงบ (อารมณ์ +5 ทั้งตึก)';
+    } else if (choiceId === 'grand') {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 12, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 5, 0, 100);
+      next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.2);
+      summary = 'จัดเต็มหมอลำดาดฟ้าสุดเหวี่ยง ลูกบ้านปลื้มทั้งตึก (อารมณ์ +12, เพจแฉ -5%, เรตติ้งแผนที่ +0.2)';
+    } else {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) - 3, 0, 100);
+      summary = 'งดจัดงานเทศกาลดาดฟ้า ลูกบ้านแอบเสียดาย (อารมณ์ -3)';
+    }
+  } else if (ev.id === 'rival_dorm') {
+    if (choiceId === 'discount') {
+      next.rentDiscountWeeks = Math.max(safeNum(next.rentDiscountWeeks, 0), 4);
+      summary = 'ประกาศลดค่าเช่าสู้คู่แข่ง 15% นาน 4 สัปดาห์ รักษาฐานลูกบ้านไว้ได้';
+    } else if (choiceId === 'promo') {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 4, 0, 100);
+      summary = 'จัดโปรส่วนกลางฟรี 2,000 บาท คงค่าเช่าเดิมและเพิ่มความพอใจ (อารมณ์ +4)';
+    } else {
+      const hSpy = chatStableHash(`${next.seed}:${next.week}:rival_spy:${ev.startedWeek || 0}`);
+      if ((hSpy % 2) === 0) {
+        next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
+        summary = 'สายข่าวสืบจุดอ่อนหอคู่แข่งสำเร็จ ชื่อเสียงหอเราพุ่งขึ้น (เรตติ้งแผนที่ +0.3)';
+      } else {
+        next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 4, 0, 100);
+        summary = 'สายข่าวโดนจับได้ หอคู่แข่งเอาไปโพสต์แฉกลับ (เพจแฉ +4%)';
+      }
+    }
+  }
+
+  next.majorEventCooldown = 8;
+  if (safeNum(next.majorEvent.stage, 1) >= safeNum(next.majorEvent.maxStages, 2)) {
+    next.majorEvent = null;
+  } else {
+    next.majorEvent = {
+      ...next.majorEvent,
+      pendingChoice: false,
+      chosen: choiceId,
+      summary,
+    };
+  }
+  pushLog(next, `เหตุการณ์ใหญ่ (${ev.title}): ${summary}`, 'event');
+  return { ok: true, state: next, eventId: ev.id, choiceId, summary };
 }
 
 /**
@@ -3882,6 +4187,40 @@ export function tickWeek(state) {
   next.week = safeNum(next.week, 1) + 1;
   if (safeNum(next.ratingPenaltyWeeks, 0) > 0) {
     next.ratingPenaltyWeeks = Math.max(0, next.ratingPenaltyWeeks - 1);
+  }
+  if (safeNum(next.viralWeeks, 0) > 0) {
+    next.viralWeeks = Math.max(0, Math.floor(safeNum(next.viralWeeks, 0)) - 1);
+  }
+  if (safeNum(next.rentDiscountWeeks, 0) > 0) {
+    next.rentDiscountWeeks = Math.max(0, Math.floor(safeNum(next.rentDiscountWeeks, 0)) - 1);
+  }
+
+  // v0.2.9: Weekly Building Staff payroll & passive effects (auto-quit if cash < salary to prevent softlock)
+  if (next.staff && typeof next.staff === 'object') {
+    for (const stMeta of getStaffCatalog()) {
+      if (!next.staff[stMeta.id]) continue;
+      const salary = Math.max(0, Math.round(safeNum(stMeta.weeklySalary, 0)));
+      if (safeNum(next.cash, 0) < salary) {
+        next.staff[stMeta.id] = false;
+        pushChat(next, {
+          kind: 'note',
+          senderName: stMeta.name,
+          text: stMeta.quitMsg,
+        });
+        pushLog(next, stMeta.quitMsg, 'crisis');
+      } else {
+        next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - salary));
+        if (stMeta.id === 'guard') {
+          next.heat = clamp(safeNum(next.heat, 0) - 1, 0, 100);
+        } else if (stMeta.id === 'maid') {
+          for (const p of Object.values(next.persons || {})) {
+            if (p && p.status === 'active') {
+              p.mood = clamp(safeNum(p.mood, 50) + 1, 0, 100);
+            }
+          }
+        }
+      }
+    }
   }
 
   const roomOutputs = {};
@@ -4479,7 +4818,9 @@ export function tickWeek(state) {
       const chosen = (season.isRainy && eligibleZoneEvents.some((e) => e.id === 'zone_f1_malfunction') && rand.chance(0.5))
         ? eligibleZoneEvents.find((e) => e.id === 'zone_f1_malfunction')
         : rand.pick(eligibleZoneEvents);
-      if (chosen) {
+      // Guard reduces zone_b1_revving chance by 50%
+      const blockedByGuard = Boolean(chosen && chosen.id === 'zone_b1_revving' && next.staff?.guard && rand.chance(0.5));
+      if (chosen && !blockedByGuard) {
         let callerPool = occupiedRoomsNow;
         if (chosen.zoneId === 'B1') {
           const f2Rooms = occupiedRoomsNow.filter((r) => r.floor === 2);
@@ -4492,15 +4833,21 @@ export function tickWeek(state) {
         const callerRm = rand.pick(callerPool);
         const callerMems = callerRm ? getRoomActiveMembers(next, callerRm) : [];
         const callerHead = callerMems[0] || null;
+        const techMitigated = Boolean(chosen.id === 'zone_f1_malfunction' && next.staff?.tech);
+        const effMoodDelta = techMitigated ? Math.ceil(safeNum(chosen.moodDelta, -3) / 2) : safeNum(chosen.moodDelta, -3);
+        const effRiskDelta = techMitigated ? Math.floor(safeNum(chosen.pageRiskDelta, 0) / 2) : safeNum(chosen.pageRiskDelta, 0);
         for (const m of callerMems) {
-          m.mood = clamp(safeNum(m.mood, 50) + safeNum(chosen.moodDelta, -3), 0, 100);
+          m.mood = clamp(safeNum(m.mood, 50) + effMoodDelta, 0, 100);
         }
-        if (chosen.pageRiskDelta) {
-          next.pageRisk = clamp(safeNum(next.pageRisk, 0) + safeNum(chosen.pageRiskDelta, 0), 0, 100);
+        if (effRiskDelta) {
+          next.pageRisk = clamp(safeNum(next.pageRisk, 0) + effRiskDelta, 0, 100);
         }
         if (chosen.heatDelta) {
           next.heat = clamp(safeNum(next.heat, 0) + safeNum(chosen.heatDelta, 0), 0, 100);
         }
+        const zoneText = techMitigated
+          ? `${chosen.text} (ช่างประจำหอรีบมาช่วยซ่อมให้แล้ว ผลกระทบน้อยลงครึ่งหนึ่ง)`
+          : chosen.text;
         pushChat(next, {
           kind: 'zone_drama',
           zoneId: chosen.zoneId,
@@ -4508,12 +4855,13 @@ export function tickWeek(state) {
             ? `${callerHead.name} (F${callerRm.floor}-ช่อง ${callerRm.slot + 1})`
             : `ห้อง ${formatRoomTag(callerRm)}`,
           roomId: callerRm?.id || null,
-          text: chosen.text,
+          text: zoneText,
           threadStatus: 'pending',
           meta: {
             personId: callerHead?.id || null,
             zoneEventId: chosen.id,
             zoneId: chosen.zoneId,
+            techMitigated,
           },
         });
         next.zoneDramaCooldown = 3;
@@ -4612,6 +4960,73 @@ export function tickWeek(state) {
         next.stats.legacyDramaCount = safeNum(next.stats.legacyDramaCount, 0) + 1;
         pushLog(next, `ดราม่าข้ามรุ่น: ครอบครัวของ ${personA.name} ทักแชทนิติเรื่องฝากกุญแจข้ามห้อง`, 'life');
       }
+    }
+  }
+
+  // v0.2.9: Mole Hunt (state.moleRoomId) — spawn clue when pageRisk >= 25 and moleRoomId === null
+  if (next.moleRoomId && !next.rooms?.[next.moleRoomId]?.householdId) {
+    next.moleRoomId = null;
+  }
+  if (!next.moleRoomId && safeNum(next.pageRisk, 0) >= 25 && occupiedRoomsNow.length > 0 && rand.chance(0.35)) {
+    const molePool = occupiedRoomsNow.filter((rm) => {
+      const mems = getRoomActiveMembers(next, rm);
+      return mems.some((p) => Boolean(p.secretTrait) || safeNum(p.mood, 60) < 45);
+    });
+    if (molePool.length > 0) {
+      const moleRm = rand.pick(molePool);
+      next.moleRoomId = moleRm.id;
+      pushChat(next, {
+        kind: 'gossip',
+        senderName: 'สายข่าวในหอ',
+        roomId: moleRm.id,
+        sourceRoomId: moleRm.id,
+        text: 'มีคนแอบแคปแชทกลุ่มกับรูปมุมลับของหอส่งให้เพจแฉจากข้างใน คาดว่าน่าจะมาจากแถวห้องนี้ นิติลองส่งสืบต้นตอดูด่วน',
+        threadStatus: 'pending',
+        meta: { moleClue: true, moleRoomId: moleRm.id },
+      });
+      pushLog(next, `พบเบาะแสหนอนบ่อนไส้แถวห้อง ${formatRoomTag(moleRm)} ส่งสืบต้นตอในแชทนิติได้`, 'event');
+    }
+  }
+
+  // v0.2.9: Major Multi-Week Events (4 types, 2 weeks/event, cooldown 8 weeks)
+  if (next.majorEvent) {
+    const curStage = safeNum(next.majorEvent.stage, 1);
+    const maxStages = Math.max(1, safeNum(next.majorEvent.maxStages, 2));
+    if (curStage >= maxStages || !next.majorEvent.pendingChoice) {
+      next.majorEvent = null;
+      next.majorEventCooldown = Math.max(8, Math.floor(safeNum(next.majorEventCooldown, 0)));
+    } else {
+      next.majorEvent = { ...next.majorEvent, stage: curStage + 1 };
+    }
+  } else if (safeNum(next.majorEventCooldown, 0) > 0) {
+    next.majorEventCooldown = Math.max(0, Math.floor(safeNum(next.majorEventCooldown, 0)) - 1);
+  } else if (next.week >= 8 && occupiedRoomsNow.length > 0 && rand.chance(0.25)) {
+    const majorDefs = Array.isArray(activeData.arcs?.majorEvents) && activeData.arcs.majorEvents.length > 0
+      ? activeData.arcs.majorEvents
+      : DEFAULT_MAJOR_EVENTS;
+    const hasB1 = Array.isArray(next.communal?.B1) && next.communal.B1.length > 0;
+    const hasR = Array.isArray(next.communal?.R) && next.communal.R.length > 0;
+    const weightedPool = [];
+    for (const def of majorDefs) {
+      if (def.id === 'rooftop_festival' && next.week < 96 && !hasR) continue;
+      weightedPool.push(def);
+      if (def.id === 'flood_soi9' && (season.isRainy || hasB1)) weightedPool.push(def);
+    }
+    const pickedMajor = rand.pick(weightedPool.length > 0 ? weightedPool : majorDefs);
+    if (pickedMajor) {
+      next.majorEvent = {
+        id: pickedMajor.id,
+        title: pickedMajor.title,
+        desc: pickedMajor.desc,
+        stage: 1,
+        maxStages: safeNum(pickedMajor.maxStages, 2),
+        startedWeek: next.week,
+        pendingChoice: true,
+        summary: '',
+      };
+      if (!next.stats || typeof next.stats !== 'object') next.stats = {};
+      next.stats.majorEventsTriggered = safeNum(next.stats.majorEventsTriggered, 0) + 1;
+      pushLog(next, `เหตุการณ์ใหญ่ประจำสัปดาห์: ${pickedMajor.title} (เปิดแชทนิติเพื่อเลือกแนวทางรับมือ)`, 'event');
     }
   }
 

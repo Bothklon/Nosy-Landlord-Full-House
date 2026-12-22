@@ -92,6 +92,29 @@ export function normalizeState(raw) {
     ratingPenaltyWeeks: Math.max(0, Math.floor(safeNum(raw.ratingPenaltyWeeks, 0))),
     zoneDramaCooldown: Math.max(0, Math.floor(safeNum(raw.zoneDramaCooldown, 0))),
     legacyEventCooldown: Math.max(0, Math.floor(safeNum(raw.legacyEventCooldown, 0))),
+    majorEvent: raw.majorEvent && typeof raw.majorEvent === 'object' && typeof raw.majorEvent.id === 'string'
+      ? {
+        id: String(raw.majorEvent.id),
+        title: String(raw.majorEvent.title || 'เหตุการณ์ใหญ่'),
+        desc: String(raw.majorEvent.desc || ''),
+        stage: Math.max(1, Math.floor(safeNum(raw.majorEvent.stage, 1))),
+        maxStages: Math.max(1, Math.floor(safeNum(raw.majorEvent.maxStages, 2))),
+        startedWeek: Math.max(1, Math.floor(safeNum(raw.majorEvent.startedWeek, safeNum(raw.week, 1)))),
+        pendingChoice: Boolean(raw.majorEvent.pendingChoice),
+        chosen: typeof raw.majorEvent.chosen === 'string' ? raw.majorEvent.chosen : null,
+        summary: String(raw.majorEvent.summary || ''),
+      }
+      : null,
+    majorEventCooldown: Math.max(0, Math.floor(safeNum(raw.majorEventCooldown, 0))),
+    viralWeeks: Math.max(0, Math.floor(safeNum(raw.viralWeeks, 0))),
+    rentDiscountWeeks: Math.max(0, Math.floor(safeNum(raw.rentDiscountWeeks, 0))),
+    staff: {
+      guard: Boolean(raw.staff?.guard),
+      maid: Boolean(raw.staff?.maid),
+      tech: Boolean(raw.staff?.tech),
+    },
+    mapRating: Math.round(clamp(safeNum(raw.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
+    moleRoomId: typeof raw.moleRoomId === 'string' && raw.moleRoomId ? raw.moleRoomId : null,
     dormRules: {
       allowPets: Boolean(raw.dormRules?.allowPets),
       quietHours: Boolean(raw.dormRules?.quietHours),

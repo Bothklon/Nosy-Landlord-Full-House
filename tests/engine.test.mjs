@@ -39,6 +39,12 @@ import {
   CHAT_VOUCHER_COST,
   CHAT_INVESTIGATE_COST,
   CHAT_MAX_REPLY_TURNS,
+  resolveMajorEvent,
+  getMajorEventChoices,
+  getStaffCatalog,
+  hireStaff,
+  fireStaff,
+  manageMapReview,
   resolveDepositDrama,
   resolveBuildingEvent,
   resolveAnnualAward,
@@ -144,7 +150,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.8');
+  assert.equal(GAME_VERSION, '0.2.9');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3079,4 +3085,170 @@ test('v0.2.8: Zone drama events (B1/F1/R), investigate + witness chat, legacy_dr
   assert.equal(legNoShrine.cooldown, 4, 'legacyEventCooldown must be set to 4');
   assert.ok(legWithShrine.msg.text.includes('ศาลเจ้าบนดาดฟ้า'), 'Shrine legacy_drama must mention rooftop shrine');
   assert.ok(legWithShrine.moodAfter > legNoShrine.moodAfter, 'Shrine on R must soften mood penalty on legacy_drama');
+});
+
+test('v0.2.9: Major multi-week events (all 4), building staff payroll/auto-quit, mapRating + mole hunt & v0.2.8 save normalization', () => {
+  // 1. resolveMajorEvent across all 4 events + insufficient cash guard + 8-week cooldown + RNG preservation
+  let s = createInitialState(29001);
+  s.cash = 30000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const a1 = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = a1.state;
+  s.persons[a1.personId].secretTrait = null; // clean building for viral test
+  s.heat = 5;
+
+  // 1a. flood_soi9: pump costs 2500 normally, 1200 with tech
+  const sFlood = structuredClone(s);
+  sFlood.majorEvent = { id: 'flood_soi9', title: 'น้ำท่วมซอย 9', desc: 'น้ำท่วม', stage: 1, maxStages: 2, startedWeek: 12, pendingChoice: true, summary: '' };
+  const hrBefore = sFlood.hrRngState;
+  const rngBefore = sFlood.rngState;
+  const poorFlood = structuredClone(sFlood);
+  poorFlood.cash = 500;
+  assert.equal(resolveMajorEvent(poorFlood, 'pump').error, 'INSUFFICIENT_CASH');
+
+  const fNormal = resolveMajorEvent(sFlood, 'pump');
+  assert.equal(fNormal.ok, true);
+  assert.equal(fNormal.state.cash, sFlood.cash - 2500);
+  assert.equal(fNormal.state.majorEventCooldown, 8);
+  assert.equal(fNormal.state.hrRngState, hrBefore, 'resolveMajorEvent must NOT consume hrRngState');
+  assert.equal(fNormal.state.rngState, rngBefore, 'resolveMajorEvent must NOT consume rngState');
+
+  const sFloodTech = structuredClone(sFlood);
+  sFloodTech.staff.tech = true;
+  const fTech = resolveMajorEvent(sFloodTech, 'pump');
+  assert.equal(fTech.ok, true);
+  assert.equal(fTech.state.cash, sFloodTech.cash - 1200, 'tech staff must reduce flood pump cost to 1200');
+
+  // 1b. youtuber_raid: clean building -> viralWeeks = 4 (+20% rent) + mapRating +0.3
+  const sYt = structuredClone(s);
+  sYt.majorEvent = { id: 'youtuber_raid', title: 'ยูทูบเบอร์สายแฉบุกขอถ่ายรีวิว', desc: '', stage: 1, maxStages: 2, startedWeek: 12, pendingChoice: true, summary: '' };
+  const baseRent = getRoomRent(sYt, r1.roomId);
+  const ytClean = resolveMajorEvent(sYt, 'welcome');
+  assert.equal(ytClean.ok, true);
+  assert.equal(ytClean.state.viralWeeks, 4);
+  assert.equal(ytClean.state.mapRating, 4.5);
+  assert.ok(getRoomRent(ytClean.state, r1.roomId) > baseRent, 'viralWeeks must boost room rent by +20%');
+
+  // 1c. rooftop_festival: grand -> -5000 cash, mood +12, pageRisk -5, mapRating +0.2
+  const sFest = structuredClone(s);
+  sFest.pageRisk = 20;
+  sFest.persons[a1.personId].mood = 60;
+  sFest.majorEvent = { id: 'rooftop_festival', title: 'เทศกาลใหญ่ดาดฟ้า', desc: '', stage: 1, maxStages: 2, startedWeek: 12, pendingChoice: true, summary: '' };
+  const festGrand = resolveMajorEvent(sFest, 'grand');
+  assert.equal(festGrand.ok, true);
+  assert.equal(festGrand.state.cash, sFest.cash - 5000);
+  assert.equal(festGrand.state.pageRisk, 15);
+  assert.equal(festGrand.state.mapRating, 4.4);
+  assert.equal(festGrand.state.persons[a1.personId].mood, 72);
+
+  // 1d. rival_dorm: discount -> rentDiscountWeeks = 4 (-15% rent), spy deterministic
+  const sRival = structuredClone(s);
+  sRival.majorEvent = { id: 'rival_dorm', title: 'หอคู่แข่งเปิดใหม่ปากซอยตัดราคา', desc: '', stage: 1, maxStages: 2, startedWeek: 12, pendingChoice: true, summary: '' };
+  const rDisc = resolveMajorEvent(sRival, 'discount');
+  assert.equal(rDisc.ok, true);
+  assert.equal(rDisc.state.rentDiscountWeeks, 4);
+  assert.ok(getRoomRent(rDisc.state, r1.roomId) < baseRent, 'rentDiscountWeeks must reduce rent by 15%');
+  const rSpy = resolveMajorEvent(sRival, 'spy');
+  assert.equal(rSpy.ok, true);
+  assert.equal(rSpy.state.hrRngState, sRival.hrRngState);
+  assert.equal(rSpy.state.rngState, sRival.rngState);
+
+  // 2. Building Staff hire / fire / weekly salary deduction / auto-quit when cash < salary
+  assert.equal(getStaffCatalog().length, 3);
+  let sStaff = structuredClone(s);
+  sStaff.cash = 20000;
+  const hGuard = hireStaff(sStaff, 'guard');
+  assert.equal(hGuard.ok, true);
+  assert.equal(hGuard.state.staff.guard, true);
+  assert.equal(hGuard.state.cash, 14000);
+  assert.equal(hireStaff(hGuard.state, 'guard').error, 'ALREADY_HIRED');
+
+  // Weekly tick deducts 450 salary
+  const cashAfterHire = hGuard.state.cash;
+  const tPaid = tickWeek(hGuard.state);
+  assert.equal(tPaid.state.staff.guard, true);
+  assert.ok(tPaid.state.cash <= cashAfterHire - 450);
+
+  // Auto-quit when cash < salary (no negative cash, posts notice to บันทึก)
+  const sBroke = structuredClone(hGuard.state);
+  sBroke.cash = 100;
+  const tQuit = tickWeek(sBroke);
+  assert.equal(tQuit.state.staff.guard, false, 'Staff must auto-quit when cash < weeklySalary');
+  assert.ok(tQuit.state.cash >= 0, 'Cash must never go negative on staff payroll');
+  assert.equal(
+    tQuit.state.chats.some((c) => c.kind === 'note' && c.text.includes('ลุงยามกะดึก')),
+    true,
+    'Auto-quit must notify in บันทึก (kind: note)'
+  );
+
+  const fGuard = fireStaff(hGuard.state, 'guard');
+  assert.equal(fGuard.ok, true);
+  assert.equal(fGuard.state.staff.guard, false);
+
+  // 3. mapRating clamp 1.0-5.0, manageMapReview, and catching moleRoomId via investigate
+  let sMap = structuredClone(s);
+  sMap.cash = 10000;
+  sMap.mapRating = 3.5;
+  sMap.pageRisk = 30;
+  const mrBoost = manageMapReview(sMap, 'boost');
+  assert.equal(mrBoost.ok, true);
+  assert.equal(mrBoost.state.cash, 8800);
+  assert.equal(mrBoost.state.mapRating, 3.9);
+  assert.equal(mrBoost.state.pageRisk, 34);
+
+  const mrApol = manageMapReview(mrBoost.state, 'apologize');
+  assert.equal(mrApol.ok, true);
+  assert.equal(mrApol.state.cash, 6800);
+  assert.equal(mrApol.state.mapRating, 4.2);
+  assert.equal(mrApol.state.pageRisk, 32);
+
+  // Catch moleRoomId via investigate
+  let sMole = structuredClone(s);
+  sMole.cash = 5000;
+  sMole.pageRisk = 35;
+  sMole.persons[a1.personId].mood = 60;
+  sMole.moleRoomId = r1.roomId;
+  sMole.chats = [{
+    id: 'msg_mole_clue_1',
+    week: sMole.week,
+    kind: 'gossip',
+    senderName: 'สายข่าวในหอ',
+    roomId: r1.roomId,
+    sourceRoomId: r1.roomId,
+    text: 'มีคนแอบแคปแชทกลุ่มกับรูปมุมลับของหอส่งให้เพจแฉจากข้างใน คาดว่าน่าจะมาจากแถวห้องนี้ นิติลองส่งสืบต้นตอดูด่วน',
+    read: false,
+    escalated: false,
+    actionState: null,
+    threadStatus: 'pending',
+    replyTurns: 0,
+    replies: [],
+    meta: { moleClue: true, moleRoomId: r1.roomId },
+  }];
+  sMole.chatNotices = sMole.chats;
+  const moleRes = replyJuristicChat(sMole, 'msg_mole_clue_1', 'investigate');
+  assert.equal(moleRes.ok, true);
+  assert.equal(moleRes.state.moleRoomId, null, 'Catching mole must clear moleRoomId');
+  assert.equal(moleRes.state.pageRisk, 27, 'Catching mole must reduce pageRisk by 8');
+  assert.equal(moleRes.state.persons[a1.personId].mood, 63, 'Catching mole must boost building mood by +3');
+  assert.equal(moleRes.tenantBubble.badge, 'จับหนอนบ่อนไส้ได้แล้ว');
+  assert.equal(moleRes.state.stats.molesCaught, 1);
+
+  // 4. Old v0.2.8 save normalizes cleanly with zero NaN
+  const oldV028 = {
+    v: 1,
+    gameVersion: '0.2.8',
+    week: 20,
+    cash: 40000,
+    mapRating: 99, // out of range should clamp to 5.0
+  };
+  const norm28 = normalizeState(oldV028);
+  assert.equal(hasAnyNaN(norm28), false);
+  assert.equal(norm28.majorEvent, null);
+  assert.equal(norm28.majorEventCooldown, 0);
+  assert.equal(norm28.viralWeeks, 0);
+  assert.equal(norm28.rentDiscountWeeks, 0);
+  assert.deepEqual(norm28.staff, { guard: false, maid: false, tech: false });
+  assert.equal(norm28.mapRating, 5.0);
+  assert.equal(norm28.moleRoomId, null);
 });
