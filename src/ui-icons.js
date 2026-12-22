@@ -216,6 +216,19 @@ const ICON_SHAPES = {
       sEl('circle', { cx: 12, cy: 15.2, r: 1.5, fill: '#FFFDF7' })
     );
   },
+  phone: (g) => {
+    g.append(
+      sEl('rect', { x: 6.5, y: 2.8, width: 11, height: 18.4, rx: 2.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }),
+      sEl('path', { d: 'M12 7.5 V13.5 M9.3 11.2 L12 13.8 L14.7 11.2', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+      sEl('circle', { cx: 12, cy: 18, r: 1.1, fill: 'currentColor' })
+    );
+  },
+  share: (g) => {
+    g.append(
+      sEl('path', { d: 'M12 14.5 V4.2 M8.5 7.5 L12 4 L15.5 7.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M6 11.5 V18.2 C6 19.2 6.8 20 7.8 20 H16.2 C17.2 20 18 19.2 18 18.2 V11.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.1, 'stroke-linecap': 'round' })
+    );
+  },
 };
 
 export function createUiIcon(name, size = 16, extraClass = '') {

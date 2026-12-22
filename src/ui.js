@@ -3220,10 +3220,45 @@ export function renderSheet(sheetEl, state, uiState) {
       h('input', { type: 'text', id: 'import-code-input', placeholder: 'วางรหัส NLFH1.... ที่นี่' }),
       h('button', { type: 'button', class: 'btn-primary', 'data-act': 'importSaveCode' }, 'นำเข้าเซฟ')
     );
+
+    const pwa = uiState.pwa || {};
+    let installCard = null;
+    if (!pwa.inIframe) {
+      if (pwa.isStandalone || pwa.installed) {
+        installCard = h('div', { class: 'card-item pwa-install-card' });
+        const row = h('div', { class: 'card-top' });
+        row.append(
+          hIcon('span', { class: 'card-title' }, 'phone', 'ติดตั้งลงมือถือ', 16),
+          hIcon('span', { class: 'tag pwa-installed-badge' }, 'check', 'ติดตั้งบนเครื่องแล้ว', 14)
+        );
+        installCard.append(
+          row,
+          h('p', { class: 'card-desc' }, 'กำลังเปิดเล่นผ่านแอปเต็มจอบนเครื่องของคุณ')
+        );
+      } else if (pwa.inAppBrowser) {
+        installCard = h('div', { class: 'card-item pwa-install-card' });
+        installCard.append(
+          hIcon('div', { class: 'card-title' }, 'phone', 'ติดตั้งลงมือถือ', 16),
+          h('p', { class: 'card-desc' }, `กำลังเปิดผ่าน ${pwa.inAppBrowser} แนะนำเปิดลิงก์เกมใน Safari หรือ Chrome ก่อนเพื่อติดตั้งลงหน้าจอโฮม`)
+        );
+      } else {
+        installCard = h('div', { class: 'card-item pwa-install-card' });
+        installCard.append(
+          hIcon('div', { class: 'card-title' }, 'phone', 'ติดตั้งลงมือถือ', 16),
+          h('p', { class: 'card-desc' }, 'เพิ่มไอคอนเกมไว้ที่หน้าจอโฮม เปิดเล่นเต็มจอได้ทันที และยังเปิดหน้าเกมได้แม้เน็ตหลุด'),
+          h('p', { class: 'card-desc pwa-save-warning' }, 'หากเคยเล่นในเบราว์เซอร์มาก่อน แนะนำคัดลอกรหัสย้ายเซฟ (NLFH1.) เก็บไว้ก่อนเปิดเล่นผ่านไอคอนหน้าโฮม เพราะบางเครื่อง (โดยเฉพาะ iOS) แยกข้อมูลเซฟออกจากแท็บเบราว์เซอร์'),
+          hIcon('button', { type: 'button', class: 'btn-primary pwa-install-btn', 'data-act': 'installPwa' }, 'phone', 'ติดตั้งลงมือถือ', 16)
+        );
+      }
+    }
+
     body.append(
       modeCard,
       soundCard,
-      saveCard,
+      saveCard
+    );
+    if (installCard) body.appendChild(installCard);
+    body.append(
       hIcon('button', { type: 'button', class: 'btn-primary', 'data-act': 'openNgPlus' }, 'trophy', 'เริ่มเกมใหม่ / โหมดท้าทาย', 16),
       h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openWhatsNew' }, 'มีอะไรใหม่'),
       h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'restartTutorial' }, 'ดูบทสอน 6 ขั้นซ้ำ')
@@ -3310,6 +3345,57 @@ export function renderSheet(sheetEl, state, uiState) {
       h('button', { type: 'button', class: 'btn-danger confirm-btn', 'data-act': 'confirmExecuteNewGame' }, 'ยืนยันเริ่มใหม่ (ล้างเซฟเดิม)')
     );
     body.append(warnCard, btnRow);
+  } else if (activeKind === 'installGuide') {
+    titleEl.textContent = 'ติดตั้งลงมือถือ';
+    const previewCard = h('div', { class: 'card-item install-guide-card' });
+    const previewRow = h('div', { class: 'install-guide-preview' });
+    const iconImg = h('img', {
+      class: 'install-guide-icon',
+      src: './assets/icons/icon-192.png',
+      alt: 'ไอคอนแอป หอนี้มีเรื่อง',
+      width: '72',
+      height: '72',
+      loading: 'eager',
+    });
+    const previewMeta = h('div', { class: 'install-guide-meta' });
+    previewMeta.append(
+      h('div', { class: 'card-title' }, 'หอนี้มีเรื่อง · FULL HOUSE'),
+      h('p', { class: 'card-desc' }, 'เพิ่มไอคอนไว้ที่หน้าจอโฮมเพื่อเปิดเล่นเต็มจอเหมือนแอป')
+    );
+    previewRow.append(iconImg, previewMeta);
+    previewCard.appendChild(previewRow);
+
+    const stepsList = h('ol', { class: 'install-guide-steps' });
+    const stepItems = [
+      { title: 'แตะปุ่มแชร์ด้านล่าง', sub: 'บน iOS Safari แตะไอคอนแชร์ที่แถบล่าง (บน Chrome แตะเมนูจุดสามจุดมุมขวาบน)' },
+      { title: 'เลือก "เพิ่มไปยังหน้าจอโฮม"', sub: 'เลื่อนหาคำสั่งเพิ่มไปยังหน้าจอโฮม หรือติดตั้งแอป' },
+      { title: 'แตะ "เพิ่ม" เพื่อได้ไอคอนเต็มจอ', sub: 'ไอคอนหอนี้มีเรื่องจะปรากฏบนหน้าจอโฮมพร้อมเปิดเล่นทันที' },
+    ];
+    stepItems.forEach((item, idx) => {
+      const li = h('li', { class: 'install-guide-step' });
+      const num = h('span', { class: 'install-guide-step-num' }, String(idx + 1));
+      const txt = h('div', { class: 'install-guide-step-body' });
+      txt.append(
+        h('strong', { class: 'install-guide-step-title' }, item.title),
+        h('p', { class: 'card-desc' }, item.sub)
+      );
+      li.append(num, txt);
+      stepsList.appendChild(li);
+    });
+    previewCard.appendChild(stepsList);
+
+    const warnBox = h('div', { class: 'install-guide-warning' });
+    warnBox.append(
+      hIcon('div', { class: 'card-title' }, 'warn', 'คำเตือนเรื่องข้อมูลเซฟ', 16),
+      h('p', { class: 'card-desc' }, 'หากเคยเล่นในเบราว์เซอร์มาก่อน แนะนำคัดลอกรหัสย้ายเซฟ (NLFH1.) เก็บไว้ก่อนเปิดเล่นผ่านไอคอนหน้าโฮม เพราะบางเครื่อง (โดยเฉพาะ iOS) แยกข้อมูลเซฟออกจากแท็บเบราว์เซอร์')
+    );
+
+    const actionsRow = h('div', { class: 'install-guide-actions' });
+    actionsRow.append(
+      h('button', { type: 'button', class: 'btn-sage', 'data-act': 'copySaveCode' }, 'คัดลอกรหัสย้ายเซฟ'),
+      h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openSettings' }, 'กลับหน้าตั้งค่า')
+    );
+    body.append(previewCard, warnBox, actionsRow);
   } else if (activeKind === 'support' || activeKind === 'donate') {
     titleEl.textContent = 'เลี้ยงกาแฟผู้สร้าง';
     const card = h('div', { class: 'card-item support-card' });

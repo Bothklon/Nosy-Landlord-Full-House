@@ -6,3 +6,4 @@ PACK_*.md
 SYSTEM_AUDIT.md
 prototype/
 *.png
+!assets/icons/*.png

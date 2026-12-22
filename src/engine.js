@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.6';
+export const GAME_VERSION = '0.3.7';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 export const WEEKS_PER_YEAR = 4;

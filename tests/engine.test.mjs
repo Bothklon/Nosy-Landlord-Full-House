@@ -181,17 +181,21 @@ const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const data = await loadDataInNode();
 initGameData(data);
 
-test('version sync across package.json, version.json, index.html, whatsNew.json, and engine.js', () => {
+test('version sync across package.json, version.json, index.html, whatsNew.json, sw.js, and engine.js', () => {
   const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8'));
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.6');
+  const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.equal(GAME_VERSION, '0.3.7');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
   assert.equal(ver.saveVersion, SAVE_VERSION);
+  assert.ok(sw.includes(`'nlfh-v${GAME_VERSION}'`), 'sw.js CACHE_NAME must match GAME_VERSION');
   assert.ok(html.includes(`content="${GAME_VERSION}"`), 'index.html meta app-version must match');
+  assert.ok(html.includes(`./manifest.webmanifest?v=${GAME_VERSION}`), 'manifest link must include cache busting query');
+  assert.ok(html.includes(`./assets/icons/apple-touch-icon-180.png?v=${GAME_VERSION}`), 'apple-touch-icon must include cache busting query');
   assert.ok(html.includes(`./src/core/paper-base.css?v=${GAME_VERSION}`), 'paper-base.css must include cache busting query');
   assert.ok(html.includes(`./src/paper.css?v=${GAME_VERSION}`), 'paper.css must include cache busting query');
   assert.ok(html.includes(`./src/main.js?v=${GAME_VERSION}`), 'main.js must include cache busting query');
@@ -4400,4 +4404,85 @@ test('v0.3.6: normalizeState repairs legacy gender-mismatched looks without rena
     const legacy = normalizeState({ v: 1, gameVersion: ver, week: 48, cash: 95000 });
     assert.equal(hasAnyNaN(legacy), false);
   }
+});
+
+test('v0.3.7: PWA manifest.webmanifest, 4 app icons (exact PNG dimensions), and index.html PWA meta tags', () => {
+  const manifestPath = resolve(rootDir, 'manifest.webmanifest');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.name, 'หอนี้มีเรื่อง · FULL HOUSE');
+  assert.equal(manifest.short_name, 'หอนี้มีเรื่อง');
+  assert.equal(manifest.lang, 'th');
+  assert.equal(manifest.dir, 'ltr');
+  assert.equal(manifest.start_url, './');
+  assert.equal(manifest.scope, './');
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.orientation, 'portrait');
+  assert.equal(manifest.background_color, '#14233C');
+  assert.equal(manifest.theme_color, '#14233C');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 3);
+
+  for (const ic of manifest.icons) {
+    assert.ok(String(ic.src).startsWith('./'), `manifest icon src must be relative: ${ic.src}`);
+  }
+  assert.ok(manifest.icons.some((ic) => ic.sizes === '192x192' && ic.purpose === 'any'));
+  assert.ok(manifest.icons.some((ic) => ic.sizes === '512x512' && ic.purpose === 'any'));
+  assert.ok(manifest.icons.some((ic) => ic.sizes === '512x512' && ic.purpose === 'maskable'));
+
+  const expectedIcons = [
+    ['assets/icons/icon-192.png', 192, 192],
+    ['assets/icons/icon-512.png', 512, 512],
+    ['assets/icons/icon-maskable-512.png', 512, 512],
+    ['assets/icons/apple-touch-icon-180.png', 180, 180],
+  ];
+  for (const [rel, w, h] of expectedIcons) {
+    const buf = readFileSync(resolve(rootDir, rel));
+    assert.equal(buf.slice(0, 8).toString('hex'), '89504e470d0a1a0a', `${rel} must be valid PNG`);
+    assert.equal(buf.readUInt32BE(16), w, `${rel} width must be ${w}`);
+    assert.equal(buf.readUInt32BE(20), h, `${rel} height must be ${h}`);
+  }
+
+  const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
+  assert.ok(html.includes(`rel="manifest" href="./manifest.webmanifest?v=${GAME_VERSION}"`));
+  assert.ok(html.includes(`rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon-180.png?v=${GAME_VERSION}"`));
+  assert.ok(html.includes('name="apple-mobile-web-app-capable" content="yes"'));
+  assert.ok(html.includes('name="mobile-web-app-capable" content="yes"'));
+  assert.ok(html.includes('name="apple-mobile-web-app-title" content="หอนี้มีเรื่อง"'));
+  assert.ok(html.includes('name="apple-mobile-web-app-status-bar-style" content="black-translucent"'));
+});
+
+test('v0.3.7: sw.js skips version.json & cross-origin, precaches only existing files, syncs 6 version spots & passes safety gate', () => {
+  const swPath = resolve(rootDir, 'sw.js');
+  const swCode = readFileSync(swPath, 'utf8');
+  assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
+  assert.ok(swCode.includes("request.method !== 'GET'"), 'sw.js must bypass non-GET requests');
+  assert.ok(swCode.includes('url.origin !== self.location.origin'), 'sw.js must bypass cross-origin requests');
+  assert.ok(swCode.includes('version.json'), 'sw.js must explicitly bypass version.json');
+  assert.ok(swCode.includes('Promise.allSettled'), 'sw.js install must use Promise.allSettled for resilience');
+  assert.ok(swCode.includes('clients.claim()'), 'sw.js activate must call clients.claim()');
+
+  // Verify every URL in PRECACHE_URLS exists on disk and never includes version.json
+  const precacheMatch = swCode.match(/const PRECACHE_URLS = \[([\s\S]*?)\];/);
+  assert.ok(precacheMatch, 'sw.js must declare PRECACHE_URLS');
+  const urls = Array.from(precacheMatch[1].matchAll(/'([^']+)'/g)).map((m) => m[1]);
+  assert.ok(urls.length >= 20, 'PRECACHE_URLS should list core static assets');
+  for (const u of urls) {
+    assert.equal(u.includes('version.json'), false, `PRECACHE_URLS must never include version.json (${u})`);
+    const cleanRel = u.replace(/^\.\//, '').split('?')[0];
+    if (!cleanRel) continue; // './' maps to index.html
+    assert.ok(statSync(resolve(rootDir, cleanRel)).isFile(), `PRECACHE_URLS entry missing on disk: ${u}`);
+  }
+
+  // Safety & copy gate on sw.js and manifest.webmanifest
+  const emojiRe = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const forbiddenRe = /\b(Heat|Risk|Clean|Dirty|Swap|Buff|Debuff|Cooldown|Synergy|What's New)\b|ซองเทา|ครับ|ค่ะ|คะ|โยม/i;
+  for (const rel of ['sw.js', 'manifest.webmanifest']) {
+    const txt = readFileSync(resolve(rootDir, rel), 'utf8');
+    assert.equal(/\.innerHTML\b|<filter\b|\bblur\s*\(|backdrop-filter/i.test(txt), false, `${rel} forbidden API`);
+    assert.equal(emojiRe.test(txt), false, `${rel} must have zero emojis`);
+    assert.equal(forbiddenRe.test(txt), false, `${rel} must have zero forbidden words`);
+  }
+
+  assert.equal(shouldNotifyVersionChange('0.3.6', '0.3.7'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.7', '0.3.7'), false);
+  assert.equal(shouldNotifyVersionChange('1.0.0', '0.3.7'), true);
 });

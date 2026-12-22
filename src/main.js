@@ -128,9 +128,60 @@ const appEl = document.getElementById('app');
 
 const VERSION_CHECK_THROTTLE_MS = 5 * 60 * 1000;
 let lastVersionCheckTs = 0;
+let deferredInstallPrompt = null;
+
+function isEmbeddedIframe() {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isCrossOriginIframe() {
+  try {
+    if (window.self === window.top) return false;
+    return window.top.location.origin !== window.location.origin;
+  } catch {
+    return true;
+  }
+}
+
+function detectStandaloneMode() {
+  try {
+    return Boolean(
+      (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+      || window.navigator?.standalone === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+function detectIosBrowser() {
+  try {
+    const ua = String(navigator.userAgent || '');
+    return /iPad|iPhone|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  } catch {
+    return false;
+  }
+}
+
+function registerPwaServiceWorker() {
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const proto = String(location.protocol || '');
+    const host = String(location.hostname || '').toLowerCase();
+    const isSecure = proto === 'https:' || host === 'localhost' || host === '127.0.0.1';
+    if (!isSecure) return;
+    if (isCrossOriginIframe()) return;
+    navigator.serviceWorker.register(`./sw.js?v=${GAME_VERSION}`, { scope: './' }).catch(() => {});
+  } catch {}
+}
 
 async function checkRemoteVersionThrottled(force = false) {
   try {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
     const now = Date.now();
     if (!force && now - lastVersionCheckTs < VERSION_CHECK_THROTTLE_MS) return false;
     lastVersionCheckTs = now;
@@ -280,7 +331,33 @@ const uiState = {
   activeBubble: null,
   nextBubbleCooldownMs: null,
   inAppWarning: false,
+  pwa: {
+    isStandalone: detectStandaloneMode(),
+    inIframe: isEmbeddedIframe(),
+    inAppBrowser: null,
+    canPrompt: false,
+    installed: false,
+    isIos: detectIosBrowser(),
+  },
 };
+
+try {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    try {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      uiState.pwa.canPrompt = true;
+      if (uiState.modal?.kind === 'settings') renderAll();
+    } catch {}
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    uiState.pwa.canPrompt = false;
+    uiState.pwa.installed = true;
+    uiState.pwa.isStandalone = true;
+    if (uiState.modal?.kind === 'settings' || uiState.modal?.kind === 'installGuide') renderAll();
+  });
+} catch {}
 
 // Uniform Scale Camera on <g id="world"> with viewport clamping & pinch-center zoom
 const DRAG_THRESHOLD_PX = 8;
@@ -881,6 +958,41 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'installPwa') {
+    if (uiState.pwa.isStandalone || uiState.pwa.installed) {
+      showToast('ติดตั้งบนเครื่องแล้ว');
+      return;
+    }
+    if (uiState.pwa.inIframe || uiState.pwa.inAppBrowser) {
+      return;
+    }
+    if (deferredInstallPrompt) {
+      const promptEv = deferredInstallPrompt;
+      deferredInstallPrompt = null;
+      uiState.pwa.canPrompt = false;
+      try {
+        promptEv.prompt();
+        Promise.resolve(promptEv.userChoice).then((choice) => {
+          if (choice?.outcome === 'accepted') {
+            uiState.pwa.installed = true;
+            showToast('กำลังติดตั้งแอปลงหน้าจอโฮม');
+          } else {
+            showToast('ยกเลิกการติดตั้งแล้ว กดติดตั้งใหม่ได้ทุกเมื่อ');
+          }
+          renderAll();
+        }).catch(() => {
+          renderAll();
+        });
+      } catch {
+        uiState.modal = { kind: 'installGuide' };
+        renderAll();
+      }
+      return;
+    }
+    uiState.modal = { kind: 'installGuide' };
+    renderAll();
+    return;
+  }
   if (act === 'openWhatsNew') {
     uiState.modal = { kind: 'whatsNew' };
     renderAll();
@@ -1431,6 +1543,10 @@ async function boot() {
     syncPauseFlags();
   });
   uiState.inAppWarning = Boolean(notice.inApp);
+  uiState.pwa.inAppBrowser = notice.inApp || null;
+  uiState.pwa.isStandalone = detectStandaloneMode();
+  uiState.pwa.inIframe = isEmbeddedIframe();
+  registerPwaServiceWorker();
 
   const saved = loadLocal();
   if (saved) {

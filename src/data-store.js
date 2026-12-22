@@ -18,6 +18,18 @@ export async function loadDataInBrowser(baseUrl = './') {
   const prefix = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   const entries = await Promise.all(
     Object.entries(FILES).map(async ([key, relPath]) => {
+      if (key === 'version') {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          return [key, null];
+        }
+        try {
+          const res = await fetch(`${prefix}${relPath}`, { cache: 'no-cache' });
+          if (!res.ok) return [key, null];
+          return [key, await res.json()];
+        } catch {
+          return [key, null];
+        }
+      }
       const res = await fetch(`${prefix}${relPath}`, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`Failed to load ${relPath}: HTTP ${res.status}`);
       return [key, await res.json()];

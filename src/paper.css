@@ -1575,6 +1575,148 @@ dialog#sheet[open] #toast.show {
   text-align: center;
 }
 
+.pwa-install-card {
+  gap: 8px;
+}
+
+.pwa-installed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #E2F1EE;
+  color: #1B4D56;
+  border: 1.5px solid #2A727E;
+  font-size: 14px;
+  padding: 4px 10px;
+}
+
+.pwa-save-warning {
+  background: #FFF6DC;
+  border: 1.5px solid #D9A83E;
+  border-radius: 10px;
+  padding: 8px 10px;
+  color: #4D360C;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.pwa-install-btn {
+  min-height: 44px;
+  width: 100%;
+}
+
+.install-guide-card {
+  gap: 12px;
+}
+
+.install-guide-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #14233C;
+  color: #FFFDF7;
+  padding: 12px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+}
+
+.install-guide-preview .card-title {
+  color: #FFFDF7;
+  font-size: 16px;
+}
+
+.install-guide-preview .card-desc {
+  color: #E3ECF8;
+  font-size: 14px;
+  margin-top: 2px;
+}
+
+.install-guide-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  border: 2px solid #F2C14E;
+  flex: 0 0 72px;
+  display: block;
+}
+
+.install-guide-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.install-guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.install-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: #FFFDF7;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.install-guide-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #D95C66;
+  color: #FFFDF7;
+  font-weight: 800;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+}
+
+.install-guide-step-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.install-guide-step-title {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.install-guide-warning {
+  background: #FFF6DC;
+  border: 2px solid #D9A83E;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.install-guide-warning .card-desc {
+  color: #4D360C;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.install-guide-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.install-guide-actions button {
+  min-height: 44px;
+  width: 100%;
+}
+
 @media (max-height: 620px) {
   #dock button { min-height: 44px; }
 }
