@@ -604,7 +604,7 @@ export function renderSheet(sheetEl, state, uiState) {
   } else if (!activeKind && uiState.monthlyReport) {
     activeKind = 'monthly';
     isCenter = true;
-  } else if (activeKind === 'donate' || activeKind === 'whatsNew' || activeKind === 'ngPlus' || activeKind === 'endingNewspaper') {
+  } else if (activeKind === 'donate' || activeKind === 'whatsNew' || activeKind === 'ngPlus' || activeKind === 'endingNewspaper' || activeKind === 'confirmNewGame') {
     isCenter = true;
   }
 
@@ -3046,7 +3046,7 @@ export function renderSheet(sheetEl, state, uiState) {
     const ending = state.endingReached || {};
     const stats = ending.stats || {};
     const endWeek = Math.max(1, Math.floor(ending.week || state.week || ENDING_TARGET_WEEK));
-    const endYear = Math.max(1, Math.floor(stats.year || Math.floor(endWeek / WEEKS_PER_YEAR)));
+    const endYear = Math.max(1, Math.floor(stats.year || (Math.floor((endWeek - 1) / WEEKS_PER_YEAR) + 1)));
     const isEarlyBad = ending.id === 'shutdown_bad' && endWeek < ENDING_TARGET_WEEK;
     const durationHeading = isEarlyBad
       ? `สรุปผลงานตลอด ${endYear} ปี (สัปดาห์ที่ ${endWeek})`
@@ -3168,10 +3168,18 @@ export function renderSheet(sheetEl, state, uiState) {
     } else {
       modeCard.appendChild(h('p', { class: 'card-desc' }, 'โหมดมาตรฐานซอย 9 (ปลดล็อกโหมดท้าทาย New Game+ ได้ด้านล่าง)'));
     }
-    if (Array.isArray(state.decadeReports) && state.decadeReports.length > 0) {
-      const latestDec = state.decadeReports[state.decadeReports.length - 1];
-      modeCard.appendChild(h('p', { class: 'card-desc note-line' }, `หมุดครบรอบล่าสุด: ปีที่ ${latestDec.year} · ลูกหลานรุ่นที่ ${Math.max(1, latestDec.maxGen || 1)} (${state.decadeReports.length}/5 หมุด)`));
+    const decList = Array.isArray(state.decadeReports) ? state.decadeReports : [];
+    if (decList.length > 0) {
+      const latestDec = decList[decList.length - 1];
+      modeCard.appendChild(h('p', { class: 'card-desc note-line' }, `หมุดครบรอบล่าสุด: ปีที่ ${latestDec.year} · ลูกหลานรุ่นที่ ${Math.max(1, latestDec.maxGen || 1)} (${decList.length}/5 หมุด)`));
     }
+    modeCard.appendChild(
+      hIcon('button', {
+        type: 'button',
+        class: decList.length > 0 ? 'btn-sage decade-history-btn' : 'btn-ghost decade-history-btn',
+        'data-act': 'openDecadeHistory',
+      }, 'trophy', `ดูประวัติหมุดครบรอบ (${decList.length}/5)`, 16)
+    );
     const soundCard = h('div', { class: 'card-item' });
     const sRow = h('div', { class: 'rule-row' });
     const sInfo = h('div', {});
@@ -3217,6 +3225,80 @@ export function renderSheet(sheetEl, state, uiState) {
       body.appendChild(hIcon('button', { type: 'button', class: 'btn-ghost', 'data-act': 'returnToTitle' }, 'building', 'กลับหน้าไตเติ้ล', 16));
     }
     body.appendChild(h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'resetGame' }, 'เริ่มเกมใหม่ทั้งหมด'));
+  } else if (activeKind === 'decadeHistory') {
+    titleEl.textContent = 'ประวัติหมุดครบรอบ';
+    const decList = Array.isArray(state.decadeReports) ? state.decadeReports : [];
+    const totalCol = getCollectionProgress(state).totalCount || 54;
+    if (decList.length === 0) {
+      const emptyCard = h('div', { class: 'card-item' });
+      emptyCard.append(
+        h('div', { class: 'card-title' }, 'ยังไม่มีหมุดครบรอบ'),
+        h('p', { class: 'card-desc' }, 'เมื่อบริหารหอครบปีที่ 10 / 20 / 30 / 40 / 50 ระบบจะบันทึกสรุปผลงานและรุ่นลูกหลานไว้ที่นี่อัตโนมัติ')
+      );
+      body.appendChild(emptyCard);
+    } else {
+      body.appendChild(h('p', { class: 'card-desc' }, `บันทึกหมุดครบรอบทั้งหมด ${decList.length}/5 หมุด (เก็บถาวรแม้แชทนิติเกิน 30 เธรด)`));
+      for (const rep of decList) {
+        const card = h('div', { class: 'card-item decade-report-card' });
+        const top = h('div', { class: 'card-top' });
+        top.append(
+          hIcon('span', { class: 'card-title' }, 'trophy', `ครบรอบปีที่ ${rep.year}`, 16),
+          h('span', { class: 'tag' }, `สัปดาห์ที่ ${rep.week}`)
+        );
+        const grid = h('div', { class: 'decade-stats-grid' });
+        const cells = [
+          { label: 'เงินหอ', val: `${Math.round(rep.cash || 0).toLocaleString()} บ.` },
+          { label: 'เรตติ้ง', val: `${Number(rep.mapRating ?? 4.2).toFixed(2)} / 5.00` },
+          { label: 'สมุดตำนาน', val: `${rep.collectionCount ?? 0}/${totalCol}` },
+          { label: 'ลูกบ้าน', val: `${rep.activeTenants ?? 0} คน` },
+          { label: 'ตระกูล', val: `${rep.familyTrees ?? 0} ตระกูล` },
+          { label: 'รุ่นสูงสุด', val: `รุ่นที่ ${Math.max(1, rep.maxGen || 1)}` },
+        ];
+        for (const c of cells) {
+          const cell = h('div', { class: 'decade-stat-cell' });
+          cell.append(
+            h('span', { class: 'decade-stat-label' }, c.label),
+            h('strong', { class: 'decade-stat-val' }, c.val)
+          );
+          grid.appendChild(cell);
+        }
+        card.append(top, grid);
+        body.appendChild(card);
+      }
+    }
+    body.appendChild(h('button', { type: 'button', class: 'btn-ghost confirm-btn', 'data-act': 'openSettings' }, 'กลับหน้าตั้งค่า'));
+  } else if (activeKind === 'confirmNewGame') {
+    titleEl.textContent = 'ยืนยันเริ่มเกมใหม่';
+    const curYear = Math.max(1, Math.floor((Math.max(1, Math.floor(state.week || 1)) - 1) / WEEKS_PER_YEAR) + 1);
+    const activeTenants = Object.values(state.persons || {}).filter((p) => p && p.status === 'active').length;
+    const colProg = getCollectionProgress(state);
+    const nextMut = modal?.mutatorId ? getMutatorMeta(modal.mutatorId) : null;
+    const nextModeLabel = nextMut ? `โหมดท้าทาย: ${nextMut.name}` : 'โหมดปกติ (มาตรฐานซอย 9)';
+
+    const warnCard = h('div', { class: 'card-item confirm-reset-card' });
+    const summaryList = h('div', { class: 'confirm-summary-list' });
+    const summaryRows = [
+      ['ความคืบหน้าปัจจุบัน', `ปีที่ ${curYear} (ส.${state.week || 1})`],
+      ['เงินหอปัจจุบัน', `${Math.round(state.cash || 0).toLocaleString()} บาท`],
+      ['จำนวนลูกบ้าน', `${activeTenants} คน`],
+      ['สมุดตำนานซอย 9', `${colProg.unlockedCount}/${colProg.totalCount}`],
+      ['โหมดใหม่ที่จะเริ่ม', nextModeLabel],
+    ];
+    for (const [label, value] of summaryRows) {
+      const row = h('div', { class: 'confirm-summary-row' });
+      row.append(h('span', {}, label), h('strong', {}, value));
+      summaryList.appendChild(row);
+    }
+    warnCard.append(
+      h('p', { class: 'card-desc confirm-warn-text' }, 'ข้อมูลเซฟปัจจุบันจะถูกล้างออกทั้งหมดเพื่อเริ่มรอบใหม่'),
+      summaryList
+    );
+    const btnRow = h('div', { class: 'confirm-actions' });
+    btnRow.append(
+      h('button', { type: 'button', class: 'btn-ghost confirm-btn', 'data-act': 'cancelConfirmNewGame' }, 'ยกเลิก'),
+      h('button', { type: 'button', class: 'btn-danger confirm-btn', 'data-act': 'confirmExecuteNewGame' }, 'ยืนยันเริ่มใหม่ (ล้างเซฟเดิม)')
+    );
+    body.append(warnCard, btnRow);
   } else if (activeKind === 'donate') {
     titleEl.textContent = 'สนับสนุนผู้พัฒนา';
     const card = h('div', { class: 'card-item' });

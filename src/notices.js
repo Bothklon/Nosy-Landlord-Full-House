@@ -62,3 +62,52 @@ export function initNotices(noticeBarEl, onDismiss) {
 
   return { inApp: appName };
 }
+
+/**
+ * v0.3.4: Actionable update bar (no blur/backdrop-filter, >= 44x44px buttons, >= 14px font).
+ * Calling onReload triggers location.reload() without clearing localStorage saves.
+ */
+export function hideUpdateBar(updateBarEl) {
+  if (!updateBarEl) return;
+  updateBarEl.hidden = true;
+  document.documentElement.classList.remove('has-update-bar');
+}
+
+export function showUpdateBar(updateBarEl, remoteVersion, { onReload, onDismiss } = {}) {
+  if (!updateBarEl || !remoteVersion) return false;
+  while (updateBarEl.firstChild) updateBarEl.removeChild(updateBarEl.firstChild);
+
+  const msg = document.createElement('span');
+  msg.className = 'update-bar-msg';
+  msg.textContent = `พบรุ่นใหม่ v${String(remoteVersion).trim()}`;
+
+  const actions = document.createElement('div');
+  actions.className = 'update-bar-actions';
+
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.className = 'update-bar-reload-btn';
+  reloadBtn.textContent = 'รีโหลดอัปเดต';
+  reloadBtn.addEventListener('click', () => {
+    if (typeof onReload === 'function') {
+      onReload();
+    } else if (typeof location !== 'undefined') {
+      location.reload();
+    }
+  });
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'update-bar-close-btn';
+  closeBtn.textContent = 'ปิด';
+  closeBtn.addEventListener('click', () => {
+    hideUpdateBar(updateBarEl);
+    if (typeof onDismiss === 'function') onDismiss();
+  });
+
+  actions.append(reloadBtn, closeBtn);
+  updateBarEl.append(msg, actions);
+  updateBarEl.hidden = false;
+  document.documentElement.classList.add('has-update-bar');
+  return true;
+}

@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.3.3';
+export const GAME_VERSION = '0.3.4';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 export const WEEKS_PER_YEAR = 4;
@@ -2495,10 +2495,40 @@ export function handleAge70Passing(state, personId, lifeNotices = null) {
 export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
   const activePersons = Object.values(state.persons).filter((p) => p.status === 'active');
 
-  const singles = activePersons.filter(
+  const cleanupHouseholdAfterLeave = (hh, rm, departedWasHead) => {
+    if (!hh) return false;
+    if (hh.memberIds.length === 0) {
+      if (rm) rm.householdId = null;
+      delete state.households[hh.id];
+      return true;
+    }
+    const hasHead = hh.memberIds.some((mid) => state.persons[mid]?.relationToHead === 'head');
+    if (departedWasHead || !hasHead) {
+      const nextHead = state.persons[hh.memberIds[0]];
+      if (nextHead) nextHead.relationToHead = 'head';
+    }
+    return false;
+  };
+
+  const baseSingles = activePersons.filter(
     (p) => !p.partnerId && p.age >= 20 && p.age <= 55 && p.mood >= 55 && p.householdId
   );
-  if (singles.length >= 2) {
+  const maxPairsThisWeek = baseSingles.length >= 4 ? 2 : (baseSingles.length >= 2 ? 1 : 0);
+  const matchedIds = new Set();
+
+  for (let pairAttempt = 0; pairAttempt < maxPairsThisWeek; pairAttempt += 1) {
+    const singles = Object.values(state.persons).filter(
+      (p) => p && p.status === 'active'
+        && !matchedIds.has(p.id)
+        && !p.partnerId
+        && p.age >= 20
+        && p.age <= 55
+        && p.mood >= 55
+        && p.householdId
+        && state.households[p.householdId]
+    );
+    if (singles.length < 2) break;
+
     const a = hrRng.pick(singles);
     const candidates = singles.filter(
       (b) => b.id !== a.id
@@ -2506,66 +2536,123 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
         && Math.abs(a.age - b.age) <= 18
         && !areRelated(state, a, b)
     );
-    if (candidates.length > 0) {
-      const b = hrRng.pick(candidates);
-      let chance = 0.035;
-      // Wire romanceBonus directly from traits.json + couple_spark (+35% cross-room romance)
-      const seenBonus = new Set();
-      for (const tid of [...(a.traits || []), ...(b.traits || [])]) {
-        if (seenBonus.has(tid)) continue;
-        const tm = getTraitMeta(tid);
-        if (tm?.romanceBonus) {
-          chance += safeNum(tm.romanceBonus, 0);
-          seenBonus.add(tid);
-        }
-      }
-      const rmCheckA = state.households[a.householdId]?.roomId ? state.rooms[state.households[a.householdId].roomId] : null;
-      const rmCheckB = state.households[b.householdId]?.roomId ? state.rooms[state.households[b.householdId].roomId] : null;
-      if (rmCheckA && rmCheckB && rmCheckA.floor === rmCheckB.floor
-        && ((rmCheckA.slot + (rmCheckA.width || 1) === rmCheckB.slot) || (rmCheckB.slot + (rmCheckB.width || 1) === rmCheckA.slot))
-        && (a.traits || []).includes('romantic') && (b.traits || []).includes('romantic')) {
-        chance *= 1.35;
-      }
-      const season = getSeasonInfo(state.week, state.mutator);
-      if (season.id === 'cool') chance *= 1.35;
-      if (season.festivalId === 'valentine') chance *= 1.4;
-      if (safeNum(state.bigEventLastWeek?.mookata, 0) > 0 && state.week - state.bigEventLastWeek.mookata <= 8) {
-        chance *= 1.3;
-      }
+    if (candidates.length === 0) continue;
 
-      if (hrRng.chance(chance)) {
-        const hhA = state.households[a.householdId];
-        const hhB = state.households[b.householdId];
-        const rmA = hhA?.roomId ? state.rooms[hhA.roomId] : null;
-        const rmB = hhB?.roomId ? state.rooms[hhB.roomId] : null;
-        if (hhA && hhB && rmA && rmB) {
-          const capA = activeData.catalog.ROOM_TIERS[String(rmA.level)]?.maxOccupants || 3;
-          if (hhA.memberIds.length + hhB.memberIds.length <= capA) {
-            a.partnerId = b.id;
-            b.partnerId = a.id;
-            for (const mid of hhB.memberIds) {
-              const mp = state.persons[mid];
-              if (mp) {
-                mp.householdId = hhA.id;
-                if (mid === b.id) mp.relationToHead = 'partner';
-                hhA.memberIds.push(mid);
-              }
-            }
-            hhA.shadyDealActive = hhA.shadyDealActive || hhB.shadyDealActive;
-            rmB.householdId = null;
-            delete state.households[hhB.id];
-            state.stats.marriages += 1;
-            rmA.blessedEvents = safeNum(rmA.blessedEvents, 0) + 1;
-            if (rmA.blessedEvents >= 2 && rmA.legacy !== 'blessed') {
-              rmA.legacy = 'blessed';
-              pushLog(state, `ห้อง ${formatRoomTag(rmA)} กลายเป็น "ห้องมงคล" (ค่าเช่า +8%)!`, 'life');
-            }
-            const msg = `${a.name} กับ ${b.name} แต่งงานย้ายรวมห้องชั้น ${rmA.floor} แล้ว!`;
-            pushLog(state, msg, 'life');
-            if (Array.isArray(lifeNotices)) lifeNotices.push({ kind: 'marriage', text: msg });
-          }
-        }
+    const b = hrRng.pick(candidates);
+    let chance = 0.05;
+    // Wire romanceBonus directly from traits.json + couple_spark (+35% cross-room romance)
+    const seenBonus = new Set();
+    for (const tid of [...(a.traits || []), ...(b.traits || [])]) {
+      if (seenBonus.has(tid)) continue;
+      const tm = getTraitMeta(tid);
+      if (tm?.romanceBonus) {
+        chance += safeNum(tm.romanceBonus, 0);
+        seenBonus.add(tid);
       }
+    }
+    const rmCheckA = state.households[a.householdId]?.roomId ? state.rooms[state.households[a.householdId].roomId] : null;
+    const rmCheckB = state.households[b.householdId]?.roomId ? state.rooms[state.households[b.householdId].roomId] : null;
+    if (rmCheckA && rmCheckB && rmCheckA.floor === rmCheckB.floor
+      && ((rmCheckA.slot + (rmCheckA.width || 1) === rmCheckB.slot) || (rmCheckB.slot + (rmCheckB.width || 1) === rmCheckA.slot))
+      && (a.traits || []).includes('romantic') && (b.traits || []).includes('romantic')) {
+      chance *= 1.35;
+    }
+    const season = getSeasonInfo(state.week, state.mutator);
+    if (season.id === 'cool') chance *= 1.35;
+    if (season.festivalId === 'valentine') chance *= 1.4;
+    if (safeNum(state.bigEventLastWeek?.mookata, 0) > 0 && state.week - state.bigEventLastWeek.mookata <= 8) {
+      chance *= 1.3;
+    }
+
+    if (!hrRng.chance(chance)) continue;
+
+    const hhA = state.households[a.householdId];
+    const hhB = state.households[b.householdId];
+    const rmA = hhA?.roomId ? state.rooms[hhA.roomId] : null;
+    const rmB = hhB?.roomId ? state.rooms[hhB.roomId] : null;
+    if (!hhA || !hhB || !rmA || !rmB) continue;
+
+    const capA = activeData.catalog.ROOM_TIERS[String(rmA.level)]?.maxOccupants || 3;
+    const capB = activeData.catalog.ROOM_TIERS[String(rmB.level)]?.maxOccupants || 3;
+    let targetRoom = null;
+
+    if (hhA.memberIds.length + 1 <= capA) {
+      // Move ONLY b into hhA (never drag b's parents/siblings)
+      const bWasHead = b.relationToHead === 'head';
+      const bHadShadyDeal = Boolean(hhB.shadyDealActive);
+      hhB.memberIds = hhB.memberIds.filter((id) => id !== b.id);
+      a.partnerId = b.id;
+      b.partnerId = a.id;
+      b.householdId = hhA.id;
+      b.relationToHead = 'partner';
+      if (!hhA.memberIds.includes(b.id)) hhA.memberIds.push(b.id);
+      const hhBEmptied = cleanupHouseholdAfterLeave(hhB, rmB, bWasHead);
+      if (hhBEmptied && bHadShadyDeal) {
+        hhA.shadyDealActive = true;
+      }
+      targetRoom = rmA;
+    } else if (hhB.memberIds.length + 1 <= capB) {
+      // Fallback: move ONLY a into hhB
+      const aWasHead = a.relationToHead === 'head';
+      const aHadShadyDeal = Boolean(hhA.shadyDealActive);
+      hhA.memberIds = hhA.memberIds.filter((id) => id !== a.id);
+      a.partnerId = b.id;
+      b.partnerId = a.id;
+      a.householdId = hhB.id;
+      a.relationToHead = 'partner';
+      if (!hhB.memberIds.includes(a.id)) hhB.memberIds.push(a.id);
+      const hhAEmptied = cleanupHouseholdAfterLeave(hhA, rmA, aWasHead);
+      if (hhAEmptied && aHadShadyDeal) {
+        hhB.shadyDealActive = true;
+      }
+      targetRoom = rmB;
+    } else {
+      // Both rooms full: if a vacant room exists, move ONLY a and b into a new household there
+      const vacantRooms = getVacantRooms(state);
+      if (vacantRooms.length > 0) {
+        const vacantRm = vacantRooms[0];
+        const aWasHead = a.relationToHead === 'head';
+        const bWasHead = b.relationToHead === 'head';
+        hhA.memberIds = hhA.memberIds.filter((id) => id !== a.id);
+        hhB.memberIds = hhB.memberIds.filter((id) => id !== b.id);
+        const newHhId = nextId(state, 'hh');
+        a.partnerId = b.id;
+        b.partnerId = a.id;
+        a.householdId = newHhId;
+        b.householdId = newHhId;
+        a.relationToHead = 'head';
+        b.relationToHead = 'partner';
+        state.households[newHhId] = {
+          id: newHhId,
+          roomId: vacantRm.id,
+          memberIds: [a.id, b.id],
+          rentArrears: 0,
+          shadyDealActive: false,
+          shadyDecision: null,
+          shadyDealCooldownUntil: 0,
+          moveLockUntil: 0,
+          pendingRentDefer: null,
+          createdWeek: state.week,
+        };
+        vacantRm.householdId = newHhId;
+        cleanupHouseholdAfterLeave(hhA, rmA, aWasHead);
+        cleanupHouseholdAfterLeave(hhB, rmB, bWasHead);
+        targetRoom = vacantRm;
+      }
+    }
+
+    if (targetRoom) {
+      matchedIds.add(a.id);
+      matchedIds.add(b.id);
+      state.stats.marriages += 1;
+      targetRoom.blessedEvents = safeNum(targetRoom.blessedEvents, 0) + 1;
+      if (targetRoom.blessedEvents >= 2 && targetRoom.legacy !== 'blessed') {
+        targetRoom.legacy = 'blessed';
+        pushLog(state, `ห้อง ${formatRoomTag(targetRoom)} กลายเป็น "ห้องมงคล" (ค่าเช่า +8%)!`, 'life');
+      }
+      const msg = `${a.name} กับ ${b.name} แต่งงานย้ายรวมห้องชั้น ${targetRoom.floor} แล้ว!`;
+      pushLog(state, msg, 'life');
+      if (Array.isArray(lifeNotices)) lifeNotices.push({ kind: 'marriage', text: msg });
     }
   }
 
@@ -5948,7 +6035,7 @@ export function tickWeek(state) {
         bonus: 2400,
       };
     }
-    next.annualAwards = [award, ...next.annualAwards].slice(0, 20);
+    next.annualAwards = [award, ...next.annualAwards].slice(0, 60);
     next.cash = Math.round(next.cash + award.bonus);
     pushLog(next, `รางวัลหอพักประจำปีที่ ${awardYear}: ${award.title} (+${award.bonus.toLocaleString()} บาท)`, 'event');
     if (!next.pendingEvent) {
@@ -6052,7 +6139,12 @@ export function tickWeek(state) {
   // 7.5 v0.3.3: Non-blocking Decade Milestones (Years 10 / 20 / 30 / 40 / 50)
   const decadeTriggered = processDecadeMilestones(next);
 
-  // 8. v0.3.3: Evaluate 6 Endings (Bad Ending every week; 5 Main Endings at Year 60 / week >= 240)
+  // 7.8 v0.3.4: Track bankrupt weeks when cash is negative after weekly settlement
+  if (Number.isFinite(next.cash) && next.cash < 0) {
+    next.stats.bankruptWeeks = safeNum(next.stats.bankruptWeeks, 0) + 1;
+  }
+
+  // 8. v0.3.4: Evaluate 6 Endings (Bad Ending every week; 5 Main Endings at Year 60 / week >= 240)
   const triggeredEnding = evaluateEnding(next);
   if (triggeredEnding) {
     next.endingReached = triggeredEnding;
@@ -6237,7 +6329,7 @@ export function evaluateEnding(state) {
   const unlockedThemes = unlockedThemesList.length;
   const netWorth = computeNetWorth(state);
   const curWeek = Math.max(1, Math.floor(safeNum(state.week, 1)));
-  const curYear = Math.max(1, Math.floor(curWeek / WEEKS_PER_YEAR));
+  const curYear = Math.max(1, Math.floor((curWeek - 1) / WEEKS_PER_YEAR) + 1);
 
   const buildPayload = (endingId) => {
     const meta = findEnding(endingId) || DEFAULT_ENDINGS[DEFAULT_ENDINGS.length - 1];
@@ -6282,13 +6374,12 @@ export function evaluateEnding(state) {
 
   const hasShrineOnR = Array.isArray(state.communal?.R) && state.communal.R.some((it) => it && it.id === 'shrine');
   const legacyResolved = safeNum(state.stats?.legacyEventsResolved, 0);
-  if (hasShrineOnR && (state.buildingTheme === 'mu_gold' || (state.buildingTheme === 'classic' && legacyResolved >= 4))) {
+  if (hasShrineOnR && (state.buildingTheme === 'mu_gold' || (unlockedThemesList.includes('mu_gold') && legacyResolved >= 6))) {
     return buildPayload('mu_empire');
   }
 
-  const shadyCount = safeNum(state.stats?.shadyActionsCount, 0)
-    + (safeNum(state.stats?.totalBribeCollected, 0) > 0 ? 1 : 0);
-  if (heat < 100 && pageRisk < 100 && netWorth >= 400000 && shadyCount >= 3) {
+  const shadyCount = safeNum(state.stats?.shadyActionsCount, 0);
+  if (heat < 100 && pageRisk < 100 && netWorth >= 1000000 && shadyCount >= 8) {
     return buildPayload('shady_tycoon');
   }
 

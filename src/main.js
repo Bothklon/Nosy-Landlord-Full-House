@@ -96,7 +96,7 @@ import { createActorMotion } from './core/actor-motion.js';
 import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
 import { createRedrawController } from './redraw.js';
-import { initNotices, shouldNotifyVersionChange } from './notices.js';
+import { initNotices, shouldNotifyVersionChange, showUpdateBar, hideUpdateBar } from './notices.js';
 import {
   renderHud,
   updateTimeBarOnly,
@@ -122,7 +122,31 @@ const sheetEl = document.getElementById('sheet');
 const tutorialCardEl = document.getElementById('tutorial-card');
 const titleScreenEl = document.getElementById('title-screen');
 const noticeBarEl = document.getElementById('notice-bar');
+const updateBarEl = document.getElementById('update-bar');
 const appEl = document.getElementById('app');
+
+const VERSION_CHECK_THROTTLE_MS = 5 * 60 * 1000;
+let lastVersionCheckTs = 0;
+
+async function checkRemoteVersionThrottled(force = false) {
+  try {
+    const now = Date.now();
+    if (!force && now - lastVersionCheckTs < VERSION_CHECK_THROTTLE_MS) return false;
+    lastVersionCheckTs = now;
+    const res = await fetch('./version.json', { cache: 'no-cache' });
+    if (!res.ok) return false;
+    const data = await res.json();
+    const remoteVer = data?.version || '';
+    if (shouldNotifyVersionChange(GAME_VERSION, remoteVer)) {
+      showUpdateBar(updateBarEl, remoteVer, { onReload: () => location.reload() });
+      return true;
+    }
+    hideUpdateBar(updateBarEl);
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 let state = null;
 const timeCtrl = createTimeController({ speed: 1 });
@@ -185,7 +209,8 @@ if (typeof window !== 'undefined') {
     evaluate: () => state && evaluateEnding(state),
     previewEnding: (endingObj) => {
       if (!state || !endingObj) return false;
-      state = { ...state, endingReached: endingObj };
+      const syncedWeek = Number.isFinite(Number(endingObj.week)) ? Math.max(1, Math.floor(Number(endingObj.week))) : state.week;
+      state = { ...state, week: syncedWeek, endingReached: endingObj };
       uiState.modal = null;
       uiState.showTitle = false;
       renderAll();
@@ -197,6 +222,31 @@ if (typeof window !== 'undefined') {
       renderAll();
       return true;
     },
+    openSettings: () => {
+      uiState.showTitle = false;
+      uiState.modal = { kind: 'settings' };
+      renderAll();
+      return true;
+    },
+    openDecadeHistory: () => {
+      uiState.showTitle = false;
+      uiState.modal = { kind: 'decadeHistory' };
+      renderAll();
+      return true;
+    },
+    openConfirmReset: (mutatorId = null) => {
+      uiState.showTitle = false;
+      uiState.modal = { kind: 'confirmNewGame', mode: mutatorId ? 'mutator' : 'reset', mutatorId: mutatorId || null, returnTo: 'settings' };
+      renderAll();
+      return true;
+    },
+    seedDecadeReports: (reports) => {
+      if (!state || !Array.isArray(reports)) return false;
+      state = { ...state, decadeReports: reports.slice(-10) };
+      renderAll();
+      return true;
+    },
+    showUpdateBar: (ver) => showUpdateBar(updateBarEl, ver, { onReload: () => location.reload() }),
     startMutator: (mutatorId) => {
       clearLocal();
       uiState.modal = null;
@@ -291,8 +341,10 @@ const dialogObserver = new MutationObserver(() => {
   appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
   if (sheetEl.open) {
     if (toastEl.parentElement !== sheetEl) sheetEl.appendChild(toastEl);
-  } else if (toastEl.parentElement !== appEl) {
-    appEl.appendChild(toastEl);
+    if (updateBarEl && updateBarEl.parentElement !== sheetEl) sheetEl.appendChild(updateBarEl);
+  } else {
+    if (toastEl.parentElement !== appEl) appEl.appendChild(toastEl);
+    if (updateBarEl && updateBarEl.parentElement !== document.body) document.body.insertBefore(updateBarEl, appEl);
   }
 });
 dialogObserver.observe(sheetEl, { attributes: true, attributeFilter: ['open'] });
@@ -1080,8 +1132,31 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'openDecadeHistory') {
+    uiState.modal = { kind: 'decadeHistory' };
+    renderAll();
+    return;
+  }
   if (act === 'startMutatorGame') {
     const mutId = target.dataset.mutatorId || null;
+    uiState.modal = { kind: 'confirmNewGame', mode: 'mutator', mutatorId: mutId, returnTo: 'ngPlus' };
+    renderAll();
+    return;
+  }
+  if (act === 'resetGame') {
+    uiState.modal = { kind: 'confirmNewGame', mode: 'reset', mutatorId: null, returnTo: 'settings' };
+    renderAll();
+    return;
+  }
+  if (act === 'cancelConfirmNewGame') {
+    const back = uiState.modal?.returnTo || null;
+    uiState.modal = back ? { kind: back } : null;
+    renderAll();
+    return;
+  }
+  if (act === 'confirmExecuteNewGame') {
+    const mode = uiState.modal?.mode || 'reset';
+    const mutId = uiState.modal?.mutatorId || null;
     clearLocal();
     uiState.modal = null;
     uiState.monthlyReport = null;
@@ -1089,30 +1164,27 @@ function handleAction(target) {
     uiState.lifeQueue = [];
     uiState.activeBubble = null;
     uiState.showTitle = false;
-    uiState.tutorialStep = null;
-    state = startNewGameWithMutator(mutId, Date.now());
-    saveLocal(state);
-    actorMotion.reset();
-    banterCtrl.clear();
-    fitCamera();
-    renderAll(true);
-    const mutMeta = getMutatorMeta(state.mutator);
-    showToast(mutMeta ? `เริ่มโหมดท้าทาย: ${mutMeta.name}` : 'เริ่มเกมใหม่ (โหมดปกติ)');
+    if (mode === 'mutator') {
+      uiState.tutorialStep = null;
+      state = startNewGameWithMutator(mutId, Date.now());
+      saveLocal(state);
+      actorMotion.reset();
+      banterCtrl.clear();
+      fitCamera();
+      renderAll(true);
+      const mutMeta = getMutatorMeta(state.mutator);
+      showToast(mutMeta ? `เริ่มโหมดท้าทาย: ${mutMeta.name}` : 'เริ่มเกมใหม่ (โหมดปกติ)');
+    } else {
+      uiState.tutorialStep = 'build_stairs';
+      state = createInitialState(Date.now());
+      saveLocal(state);
+      actorMotion.reset();
+      banterCtrl.clear();
+      fitCamera();
+      renderAll(true);
+      showToast('เริ่มเกมใหม่เรียบร้อย');
+    }
     return;
-  }
-  if (act === 'resetGame') {
-    clearLocal();
-    uiState.modal = null;
-    uiState.monthlyReport = null;
-    uiState.activeBubble = null;
-    uiState.tutorialStep = 'build_stairs';
-    state = createInitialState(Date.now());
-    saveLocal(state);
-    actorMotion.reset();
-    banterCtrl.clear();
-    fitCamera();
-    renderAll(true);
-    showToast('เริ่มเกมใหม่เรียบร้อย');
   }
 }
 
@@ -1213,6 +1285,8 @@ document.addEventListener('visibilitychange', () => {
   syncPauseFlags();
   if (document.hidden) {
     audioSfx.suspend();
+  } else {
+    checkRemoteVersionThrottled(false);
   }
 });
 new ResizeObserver(() => fitCamera()).observe(stageEl);
@@ -1276,9 +1350,19 @@ function loop(ts) {
 
     if (ticks > 0) {
       const prevUnread = (Array.isArray(state.chats) ? state.chats : []).filter((m) => !m.read).length;
+      const prevMajor = state.majorEvent;
       const res = tickWeek(state);
       state = res.state;
       saveLocal(state);
+      const nextMajor = state.majorEvent;
+      const isNewMajorPending = Boolean(
+        nextMajor && nextMajor.pendingChoice
+        && (!prevMajor || prevMajor.startedWeek !== nextMajor.startedWeek || prevMajor.id !== nextMajor.id)
+      );
+      if (isNewMajorPending) {
+        timeCtrl.setSpeed(0);
+        showToast('เกิดเหตุการณ์ใหญ่! หยุดเวลาชั่วคราวให้ตัดสินใจ');
+      }
       const nextUnread = (Array.isArray(state.chats) ? state.chats : []).filter((m) => !m.read).length;
       if (nextUnread > prevUnread) {
         audioSfx.play('chat', { speed: snap.speed });
@@ -1352,8 +1436,11 @@ async function boot() {
   uiState.soundMuted = Boolean(meta.soundMuted);
   audioSfx.setMuted(uiState.soundMuted);
   const remoteVer = loaded?.version?.version || '';
+  lastVersionCheckTs = Date.now();
   if (shouldNotifyVersionChange(GAME_VERSION, remoteVer)) {
-    showToast(`ตรวจพบรุ่นใหม่ v${remoteVer} กดรีโหลดเพื่ออัปเดต`);
+    showUpdateBar(updateBarEl, remoteVer, { onReload: () => location.reload() });
+  } else {
+    hideUpdateBar(updateBarEl);
   }
   if (shouldNotifyVersionChange(meta.lastSeenVersion, GAME_VERSION)) {
     uiState.showTitle = true;

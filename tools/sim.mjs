@@ -59,8 +59,11 @@ import { createRand } from '../src/rng.js';
 const data = await loadDataInNode();
 initGameData(data);
 
+const PLAYER_PROFILES = Object.freeze(['balanced', 'family', 'mu', 'shady', 'viral']);
+
 function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
   const forcedMutator = opts.forcedMutator !== undefined ? opts.forcedMutator : undefined;
+  const profiles = Array.isArray(opts.profiles) && opts.profiles.length > 0 ? opts.profiles : null;
   let nanRuns = 0;
   let softlockRuns = 0;
   let totalCash = 0;
@@ -83,6 +86,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
   let communalBuilt = 0;
   let totalFamilyTrees = 0;
   let maxFamilyGenSum = 0;
+  let runsWithMaxGen3 = 0;
   let familyCycleRuns = 0;
   let zoneDramaCount = 0;
   let legacyDramaCount = 0;
@@ -97,14 +101,25 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
   let maxSaveJsonBytes = 0;
   let decadeMilestonesHit = 0;
   let earlyGoodEndings = 0;
-  const endingCounts = {
+  const makeEndingBucket = () => ({
     shutdown_bad: 0,
     mu_empire: 0,
     shady_tycoon: 0,
     grand_family: 0,
     viral_legend: 0,
     dream_dorm: 0,
-  };
+  });
+  const endingCounts = makeEndingBucket();
+  const profileStats = {};
+  for (const pf of profiles || ['default']) {
+    profileStats[pf] = {
+      runs: 0,
+      endings: makeEndingBucket(),
+      maxGenSum: 0,
+      maxGen3Count: 0,
+      netWorthSum: 0,
+    };
+  }
   const mutatorRuns = { normal: 0, permanent_flood: 0, haunted_dorm: 0, press_x2: 0 };
 
   function hasFamilyCycle(stateObj, famResult) {
@@ -138,7 +153,12 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
 
   for (let i = 0; i < runs; i += 1) {
     const botRng = createRand(seedOffset + i * 31);
-    const shadyBias = 0.25 + botRng.next() * 0.55;
+    const profile = profiles ? profiles[i % profiles.length] : 'balanced';
+    const shadyBias = profile === 'shady'
+      ? (0.65 + botRng.next() * 0.25)
+      : (profile === 'mu'
+        ? botRng.next() * 0.10
+        : (profile === 'balanced' ? botRng.next() * 0.15 : 0));
     const mod10 = i % 10;
     const runMutator = forcedMutator !== undefined
       ? forcedMutator
@@ -147,6 +167,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
     let s = createInitialState({ seed: seedOffset + 50000 + i * 17, mutator: runMutator });
     let peakHeat = 0;
     let recordedEnding = false;
+    let runEndingId = null;
 
     for (let w = 0; w < weeksPerRun; w += 1) {
       // Resolve pending events (police_raid, page_expose, deposit_drama, arc)
@@ -180,11 +201,21 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
           const pumpCost = s.staff?.tech ? 1200 : 2500;
           pickChoice = s.cash >= pumpCost ? 'pump' : 'evacuate';
         } else if (eid === 'youtuber_raid') {
-          pickChoice = s.heat < 30 ? 'welcome' : (s.cash >= 5000 ? 'hush' : 'decline');
+          if (profile === 'shady') {
+            pickChoice = s.cash >= 3000 ? 'hush' : 'decline';
+          } else if (profile === 'viral') {
+            pickChoice = s.heat < 35 ? 'welcome' : 'decline';
+          } else {
+            pickChoice = s.heat < 30 ? 'welcome' : 'decline';
+          }
         } else if (eid === 'rooftop_festival') {
           pickChoice = s.cash >= 8000 ? 'grand' : (s.cash >= 2500 ? 'budget' : 'skip');
         } else if (eid === 'rival_dorm') {
-          pickChoice = s.cash >= 4000 ? (botRng.chance(0.5) ? 'promo' : 'spy') : 'discount';
+          if (profile === 'shady') {
+            pickChoice = s.cash >= 1200 ? 'spy' : 'discount';
+          } else {
+            pickChoice = s.cash >= 4000 ? 'promo' : 'discount';
+          }
         }
         const mRes = resolveMajorEvent(s, pickChoice);
         if (mRes.ok) s = mRes.state;
@@ -199,9 +230,13 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
         }
       }
 
-      // Manage map rating if it dips below 3.8
-      if ((s.mapRating || 4.2) < 3.8 && s.cash >= 6000 && botRng.chance(0.25)) {
-        const mrRes = manageMapReview(s, botRng.chance(0.6) ? 'apologize' : 'boost');
+      // Manage map rating
+      const ratingThreshold = profile === 'viral' ? 4.85 : (profile === 'shady' ? 4.4 : 3.8);
+      if ((s.mapRating || 4.2) < ratingThreshold && s.cash >= 6000 && botRng.chance(profile === 'shady' ? 0.35 : 0.25)) {
+        const reviewMode = profile === 'shady'
+          ? 'boost'
+          : (profile === 'viral' || profile === 'family' || profile === 'mu' ? 'apologize' : (botRng.chance(0.85) ? 'apologize' : 'boost'));
+        const mrRes = manageMapReview(s, reviewMode);
         if (mrRes.ok) s = mrRes.state;
       }
 
@@ -224,11 +259,23 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
           if (pRes.ok) s = pRes.state;
         }
       }
-      if (s.cash >= 100000 && botRng.chance(0.18)) {
-        const nextTheme = getBuildingThemesCatalog().find((th) => th.cost > 0 && !(s.unlockedThemes || []).includes(th.id) && s.cash >= th.cost + 20000);
-        if (nextTheme) {
-          const tRes = buyOrSelectTheme(s, nextTheme.id);
-          if (tRes.ok) s = tRes.state;
+      if (s.cash >= 100000 && botRng.chance(0.2)) {
+        const allThemes = getBuildingThemesCatalog();
+        if (profile === 'mu') {
+          const muTheme = allThemes.find((th) => th.id === 'mu_gold');
+          if (muTheme && !(s.unlockedThemes || []).includes('mu_gold') && s.cash >= muTheme.cost + 15000) {
+            const tRes = buyOrSelectTheme(s, 'mu_gold');
+            if (tRes.ok) s = tRes.state;
+          } else if ((s.unlockedThemes || []).includes('mu_gold') && s.buildingTheme !== 'mu_gold') {
+            const tRes = buyOrSelectTheme(s, 'mu_gold');
+            if (tRes.ok) s = tRes.state;
+          }
+        } else {
+          const nextTheme = allThemes.find((th) => th.cost > 0 && th.id !== 'mu_gold' && !(s.unlockedThemes || []).includes(th.id) && s.cash >= th.cost + 20000);
+          if (nextTheme) {
+            const tRes = buyOrSelectTheme(s, nextTheme.id);
+            if (tRes.ok) s = tRes.state;
+          }
         }
       }
 
@@ -420,7 +467,8 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
         if (evRes.ok) s = evRes.state;
       }
 
-      if (roomList.length > 0 && s.cash >= 8500 && botRng.chance(0.12)) {
+      const upgradeChance = profile === 'family' ? 0.45 : 0.12;
+      if (roomList.length > 0 && s.cash >= 8500 && botRng.chance(upgradeChance)) {
         const rm = botRng.pick(roomList);
         if (rm && rm.level < 3) {
           const res = upgradeRoom(s, rm.id);
@@ -439,6 +487,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
       if (s.endingReached && !recordedEnding) {
         recordedEnding = true;
         const eid = s.endingReached.id;
+        runEndingId = eid;
         if (eid !== 'shutdown_bad' && s.week < ENDING_TARGET_WEEK) {
           earlyGoodEndings += 1;
         }
@@ -460,6 +509,17 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
     const fam = buildFamilyTrees(s);
     const runMaxGen = (fam.trees || []).reduce((mx, t) => Math.max(mx, t.generationCount || 0), 0);
     maxFamilyGenSum += runMaxGen;
+    if (runMaxGen >= 3) runsWithMaxGen3 += 1;
+    const pfKey = profiles ? profile : 'default';
+    if (profileStats[pfKey]) {
+      profileStats[pfKey].runs += 1;
+      profileStats[pfKey].maxGenSum += runMaxGen;
+      if (runMaxGen >= 3) profileStats[pfKey].maxGen3Count += 1;
+      profileStats[pfKey].netWorthSum += computeNetWorth(s);
+      if (runEndingId && profileStats[pfKey].endings[runEndingId] !== undefined) {
+        profileStats[pfKey].endings[runEndingId] += 1;
+      }
+    }
     if (weeksPerRun >= 240) {
       totalFamilyTrees += (fam.trees || []).length;
       if (!Array.isArray(fam.trees) || hasFamilyCycle(s, fam)) {
@@ -517,9 +577,21 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
   const endSummary = Object.entries(endingCounts)
     .map(([k, v]) => `${k}=${v} (${((v / runs) * 100).toFixed(1)}%)`)
     .join(', ');
-  console.log(`v0.3.3 Endings:  ${endSummary}`);
-  console.log(`v0.3.3 Guard:    decadeMilestones=${decadeMilestonesHit} | earlyGoodEndings=${earlyGoodEndings}${weeksPerRun >= 240 ? ` | maxSaveJsonBytes=${maxSaveJsonBytes.toLocaleString()}` : ''}`);
-  console.log(`v0.3.3 Mutators: normal=${mutatorRuns.normal}, permanent_flood=${mutatorRuns.permanent_flood}, haunted_dorm=${mutatorRuns.haunted_dorm}, press_x2=${mutatorRuns.press_x2}`);
+  const pctMaxGen3 = ((runsWithMaxGen3 / runs) * 100).toFixed(1);
+  console.log(`v0.3.4 Endings:  ${endSummary}`);
+  console.log(`v0.3.4 Family:   avgMaxFamilyGen=${avgMaxFamilyGen} | maxGen>=3=${runsWithMaxGen3}/${runs} (${pctMaxGen3}%)`);
+  console.log(`v0.3.4 Guard:    decadeMilestones=${decadeMilestonesHit} | earlyGoodEndings=${earlyGoodEndings}${weeksPerRun >= 240 ? ` | maxSaveJsonBytes=${maxSaveJsonBytes.toLocaleString()}` : ''}`);
+  console.log(`v0.3.4 Mutators: normal=${mutatorRuns.normal}, permanent_flood=${mutatorRuns.permanent_flood}, haunted_dorm=${mutatorRuns.haunted_dorm}, press_x2=${mutatorRuns.press_x2}`);
+  if (profiles) {
+    console.log(`--- Per-Profile Breakdown (${runs / profiles.length} runs each) ---`);
+    for (const pf of profiles) {
+      const ps = profileStats[pf];
+      const pfEnds = Object.entries(ps.endings)
+        .map(([k, v]) => `${k}=${v}(${((v / ps.runs) * 100).toFixed(0)}%)`)
+        .join(', ');
+      console.log(`  [${pf.padEnd(8)}] avgGen=${(ps.maxGenSum / ps.runs).toFixed(2)} | gen>=3=${((ps.maxGen3Count / ps.runs) * 100).toFixed(1)}% | avgNW=${Math.round(ps.netWorthSum / ps.runs).toLocaleString()} | ${pfEnds}`);
+    }
+  }
 
   return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, avgMaxFamilyGen, avgNetWorth, maxSaveJsonBytes, decadeMilestonesHit, earlyGoodEndings, endingCounts };
 }
@@ -539,10 +611,10 @@ function runArchetypeSanityCheck() {
         s.communal.R = [{ id: 'shrine', startSlot: 0, slots: 1, level: 1 }];
         s.buildingTheme = 'mu_gold';
       } else if (arch === 'shady_tycoon') {
-        s.cash = 420000 + i * 10000;
+        s.cash = 1050000 + i * 10000;
         s.heat = 35;
         s.pageRisk = 20;
-        s.stats.shadyActionsCount = 4;
+        s.stats.shadyActionsCount = 8;
       } else if (arch === 'grand_family') {
         s.persons = {
           g1a: { id: 'g1a', name: 'ปู่ หนึ่ง', age: 66, status: 'active', mood: 80, partnerId: 'g1b', parentIds: [] },
@@ -576,7 +648,7 @@ function runArchetypeSanityCheck() {
 }
 
 const s60 = runSuite('Mid-Game Suite (60 Weeks / Year 15)', 500, 60, 10000);
-const s240 = runSuite('Year-60 Full Horizon Suite (240 Weeks / 60 Years)', 300, 240, 90000);
+const s240 = runSuite('Year-60 Full Horizon Suite (240 Weeks / 60 Years — 5 Profiles × 60)', 300, 240, 90000, { profiles: PLAYER_PROFILES });
 const s320 = runSuite('Year-80 Endless Soak Suite (320 Weeks / 80 Years)', 100, 320, 190000);
 const mFlood = runSuite('Mutator Suite: permanent_flood (240w × 60)', 60, 240, 310000, { forcedMutator: 'permanent_flood' });
 const mHaunt = runSuite('Mutator Suite: haunted_dorm (240w × 60)', 60, 240, 320000, { forcedMutator: 'haunted_dorm' });

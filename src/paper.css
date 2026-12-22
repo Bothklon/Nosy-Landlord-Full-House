@@ -2209,7 +2209,7 @@ dialog#sheet[open] #toast.show {
   flex-shrink: 0;
 }
 
-/* v1.0.0: Soi 9 Special Newspaper Modal & New Game+ Mutators (Zero blur / Zero backdrop-filter) */
+/* v0.3.x: Soi 9 Special Newspaper Modal & New Game+ Mutators (Zero blur / Zero backdrop-filter) */
 .newspaper-sheet {
   background: #F6F0DF;
   border: 2px solid var(--navy);
@@ -2380,4 +2380,167 @@ dialog#sheet[open] #toast.show {
   background: #FFF4D2;
   border-color: #C94A38;
   color: #7A2014;
+}
+
+/* v0.3.4: Actionable Update Bar, Confirm Reset Modal & Decade History Cards (Zero blur / Zero backdrop-filter) */
+#update-bar {
+  position: fixed;
+  top: var(--notice, 0px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: max(390px, 56.25dvh);
+  z-index: 95;
+  background: #14233C;
+  color: #FFFDF7;
+  border-bottom: 2px solid #D95C66;
+  padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#update-bar[hidden] {
+  display: none;
+}
+
+.update-bar-msg {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.3;
+  flex: 1;
+  min-width: 0;
+}
+
+.update-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.update-bar-reload-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 800;
+  background: #D95C66;
+  color: #FFFDF7;
+  border: 1.5px solid #FFFDF7;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.update-bar-close-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
+  font-size: 14px;
+  font-weight: 700;
+  background: #23385A;
+  color: #FFFDF7;
+  border: 1.5px solid #6E85A8;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.decade-history-btn {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.decade-report-card {
+  border-left: 4px solid var(--brass-d);
+  background: #FFFDF6;
+}
+
+.decade-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.decade-stat-cell {
+  background: #F4EFE1;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.decade-stat-label {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.decade-stat-val {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--navy);
+}
+
+.confirm-reset-card {
+  border-left: 4px solid #B53528;
+  background: #FDF5F3;
+}
+
+.confirm-warn-text {
+  color: #8C251B;
+  font-weight: 800;
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+
+.confirm-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.confirm-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.confirm-summary-row:last-child {
+  border-bottom: none;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.confirm-btn {
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  font-size: 15px;
+  font-weight: 800;
+  box-sizing: border-box;
+}
+
+.btn-danger {
+  background: #B53528;
+  color: #FFFDF7;
+  border: 2px solid #7A1E15;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
 }

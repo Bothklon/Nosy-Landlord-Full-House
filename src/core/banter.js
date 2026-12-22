@@ -1,5 +1,5 @@
 /**
- * Ambient 2-Beat NPC Banter Controller v1.0.0
+ * Ambient 2-Beat NPC Banter Controller (v0.3.x)
  * - Renders live SVG speech bubbles strictly inside dynamic #layer-banter (top of #world).
  * - Anchors every bubble (normal & secret) strictly to live actor coords (actor.x, actor.y - 44), never roomId.
  * - Includes a crisp downward speech-pointer tail aimed at the speaker's head with Auto-Clamp inside building bounds.

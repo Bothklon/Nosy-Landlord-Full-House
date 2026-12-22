@@ -167,7 +167,10 @@ export function normalizeState(raw) {
             activeTenants: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.activeTenants, 0))),
             familyTrees: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.familyTrees, 0))),
             maxGen: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.maxGen, 0))),
-            year: Math.max(1, Math.floor(safeNum(raw.endingReached.stats.year, Math.max(1, Math.floor(safeNum(raw.endingReached.week, safeNum(raw.week, 1)) / WEEKS_PER_YEAR))))),
+            year: Math.max(1, Math.floor(safeNum(raw.endingReached.stats.year, Math.max(1, Math.floor((Math.max(1, Math.floor(safeNum(raw.endingReached.week, safeNum(raw.week, 1)))) - 1) / WEEKS_PER_YEAR) + 1)))),
+            avgMood: clamp(Math.round(safeNum(raw.endingReached.stats.avgMood, 70)), 0, 100),
+            heat: clamp(Math.round(safeNum(raw.endingReached.stats.heat, safeNum(raw.heat, 0))), 0, 100),
+            pageRisk: clamp(Math.round(safeNum(raw.endingReached.stats.pageRisk, safeNum(raw.pageRisk, 0))), 0, 100),
           }
           : {
             cash: migratedCash,
@@ -181,7 +184,10 @@ export function normalizeState(raw) {
             activeTenants: 0,
             familyTrees: 0,
             maxGen: 0,
-            year: Math.max(1, Math.floor(safeNum(raw.week, 1) / WEEKS_PER_YEAR)),
+            year: Math.max(1, Math.floor((Math.max(1, Math.floor(safeNum(raw.week, 1))) - 1) / WEEKS_PER_YEAR) + 1),
+            avgMood: 70,
+            heat: clamp(Math.round(safeNum(raw.heat, 0)), 0, 100),
+            pageRisk: clamp(Math.round(safeNum(raw.pageRisk, 0)), 0, 100),
           },
       }
       : null,
@@ -263,7 +269,7 @@ export function normalizeState(raw) {
       repaint: Math.max(0, Math.floor(safeNum(raw.bigEventLastWeek?.repaint, 0))),
     },
     annualAwards: Array.isArray(raw.annualAwards)
-      ? raw.annualAwards.filter((a) => a && typeof a === 'object').slice(0, 20).map((a) => ({
+      ? raw.annualAwards.filter((a) => a && typeof a === 'object').slice(0, 60).map((a) => ({
         year: Math.max(1, Math.floor(safeNum(a.year, 1))),
         id: String(a.id || 'people_choice'),
         icon: String(a.icon || 'trophy'),

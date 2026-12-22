@@ -94,6 +94,7 @@ import {
   tickWeek,
   handleAge20Decision,
   handleAge70Passing,
+  tryBuildingRomanceAndBirths,
   areRelated,
   resolveBubble,
   resolvePoliceRaid,
@@ -180,7 +181,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.3');
+  assert.equal(GAME_VERSION, '0.3.4');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3634,13 +3635,13 @@ test('v1.0.0: evaluateEnding covers all 6 endings + continueEndlessMode prevents
   assert.equal(eMu?.id, 'mu_empire');
   assert.equal(eMu?.canContinueEndless, true);
 
-  // 3. shady_tycoon at week >= 240 (netWorth >= 400,000 + shadyActionsCount >= 3 + heat/pageRisk < 100)
+  // 3. shady_tycoon at week >= 240 (netWorth >= 1,000,000 + shadyActionsCount >= 8 + heat/pageRisk < 100)
   let sShady = createInitialState(100003);
   sShady.week = ENDING_TARGET_WEEK;
-  sShady.cash = 420000;
+  sShady.cash = 1050000;
   sShady.heat = 45;
   sShady.pageRisk = 25;
-  sShady.stats.shadyActionsCount = 3;
+  sShady.stats.shadyActionsCount = 8;
   const eShady = evaluateEnding(sShady);
   assert.equal(eShady?.id, 'shady_tycoon');
 
@@ -3858,4 +3859,202 @@ test('v0.3.3: 60-year horizon (240w), non-blocking decade milestones (10/20/30/4
     ticks += tc.advance(100);
   }
   assert.equal(ticks, 1, '45,000ms at 4x speed must produce exactly 1 week tick');
+});
+
+test('v0.3.4: shady_tycoon no double-count from totalBribeCollected & threshold >= 8 / netWorth >= 1,000,000', () => {
+  let s = createInitialState(34001);
+  s.cash = 1200000;
+  s.mapRating = 4.0;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = acc.state;
+  const pid = acc.personId;
+  // Give tenant a real shady secret & reveal it so extort works
+  const shadyDef = (data.traits.secretTraits || []).find((t) => t.kind === 'shady');
+  s.persons[pid].secretTrait = shadyDef?.id || 'online_gambling';
+  s.persons[pid].hiddenRevealed = true;
+
+  const ext = decideShadyResident(s, r1.roomId, 'extort');
+  assert.equal(ext.ok, true);
+  s = ext.state;
+  assert.equal(s.stats.shadyActionsCount, 1, '1 extort must increment shadyActionsCount by 1');
+  assert.ok(s.stats.totalBribeCollected > 0);
+
+  const boost = manageMapReview(s, 'boost');
+  assert.equal(boost.ok, true);
+  s = boost.state;
+  assert.equal(s.stats.shadyActionsCount, 2, '1 extort + 1 boost must equal shadyActionsCount === 2 (no double-count)');
+
+  // At week 240 with shadyActionsCount = 7 (even with totalBribeCollected > 0), must NOT hit shady_tycoon
+  s.week = ENDING_TARGET_WEEK;
+  s.stats.shadyActionsCount = 7;
+  assert.notEqual(evaluateEnding(s)?.id, 'shady_tycoon', 'shadyActionsCount=7 must not trigger shady_tycoon');
+
+  // With shadyActionsCount = 8 but netWorth < 1,000,000 -> must NOT hit shady_tycoon
+  s.stats.shadyActionsCount = 8;
+  s.cash = 900000;
+  s.unlockedThemes = ['classic'];
+  assert.notEqual(evaluateEnding(s)?.id, 'shady_tycoon', 'netWorth < 1,000,000 must not trigger shady_tycoon');
+
+  // With shadyActionsCount = 8 and netWorth >= 1,000,000 -> triggers shady_tycoon
+  s.cash = 1050000;
+  assert.equal(evaluateEnding(s)?.id, 'shady_tycoon');
+});
+
+test('v0.3.4: mu_empire checks active mu_gold OR (unlocked mu_gold && legacyEventsResolved >= 6)', () => {
+  const s = createInitialState(34002);
+  s.week = ENDING_TARGET_WEEK;
+  s.communal.R = [{ id: 'shrine', startSlot: 0, slots: 1, level: 1 }];
+  s.unlockedThemes = ['classic', 'mu_gold', 'cyber_soi9'];
+
+  // Active mu_gold -> hits mu_empire even with legacyEventsResolved = 0
+  s.buildingTheme = 'mu_gold';
+  s.stats.legacyEventsResolved = 0;
+  assert.equal(evaluateEnding(s)?.id, 'mu_empire');
+
+  // Switched to cyber_soi9 with legacyEventsResolved = 5 -> must NOT hit mu_empire
+  s.buildingTheme = 'cyber_soi9';
+  s.stats.legacyEventsResolved = 5;
+  assert.notEqual(evaluateEnding(s)?.id, 'mu_empire', 'unlocked mu_gold alone with legacyEventsResolved < 6 must not hijack into mu_empire');
+
+  // Switched to cyber_soi9 with legacyEventsResolved = 6 -> hits mu_empire
+  s.stats.legacyEventsResolved = 6;
+  assert.equal(evaluateEnding(s)?.id, 'mu_empire');
+});
+
+test('v0.3.4: evaluateEnding curYear matches HUD, normalizeState preserves avgMood/heat/pageRisk, bankruptWeeks increments on cash < 0', () => {
+  const s = createInitialState(34003);
+  s.week = 41; // HUD: Math.floor((41-1)/4)+1 = Year 11
+  s.heat = 100;
+  const ev = evaluateEnding(s);
+  assert.equal(ev?.id, 'shutdown_bad');
+  assert.equal(ev?.stats?.year, 11, 'week 41 must compute curYear = 11 matching HUD');
+
+  // normalizeState preserves avgMood, heat, pageRisk with 0..100 clamp
+  const norm = normalizeState({
+    ...s,
+    endingReached: {
+      ...ev,
+      stats: { ...ev.stats, avgMood: 64, heat: 98, pageRisk: 42 },
+    },
+  });
+  assert.equal(norm.endingReached?.stats?.avgMood, 64);
+  assert.equal(norm.endingReached?.stats?.heat, 98);
+  assert.equal(norm.endingReached?.stats?.pageRisk, 42);
+
+  // bankruptWeeks increments in tickWeek when cash < 0 without softlock/NaN
+  const sNeg = createInitialState(34004);
+  sNeg.cash = -500;
+  const tRes = tickWeek(sNeg);
+  assert.equal(tRes.ok, true);
+  assert.equal(tRes.state.stats.bankruptWeeks, 1, 'bankruptWeeks must increment when cash < 0');
+  assert.equal(hasAnyNaN(tRes.state), false);
+});
+
+test('v0.3.4: tryBuildingRomanceAndBirths moves only spouse (not parents), promotes head, and uses vacant room when both full', () => {
+  // Case 1: b lives with parents in rmB; a lives alone in rmA -> ONLY b moves to rmA, parents stay in rmB
+  let s = createInitialState(34005);
+  s.cash = 80000;
+  s = buildStairs(s, 2).state;
+  const rA = buildRoom(s, 2, 0, 1); s = rA.state;
+  const rB = buildRoom(s, 2, 1, 1); s = rB.state;
+
+  s.households = {
+    hh_a: { id: 'hh_a', roomId: rA.roomId, memberIds: ['p_a'], rentArrears: 0, shadyDealActive: false, shadyDecision: null, shadyDealCooldownUntil: 0, moveLockUntil: 0, pendingRentDefer: null, createdWeek: 1 },
+    hh_b: { id: 'hh_b', roomId: rB.roomId, memberIds: ['p_b', 'p_dad', 'p_mom'], rentArrears: 0, shadyDealActive: true, shadyDecision: 'extort', shadyDealCooldownUntil: 0, moveLockUntil: 0, pendingRentDefer: null, createdWeek: 1 },
+  };
+  s.rooms[rA.roomId].householdId = 'hh_a';
+  s.rooms[rB.roomId].householdId = 'hh_b';
+  s.persons = {
+    p_a: { id: 'p_a', name: 'เอก รักดี', age: 25, ageWeeks: 0, status: 'active', mood: 90, traits: ['romantic'], revealedTraits: [], householdId: 'hh_a', partnerId: null, parentIds: [], relationToHead: 'head' },
+    p_b: { id: 'p_b', name: 'บี ใจดี', age: 24, ageWeeks: 0, status: 'active', mood: 90, traits: ['romantic'], revealedTraits: [], householdId: 'hh_b', partnerId: null, parentIds: ['p_dad', 'p_mom'], relationToHead: 'head' },
+    p_dad: { id: 'p_dad', name: 'พ่อ ใจดี', age: 52, ageWeeks: 0, status: 'active', mood: 80, traits: [], revealedTraits: [], householdId: 'hh_b', partnerId: 'p_mom', parentIds: [], relationToHead: 'partner' },
+    p_mom: { id: 'p_mom', name: 'แม่ ใจดี', age: 50, ageWeeks: 0, status: 'active', mood: 80, traits: [], revealedTraits: [], householdId: 'hh_b', partnerId: 'p_dad', parentIds: [], relationToHead: 'partner' },
+  };
+
+  // Run deterministic hrRng that passes marriage chance (not immediate same-week birth 0.055)
+  const alwaysHitRng = {
+    pick: (arr) => arr[0],
+    chance: (p) => p !== 0.055,
+    next: () => 0.1,
+    int: (min) => min,
+  };
+  tryBuildingRomanceAndBirths(s, alwaysHitRng);
+
+  assert.equal(s.persons.p_a.partnerId, 'p_b');
+  assert.equal(s.persons.p_b.partnerId, 'p_a');
+  assert.deepEqual(s.households.hh_a.memberIds, ['p_a', 'p_b'], 'only b must move into hh_a');
+  assert.deepEqual(s.households.hh_b.memberIds, ['p_dad', 'p_mom'], 'parents must stay in hh_b');
+  assert.equal(s.persons.p_dad.relationToHead, 'head', 'remaining first member must be promoted to head when b was head');
+  assert.equal(s.households.hh_a.shadyDealActive, false, 'must NOT drag parents shadyDealActive into hh_a');
+  assert.equal(s.rooms[rB.roomId].householdId, 'hh_b');
+
+  // Case 2: Both rooms full (3/3) + vacant room exists -> moves ONLY a & b to vacant room
+  let s2 = createInitialState(34006);
+  s2.cash = 80000;
+  s2 = buildStairs(s2, 2).state;
+  const rm1 = buildRoom(s2, 2, 0, 1); s2 = rm1.state;
+  const rm2 = buildRoom(s2, 2, 1, 1); s2 = rm2.state;
+  const rmVac = buildRoom(s2, 2, 2, 1); s2 = rmVac.state;
+  s2.households = {
+    hh_1: { id: 'hh_1', roomId: rm1.roomId, memberIds: ['a1', 'a2', 'a3'], rentArrears: 0, shadyDealActive: false, shadyDecision: null, shadyDealCooldownUntil: 0, moveLockUntil: 0, pendingRentDefer: null, createdWeek: 1 },
+    hh_2: { id: 'hh_2', roomId: rm2.roomId, memberIds: ['b1', 'b2', 'b3'], rentArrears: 0, shadyDealActive: false, shadyDecision: null, shadyDealCooldownUntil: 0, moveLockUntil: 0, pendingRentDefer: null, createdWeek: 1 },
+  };
+  s2.rooms[rm1.roomId].householdId = 'hh_1';
+  s2.rooms[rm2.roomId].householdId = 'hh_2';
+  s2.persons = {
+    a1: { id: 'a1', name: 'หนึ่ง สายหนึ่ง', age: 25, status: 'active', mood: 90, traits: [], revealedTraits: [], householdId: 'hh_1', partnerId: null, parentIds: ['a2', 'a3'], relationToHead: 'adult_child' },
+    a2: { id: 'a2', name: 'พ่อ หนึ่ง', age: 58, status: 'active', mood: 80, traits: [], revealedTraits: [], householdId: 'hh_1', partnerId: 'a3', parentIds: [], relationToHead: 'head' },
+    a3: { id: 'a3', name: 'แม่ หนึ่ง', age: 57, status: 'active', mood: 80, traits: [], revealedTraits: [], householdId: 'hh_1', partnerId: 'a2', parentIds: [], relationToHead: 'partner' },
+    b1: { id: 'b1', name: 'สอง สายสอง', age: 24, status: 'active', mood: 90, traits: [], revealedTraits: [], householdId: 'hh_2', partnerId: null, parentIds: ['b2', 'b3'], relationToHead: 'adult_child' },
+    b2: { id: 'b2', name: 'พ่อ สอง', age: 58, status: 'active', mood: 80, traits: [], revealedTraits: [], householdId: 'hh_2', partnerId: 'b3', parentIds: [], relationToHead: 'head' },
+    b3: { id: 'b3', name: 'แม่ สอง', age: 57, status: 'active', mood: 80, traits: [], revealedTraits: [], householdId: 'hh_2', partnerId: 'b2', parentIds: [], relationToHead: 'partner' },
+  };
+  tryBuildingRomanceAndBirths(s2, alwaysHitRng);
+  const newHhId = s2.rooms[rmVac.roomId].householdId;
+  assert.ok(newHhId && s2.households[newHhId], 'couple must move into vacant room when both parent rooms are full');
+  assert.deepEqual(s2.households[newHhId].memberIds, ['a1', 'b1']);
+  assert.deepEqual(s2.households.hh_1.memberIds, ['a2', 'a3']);
+  assert.deepEqual(s2.households.hh_2.memberIds, ['b2', 'b3']);
+});
+
+test('v0.3.4: annualAwards preserves up to 60 awards after normalizeState', () => {
+  const awards = Array.from({ length: 65 }, (_, i) => ({
+    year: 65 - i,
+    id: 'people_choice',
+    icon: 'star',
+    title: `รางวัลปีที่ ${65 - i}`,
+    summary: 'สรุปรางวัล',
+    bonus: 2000,
+  }));
+  const norm = normalizeState({ annualAwards: awards });
+  assert.equal(norm.annualAwards.length, 60, 'annualAwards must keep up to 60 newest awards');
+  assert.equal(norm.annualAwards[0].year, 65);
+  assert.equal(norm.annualAwards[59].year, 6);
+});
+
+test('v0.3.4: getSeasonInfo 48-week seasonal calendar & permanent_flood 2x rainy check', () => {
+  assert.equal(getSeasonInfo(1, null).id, 'summer');
+  assert.equal(getSeasonInfo(16, null).id, 'summer');
+  assert.equal(getSeasonInfo(17, null).id, 'rainy');
+  assert.equal(getSeasonInfo(32, null).id, 'rainy');
+  assert.equal(getSeasonInfo(33, null).id, 'cool');
+  assert.equal(getSeasonInfo(48, null).id, 'cool');
+  assert.equal(getSeasonInfo(9, 'permanent_flood').id, 'rainy');
+  assert.equal(getSeasonInfo(40, 'permanent_flood').id, 'rainy');
+  assert.equal(getSeasonInfo(41, 'permanent_flood').id, 'cool');
+});
+
+test('v0.3.4: shouldNotifyVersionChange (0.3.3 -> 0.3.4, 0.3.4 -> 0.3.4, 1.0.0 -> 0.3.4) & old saves normalize cleanly', () => {
+  assert.equal(shouldNotifyVersionChange('0.3.3', '0.3.4'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.4', '0.3.4'), false);
+  assert.equal(shouldNotifyVersionChange('1.0.0', '0.3.4'), true);
+
+  for (const ver of ['0.2.1', '0.3.1', '0.3.3', '1.0.0']) {
+    const norm = normalizeState({ v: 1, gameVersion: ver, week: 48, cash: 95000 });
+    assert.equal(hasAnyNaN(norm), false, `save ${ver} must normalize with zero NaN`);
+    assert.equal(norm.cash, 95000);
+  }
 });
