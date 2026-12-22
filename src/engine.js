@@ -7,8 +7,10 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.8';
+export const GAME_VERSION = '0.3.9';
 export const SAVE_VERSION = 1;
+export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
+export const DORM_NAME_MAX_LEN = 24;
 export const COMMUNAL_MAX_SLOTS = 5;
 export const WEEKS_PER_YEAR = 4;
 export const ENDING_TARGET_YEAR = 60;
@@ -585,7 +587,7 @@ export function createInitialState(seedOrOpts = 20261221) {
       luckyCat: false,
       customSign: false,
     },
-    customDormName: '',
+    customDormName: sanitizeDormName(isOpts ? seedOrOpts.customDormName : ''),
     buildingWidth: baseW,
     dormRules: {
       allowPets: false,
@@ -1924,7 +1926,8 @@ function ensureApplicantsForVacancy(state) {
   if (mapRating >= 4.5) baseDesired = Math.min(5, baseDesired + 1);
   else if (mapRating < 3.0) baseDesired = Math.max(1, baseDesired - 1);
   if (state.buildingTheme === 'tycoon_mansion') baseDesired = Math.min(5, baseDesired + 1);
-  if (state.prestigeProps?.gateArch && hrRng.chance(0.35)) baseDesired = Math.min(5, baseDesired + 1);
+  const prestigeAppChance = getApplicantPrestigeChance(state);
+  if (prestigeAppChance > 0 && hrRng.chance(prestigeAppChance)) baseDesired = Math.min(5, baseDesired + 1);
   const relicBonusesForApp = getEquippedRelicBonuses(state);
   if (relicBonusesForApp.applicantBonus > 0) baseDesired = Math.min(5, baseDesired + relicBonusesForApp.applicantBonus);
 
@@ -4285,15 +4288,79 @@ const FORBIDDEN_DORM_NAME_PATTERNS = [
   /โยม/g,
 ];
 
-export function sanitizeCustomDormName(rawName) {
-  let str = String(rawName || '');
-  // Strip all emoji codepoints, variation selectors, ZWJ, and surrogate emoji
+const DEFAULT_DORM_NAME_PRESETS = Object.freeze([
+  'หอสุขใจซอย 9',
+  'หอพักอุ่นใจการช่าง',
+  'บ้านเช่าหน้าปากซอย',
+  'อพาร์ตเมนต์ป้าแดง',
+  'หอแมวกวักนำโชค',
+  'ซอยเก้าพลาซ่า',
+  'หอพักสี่แยกไฟแดง',
+  'เรือนรับรองคลองแสนแสบ',
+  'หอนี้มีแมวคุม',
+  'แมนชั่นท้ายซอย',
+  'บ้านพักคนนอนดึก',
+  'หอพักข้างร้านหมูกระทะ',
+  'อพาร์ตเมนต์สายมู',
+  'หอพักวินมอไซค์',
+  'ซอยเก้าแกรนด์วิลล่า',
+  'หอพักก๊อกน้ำซึม',
+  'บ้านเช่ารวยไม่รู้เรื่อง',
+  'หอพักรวมพลคนซอยเก้า',
+]);
+
+let dormNameSegmenter = null;
+function splitDormNameGraphemes(str) {
+  const text = String(str || '');
+  if (!text) return [];
+  try {
+    if (!dormNameSegmenter && typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+      dormNameSegmenter = new Intl.Segmenter('th', { granularity: 'grapheme' });
+    }
+    if (dormNameSegmenter) {
+      return Array.from(dormNameSegmenter.segment(text), (seg) => seg.segment);
+    }
+  } catch {}
+  return Array.from(text);
+}
+
+export function countDormNameChars(rawName) {
+  return splitDormNameGraphemes(String(rawName || '')).length;
+}
+
+export function sanitizeDormName(rawName, { fallback = DEFAULT_DORM_NAME } = {}) {
+  let str = String(rawName ?? '');
+  // Remove HTML tags and stray angle brackets safely (plain text only)
+  str = str.replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '');
+  // Replace newlines and ASCII/Unicode control chars with space
+  str = str.replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ');
+  // Strip all emoji codepoints, variation selectors, ZWJ, and keycap combiners
   str = str.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0E}\u{FE0F}\u{200D}\u{20E3}]/gu, '');
   for (const pat of FORBIDDEN_DORM_NAME_PATTERNS) {
     str = str.replace(pat, '');
   }
   str = str.replace(/\s+/g, ' ').trim();
-  return Array.from(str).slice(0, 24).join('');
+  const capped = splitDormNameGraphemes(str).slice(0, DORM_NAME_MAX_LEN).join('').trim();
+  return capped || (fallback ?? '');
+}
+
+export function sanitizeCustomDormName(rawName) {
+  return sanitizeDormName(rawName, { fallback: DEFAULT_DORM_NAME });
+}
+
+export function getDormDisplayName(state) {
+  return sanitizeDormName(state?.customDormName, { fallback: DEFAULT_DORM_NAME });
+}
+
+export function getDormNamePresets() {
+  const list = activeData.catalog?.DORM_NAME_PRESETS;
+  return Array.isArray(list) && list.length > 0 ? list : [...DEFAULT_DORM_NAME_PRESETS];
+}
+
+export function getApplicantPrestigeChance(state) {
+  const pp = state?.prestigeProps || {};
+  const base = (pp.gateArch ? 0.35 : 0) + (pp.customSign ? 0.05 : 0);
+  return clamp(base, 0, 1);
 }
 
 export function getLegendCatalog() {
@@ -4582,13 +4649,10 @@ export function buyPrestigeProp(state, propId) {
 }
 
 export function setCustomDormName(state, name) {
-  if (!state?.prestigeProps?.customSign) {
-    return { ok: false, error: 'PROP_NOT_OWNED', state };
-  }
-  const cleanName = sanitizeCustomDormName(name);
+  const cleanName = sanitizeDormName(name, { fallback: DEFAULT_DORM_NAME });
   const next = cloneState(state);
   next.customDormName = cleanName;
-  pushLog(next, cleanName ? `อัปเดตป้ายชื่อหอสั่งทำเป็น "${cleanName}"` : 'คืนค่าป้ายชื่อหอเป็นชื่อเริ่มต้น', 'info');
+  pushLog(next, `อัปเดตชื่อหอพักเป็น "${cleanName}"`, 'info');
   return { ok: true, state: next, name: cleanName };
 }
 
@@ -5117,6 +5181,11 @@ export function tickWeek(state) {
   if (next.prestigeProps?.luckyCat && next.week % 4 === 0) {
     next.cash = Math.round(safeNum(next.cash, 0) + 500);
     pushLog(next, 'แมวกวักยักษ์หน้าหอเรียกทรัพย์ โบนัส +500 บาท', 'info');
+  }
+  if (next.prestigeProps?.customSign && next.week % 4 === 0) {
+    next.cash = Math.round(safeNum(next.cash, 0) + 800);
+    next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + 800);
+    pushLog(next, 'ป้ายไฟหอสั่งทำ (รุ่นใหญ่) เรียกลูกค้า โบนัส +800 บาท', 'info');
   }
   if (next.buildingTheme === 'minimal') {
     for (const p of Object.values(next.persons || {})) {
@@ -6382,9 +6451,9 @@ export function computeNetWorth(state) {
 /**
  * v0.3.3: Start a new game with an optional New Game+ challenge mutator.
  */
-export function startNewGameWithMutator(mutatorId = null, seed = Date.now()) {
+export function startNewGameWithMutator(mutatorId = null, seed = Date.now(), customDormName = null) {
   const validMut = VALID_MUTATORS.includes(mutatorId) ? mutatorId : null;
-  return createInitialState({ seed, mutator: validMut });
+  return createInitialState({ seed, mutator: validMut, customDormName });
 }
 
 /**

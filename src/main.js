@@ -44,6 +44,11 @@ import {
   buyOrSelectTheme,
   buyPrestigeProp,
   setCustomDormName,
+  DORM_NAME_MAX_LEN,
+  countDormNameChars,
+  getDormDisplayName,
+  getDormNamePresets,
+  sanitizeDormName,
   acceptTenantQuest,
   declineTenantQuest,
   hostBigEvent,
@@ -560,6 +565,17 @@ function handleAction(target) {
   if (!act || !state) return;
 
   if (act === 'continueGame') {
+    const titleInp = document.getElementById('title-dorm-name-input');
+    if (titleInp && typeof titleInp.value === 'string') {
+      const nextName = sanitizeDormName(titleInp.value);
+      if (nextName && nextName !== getDormDisplayName(state)) {
+        const res = setCustomDormName(state, nextName);
+        if (res.ok) {
+          state = res.state;
+          persistState(state);
+        }
+      }
+    }
     uiState.showTitle = false;
     uiState.modal = null;
     uiState.hasSavedGame = true;
@@ -569,6 +585,8 @@ function handleAction(target) {
     return;
   }
   if (act === 'newGameFromTitle') {
+    const titleInp = document.getElementById('title-dorm-name-input');
+    const chosenName = titleInp ? sanitizeDormName(titleInp.value) : getDormDisplayName(state);
     clearLocal();
     uiState.showTitle = false;
     uiState.hasSavedGame = true;
@@ -576,14 +594,29 @@ function handleAction(target) {
     uiState.monthlyReport = null;
     uiState.activeBubble = null;
     uiState.tutorialStep = 'build_stairs';
-    state = createInitialState(Date.now());
+    state = createInitialState({ seed: Date.now(), customDormName: chosenName });
     persistState(state);
     actorMotion.reset();
     banterCtrl.clear();
     appEl.classList.remove('is-modal-open', 'is-title-open');
     fitCamera('play');
     renderAll(true);
-    showToast('เปิดหอใหม่เรียบร้อย เริ่มสร้างบันไดชั้น 2 ได้เลย');
+    showToast(`เปิดหอ "${state.customDormName}" เรียบร้อย เริ่มสร้างบันไดชั้น 2 ได้เลย`);
+    return;
+  }
+  if (act === 'randomDormName') {
+    const targetInputId = target.dataset.targetInput || 'custom-dorm-name-input';
+    const targetCountId = target.dataset.targetCount || 'custom-dorm-name-count';
+    const inp = document.getElementById(targetInputId);
+    const presets = getDormNamePresets();
+    if (inp && presets.length > 0) {
+      const curVal = String(inp.value || '').trim();
+      const pool = presets.length > 1 ? presets.filter((p) => p !== curVal) : presets;
+      const picked = pool[Math.floor(Math.random() * pool.length)] || presets[0];
+      inp.value = picked;
+      const cntEl = document.getElementById(targetCountId);
+      if (cntEl) cntEl.textContent = `${countDormNameChars(picked)}/${DORM_NAME_MAX_LEN}`;
+    }
     return;
   }
   if (act === 'openSettingsFromTitle') {
@@ -765,9 +798,9 @@ function handleAction(target) {
     const inp = document.getElementById('custom-dorm-name-input');
     const rawName = inp ? inp.value : '';
     const res = setCustomDormName(state, rawName);
-    if (!res.ok) return showToast('ต้องซื้อป้ายชื่อหอสั่งทำก่อนนะ');
+    if (!res.ok) return showToast('ไม่สามารถบันทึกชื่อหอได้');
     audioSfx.play('coin', { force: true });
-    commit(res.state, res.name ? `อัปเดตป้ายชื่อหอเป็น "${res.name}" แล้ว` : 'คืนค่าชื่อป้ายหอเดิมแล้ว');
+    commit(res.state, `บันทึกชื่อหอพัก "${res.name}" แล้ว`);
     return;
   }
   if (act === 'claimMilestone') {
@@ -1376,6 +1409,8 @@ function handleAction(target) {
   if (act === 'confirmExecuteNewGame') {
     const mode = uiState.modal?.mode || 'reset';
     const mutId = uiState.modal?.mutatorId || null;
+    const confirmInp = document.getElementById('confirm-dorm-name-input');
+    const chosenName = confirmInp ? sanitizeDormName(confirmInp.value) : getDormDisplayName(state);
     clearLocal();
     uiState.modal = null;
     uiState.monthlyReport = null;
@@ -1385,7 +1420,7 @@ function handleAction(target) {
     uiState.showTitle = false;
     if (mode === 'mutator') {
       uiState.tutorialStep = null;
-      state = startNewGameWithMutator(mutId, Date.now());
+      state = startNewGameWithMutator(mutId, Date.now(), chosenName);
       persistState(state);
       actorMotion.reset();
       banterCtrl.clear();
@@ -1395,17 +1430,32 @@ function handleAction(target) {
       showToast(mutMeta ? `เริ่มโหมดท้าทาย: ${mutMeta.name}` : 'เริ่มเกมใหม่ (โหมดปกติ)');
     } else {
       uiState.tutorialStep = 'build_stairs';
-      state = createInitialState(Date.now());
+      state = createInitialState({ seed: Date.now(), customDormName: chosenName });
       saveLocal(state);
       actorMotion.reset();
       banterCtrl.clear();
       fitCamera();
       renderAll(true);
-      showToast('เริ่มเกมใหม่เรียบร้อย');
+      showToast(`เริ่มหอ "${state.customDormName}" ใหม่เรียบร้อย`);
     }
     return;
   }
 }
+
+// Live character counter for dorm name inputs (zero RNG mutation)
+document.addEventListener('input', (e) => {
+  const elTarget = e.target;
+  if (!elTarget || !elTarget.id) return;
+  const countMap = {
+    'title-dorm-name-input': 'title-dorm-name-count',
+    'custom-dorm-name-input': 'custom-dorm-name-count',
+    'confirm-dorm-name-input': 'confirm-dorm-name-count',
+  };
+  const countId = countMap[elTarget.id];
+  if (!countId) return;
+  const cntEl = document.getElementById(countId);
+  if (cntEl) cntEl.textContent = `${countDormNameChars(elTarget.value)}/${DORM_NAME_MAX_LEN}`;
+});
 
 // Delegated click handler (unlock Web Audio on first user gesture, play light tap SFX)
 document.addEventListener('click', (e) => {

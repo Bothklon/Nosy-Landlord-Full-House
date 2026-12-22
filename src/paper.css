@@ -2378,7 +2378,7 @@ dialog#sheet[open] #toast.show {
 .custom-sign-input {
   width: 100%;
   min-height: 44px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   padding: 8px 10px;
   border-radius: 8px;
@@ -2386,6 +2386,76 @@ dialog#sheet[open] #toast.show {
   background: #FFFDF7;
   color: var(--ink);
   box-sizing: border-box;
+}
+
+.title-dorm-name-box,
+.confirm-dorm-name-box {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: #FFFDF7;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.dorm-name-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dorm-name-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dorm-name-count {
+  font-size: 14px;
+  font-weight: 700;
+  color: #5C4B3B;
+  white-space: nowrap;
+}
+
+.dorm-name-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.dorm-name-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.dorm-name-rand-btn {
+  min-height: 44px;
+  min-width: 88px;
+  padding: 8px 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 14px;
+}
+
+.dorm-name-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+}
+
+.dorm-name-actions .staff-action-btn {
+  flex: 1;
+  min-height: 44px;
 }
 
 .rating-card {

@@ -17,6 +17,7 @@ import {
   getWeeksPerAgeYear,
   inferGenderFromName,
   chatStableHash,
+  sanitizeDormName,
   safeNum,
   clamp,
 } from './engine.js';
@@ -242,7 +243,7 @@ export function normalizeState(raw) {
       luckyCat: Boolean(raw.prestigeProps?.luckyCat),
       customSign: Boolean(raw.prestigeProps?.customSign),
     },
-    customDormName: typeof raw.customDormName === 'string' ? Array.from(raw.customDormName.trim()).slice(0, 24).join('') : '',
+    customDormName: sanitizeDormName(raw.customDormName),
     dormRules: {
       allowPets: Boolean(raw.dormRules?.allowPets),
       quietHours: Boolean(raw.dormRules?.quietHours),

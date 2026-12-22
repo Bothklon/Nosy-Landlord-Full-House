@@ -41,6 +41,9 @@ import {
   getPrestigePropsCatalog,
   getMutatorsCatalog,
   getMutatorMeta,
+  DORM_NAME_MAX_LEN,
+  countDormNameChars,
+  getDormDisplayName,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -156,11 +159,39 @@ export function renderTitleScreen(titleEl, state, uiState) {
   if (hasRealProgress) {
     const saveBox = h('div', { class: 'title-save-box' });
     saveBox.append(
-      h('span', { class: 'title-save-label' }, 'สมุดหอพักที่บันทึกไว้'),
+      h('span', { class: 'title-save-label' }, `สมุดหอพัก: ${getDormDisplayName(state)}`),
       h('span', { class: 'title-save-meta' }, `ปี ${year} · ส.${weekInMonth}/4 · เงินหอ ${Math.round(state.cash || 0).toLocaleString()} บาท · ${roomCount} ห้อง`)
     );
     card.appendChild(saveBox);
   }
+
+  const curDormName = getDormDisplayName(state);
+  const nameBox = h('div', { class: 'title-dorm-name-box' });
+  const nameHead = h('div', { class: 'dorm-name-head' });
+  nameHead.append(
+    h('label', { class: 'dorm-name-label', for: 'title-dorm-name-input' }, 'ชื่อหอพักของคุณ (ไม่บังคับ)'),
+    h('span', { class: 'dorm-name-count', id: 'title-dorm-name-count' }, `${countDormNameChars(curDormName)}/${DORM_NAME_MAX_LEN}`)
+  );
+  const nameRow = h('div', { class: 'dorm-name-row' });
+  nameRow.append(
+    h('input', {
+      type: 'text',
+      id: 'title-dorm-name-input',
+      class: 'custom-sign-input dorm-name-input',
+      placeholder: 'หอนี้มีเรื่อง',
+      value: curDormName,
+      'aria-label': 'ชื่อหอพักของคุณ',
+    }),
+    hIcon('button', {
+      type: 'button',
+      class: 'btn-ghost dorm-name-rand-btn',
+      'data-act': 'randomDormName',
+      'data-target-input': 'title-dorm-name-input',
+      'data-target-count': 'title-dorm-name-count',
+    }, 'sparkle', 'สุ่มชื่อ', 15)
+  );
+  nameBox.append(nameHead, nameRow);
+  card.appendChild(nameBox);
 
   const actions = h('div', { class: 'title-actions' });
   if (hasRealProgress) {
@@ -885,7 +916,7 @@ export function renderSheet(sheetEl, state, uiState) {
     const list = Array.isArray(state.chats) ? state.chats : (state.chatNotices || []);
     const feedMsgs = list.filter((m) => m.kind !== 'note' && m.kind !== 'fine');
     const recordMsgs = list.filter((m) => m.kind === 'note' || m.kind === 'fine');
-    titleEl.textContent = 'แชทนิติ (กรุ๊ปหอพัก)';
+    titleEl.textContent = `แชทนิติ · ${getDormDisplayName(state)}`;
 
     // v0.2.9: Prominent Major Multi-Week Event Card at top of Juristic Chat
     if (state.majorEvent && state.majorEvent.id) {
@@ -2341,6 +2372,76 @@ export function renderSheet(sheetEl, state, uiState) {
         body.appendChild(sCard);
       }
     } else if (activeBuildTab === 'themes') {
+      // Free Custom Dorm Name Editor (available from day 1, max 24 chars, zero RNG mutation)
+      const curDormName = getDormDisplayName(state);
+      const signCard = h('div', { class: 'card-item rating-card dorm-name-card' });
+      const signTop = h('div', { class: 'card-top' });
+      signTop.append(
+        hIcon('span', { class: 'card-title' }, 'star', 'ป้ายชื่อหอพัก (เปลี่ยนฟรี)', 16),
+        h('span', { class: 'tag', id: 'custom-dorm-name-count' }, `${countDormNameChars(curDormName)}/${DORM_NAME_MAX_LEN}`)
+      );
+      signCard.append(
+        signTop,
+        h('p', { class: 'card-desc' }, 'เปลี่ยนชื่อหอพักบนป้ายหลังคาจริง แชทนิติ และหนังสือพิมพ์ได้ฟรีตลอด (สูงสุด 24 ตัวอักษร)')
+      );
+      const inputEl = h('input', {
+        type: 'text',
+        id: 'custom-dorm-name-input',
+        class: 'custom-sign-input',
+        placeholder: 'เช่น หอสุขใจซอย 9',
+        value: curDormName,
+        'aria-label': 'ป้ายชื่อหอพัก',
+      });
+      const signActions = h('div', { class: 'dorm-name-actions' });
+      signActions.append(
+        hIcon('button', {
+          type: 'button',
+          class: 'btn-ghost dorm-name-rand-btn',
+          'data-act': 'randomDormName',
+          'data-target-input': 'custom-dorm-name-input',
+          'data-target-count': 'custom-dorm-name-count',
+        }, 'sparkle', 'สุ่มชื่อ', 15),
+        h('button', {
+          type: 'button',
+          class: 'btn-primary staff-action-btn',
+          'data-act': 'saveCustomDormName',
+        }, 'บันทึกชื่อ')
+      );
+      signCard.append(inputEl, signActions);
+      body.appendChild(signCard);
+
+      // 3 Prestige Props (shown right below free rename card so customSign 120k neon upgrade is easy to find)
+      const propsHead = h('div', { class: 'card-item' });
+      propsHead.append(
+        hIcon('span', { class: 'card-title' }, 'sparkle', 'ของแต่งหน้าตึก (3 ชิ้น)', 16),
+        h('p', { class: 'card-desc' }, 'ติดตั้งของแต่งถาวรหน้าตึกและดาดฟ้า แสดงผลจริงบนฉากตึกพร้อมโบนัสพิเศษ')
+      );
+      body.appendChild(propsHead);
+
+      const propsList = getPrestigePropsCatalog();
+      const orderedProps = [
+        ...propsList.filter((p) => p && p.id === 'customSign'),
+        ...propsList.filter((p) => p && p.id !== 'customSign'),
+      ];
+      for (const pr of orderedProps) {
+        const owned = Boolean(state.prestigeProps?.[pr.id]);
+        const pCard = h('div', { class: owned ? 'card-item theme-card is-active' : 'card-item theme-card', 'data-prop-card': pr.id });
+        const pTop = h('div', { class: 'card-top' });
+        pTop.append(
+          h('span', { class: 'card-title' }, pr.name),
+          h('span', { class: owned ? 'tag tag-juristic' : 'tag' }, owned ? 'ติดตั้งแล้ว' : `${pr.cost.toLocaleString()} บาท`)
+        );
+        pCard.append(pTop, h('p', { class: 'card-desc' }, pr.desc));
+        pCard.appendChild(h('button', {
+          type: 'button',
+          class: owned ? 'btn-ghost staff-action-btn' : 'btn-sage staff-action-btn',
+          'data-act': 'buyPrestigeProp',
+          'data-prop-id': pr.id,
+          disabled: owned || state.cash < pr.cost,
+        }, owned ? 'ติดตั้งหน้าตึกแล้ว' : `ติดตั้ง (${pr.cost.toLocaleString()} บาท)`));
+        body.appendChild(pCard);
+      }
+
       const themes = getBuildingThemesCatalog();
       const unlockedThemes = new Set(Array.isArray(state.unlockedThemes) ? state.unlockedThemes : ['classic']);
       const curTheme = state.buildingTheme || 'classic';
@@ -2378,58 +2479,6 @@ export function renderSheet(sheetEl, state, uiState) {
           disabled: isActive || (!isOwned && state.cash < th.cost),
         }, isActive ? 'กำลังใช้งานธีมนี้' : (isOwned ? `สลับใช้ธีม ${th.name}` : `ซื้อและรีโนเวต (${th.cost.toLocaleString()} บาท)`)));
         body.appendChild(tCard);
-      }
-
-      // 3 Prestige Props
-      const propsHead = h('div', { class: 'card-item' });
-      propsHead.append(
-        hIcon('span', { class: 'card-title' }, 'sparkle', 'ของแต่งหน้าตึก (3 ชิ้น)', 16),
-        h('p', { class: 'card-desc' }, 'ติดตั้งของแต่งถาวรหน้าตึกและดาดฟ้า แสดงผลจริงบนฉากตึกพร้อมโบนัสพิเศษ')
-      );
-      body.appendChild(propsHead);
-
-      const propsList = getPrestigePropsCatalog();
-      for (const pr of propsList) {
-        const owned = Boolean(state.prestigeProps?.[pr.id]);
-        const pCard = h('div', { class: owned ? 'card-item theme-card is-active' : 'card-item theme-card' });
-        const pTop = h('div', { class: 'card-top' });
-        pTop.append(
-          h('span', { class: 'card-title' }, pr.name),
-          h('span', { class: owned ? 'tag tag-juristic' : 'tag' }, owned ? 'ติดตั้งแล้ว' : `${pr.cost.toLocaleString()} บาท`)
-        );
-        pCard.append(pTop, h('p', { class: 'card-desc' }, pr.desc));
-        pCard.appendChild(h('button', {
-          type: 'button',
-          class: owned ? 'btn-ghost staff-action-btn' : 'btn-sage staff-action-btn',
-          'data-act': 'buyPrestigeProp',
-          'data-prop-id': pr.id,
-          disabled: owned || state.cash < pr.cost,
-        }, owned ? 'ติดตั้งหน้าตึกแล้ว' : `ติดตั้ง (${pr.cost.toLocaleString()} บาท)`));
-        body.appendChild(pCard);
-      }
-
-      // Custom Dorm Name Editor (unlocked when customSign is owned)
-      if (state.prestigeProps?.customSign) {
-        const signCard = h('div', { class: 'card-item rating-card' });
-        signCard.append(
-          hIcon('span', { class: 'card-title' }, 'star', 'ตั้งชื่อป้ายหอพักสั่งทำ (สูงสุด 24 ตัวอักษร)', 16),
-          h('p', { class: 'card-desc' }, 'แสดงชื่อหอใหม่บนป้ายหลังคาจริงทันที (ระบบกรองอีโมจิและคำต้องห้ามอัตโนมัติ)')
-        );
-        const inputEl = h('input', {
-          type: 'text',
-          id: 'custom-dorm-name-input',
-          class: 'custom-sign-input',
-          maxlength: '24',
-          placeholder: 'เช่น หอพักสุขใจ ซอย 9',
-          value: state.customDormName || '',
-        });
-        const saveBtn = h('button', {
-          type: 'button',
-          class: 'btn-primary staff-action-btn',
-          'data-act': 'saveCustomDormName',
-        }, 'บันทึกชื่อป้ายหอพัก');
-        signCard.append(inputEl, saveBtn);
-        body.appendChild(signCard);
       }
     } else {
     // Dorm Identity + Soi 9 Market Trend + Current Season Banner
@@ -3057,7 +3106,7 @@ export function renderSheet(sheetEl, state, uiState) {
     const masthead = h('div', { class: 'newspaper-masthead' });
     masthead.append(
       h('div', { class: 'newspaper-brand' }, 'หนังสือพิมพ์ซอย 9 ฉบับพิเศษ'),
-      h('div', { class: 'newspaper-meta' }, `ฉบับพิเศษ สัปดาห์ที่ ${endWeek} · บันทึกผลงานหอพัก`)
+      h('div', { class: 'newspaper-meta' }, `ฉบับพิเศษ สัปดาห์ที่ ${endWeek} · ${getDormDisplayName(state)}`)
     );
     const badgeRow = h('div', { class: 'newspaper-badge-row' });
     badgeRow.append(
@@ -3334,7 +3383,7 @@ export function renderSheet(sheetEl, state, uiState) {
       style: 'text-align:center;font-size:14px;opacity:0.75;margin:4px 0 0;',
     }, 'สงวนลิขสิทธิ์ (c) 2026 Bothklon'));
   } else if (activeKind === 'decadeHistory') {
-    titleEl.textContent = 'ประวัติหมุดครบรอบ';
+    titleEl.textContent = `ประวัติหมุดครบรอบ · ${getDormDisplayName(state)}`;
     const decList = Array.isArray(state.decadeReports) ? state.decadeReports : [];
     const totalCol = getCollectionProgress(state).totalCount || 54;
     if (decList.length === 0) {
@@ -3400,12 +3449,39 @@ export function renderSheet(sheetEl, state, uiState) {
       h('p', { class: 'card-desc confirm-warn-text' }, 'ข้อมูลเซฟปัจจุบันจะถูกล้างออกทั้งหมดเพื่อเริ่มรอบใหม่'),
       summaryList
     );
+    const curDormName = getDormDisplayName(state);
+    const nameCard = h('div', { class: 'card-item confirm-dorm-name-box' });
+    const cHead = h('div', { class: 'dorm-name-head' });
+    cHead.append(
+      h('label', { class: 'dorm-name-label', for: 'confirm-dorm-name-input' }, 'ชื่อหอพักรอบใหม่ (ไม่บังคับ)'),
+      h('span', { class: 'dorm-name-count', id: 'confirm-dorm-name-count' }, `${countDormNameChars(curDormName)}/${DORM_NAME_MAX_LEN}`)
+    );
+    const cRow = h('div', { class: 'dorm-name-row' });
+    cRow.append(
+      h('input', {
+        type: 'text',
+        id: 'confirm-dorm-name-input',
+        class: 'custom-sign-input dorm-name-input',
+        placeholder: 'หอนี้มีเรื่อง',
+        value: curDormName,
+        'aria-label': 'ชื่อหอพักรอบใหม่',
+      }),
+      hIcon('button', {
+        type: 'button',
+        class: 'btn-ghost dorm-name-rand-btn',
+        'data-act': 'randomDormName',
+        'data-target-input': 'confirm-dorm-name-input',
+        'data-target-count': 'confirm-dorm-name-count',
+      }, 'sparkle', 'สุ่มชื่อ', 15)
+    );
+    nameCard.append(cHead, cRow);
+
     const btnRow = h('div', { class: 'confirm-actions' });
     btnRow.append(
       h('button', { type: 'button', class: 'btn-ghost confirm-btn', 'data-act': 'cancelConfirmNewGame' }, 'ยกเลิก'),
       h('button', { type: 'button', class: 'btn-danger confirm-btn', 'data-act': 'confirmExecuteNewGame' }, 'ยืนยันเริ่มใหม่ (ล้างเซฟเดิม)')
     );
-    body.append(warnCard, btnRow);
+    body.append(warnCard, nameCard, btnRow);
   } else if (activeKind === 'installGuide') {
     titleEl.textContent = 'ติดตั้งลงมือถือ';
     const previewCard = h('div', { class: 'card-item install-guide-card' });

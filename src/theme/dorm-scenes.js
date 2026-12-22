@@ -609,75 +609,153 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
 export function buildRoofSignLayer(bX, bTop, buildingW, themeOpts = {}) {
   const tp = getThemePalette(themeOpts.themeId);
   const prestigeProps = themeOpts.prestigeProps || {};
+  const isUpgradedSign = Boolean(prestigeProps.customSign);
   const isLegendGold = Boolean(themeOpts.isLegendGold);
   const customDormName = typeof themeOpts.customDormName === 'string' ? themeOpts.customDormName.trim() : '';
-  const signTitleText = (prestigeProps.customSign && customDormName)
-    ? customDormName
-    : 'หอนี้มีเรื่อง · FULL HOUSE';
+  const signTitleText = customDormName || 'หอนี้มีเรื่อง';
   const equippedTitleLabel = typeof themeOpts.equippedTitleLabel === 'string' ? themeOpts.equippedTitleLabel.trim() : '';
 
   const g = el('g', {
     class: 'layer-roof-sign',
     'data-roof-sign': 'v2',
+    'data-sign-tier': isUpgradedSign ? 'neon' : 'standard',
     'data-building-theme': themeOpts.themeId || 'classic',
   });
 
-  const signW = Math.min(264, buildingW - 210);
+  const signW = Math.min(isUpgradedSign ? 296 : 276, buildingW - 180);
+  const signH = isUpgradedSign ? 46 : 42;
   const signX = bX + (buildingW - signW) / 2;
   // Elevated clearly above communal rooftop R signs (which sit around bTop - 80 .. bTop - 62)
-  const signY = bTop - 138;
+  const signY = bTop - (isUpgradedSign ? 144 : 140);
   const deckY = bTop - 16;
 
-  const signFrameCol = isLegendGold ? '#8B6508' : tp.signFrame;
-  const signBgCol = isLegendGold ? '#FFF7D6' : tp.signBg;
-  const signBorderCol = isLegendGold ? '#E2A93B' : tp.signBorder;
-  const signTextCol = isLegendGold ? '#4A3000' : tp.signText;
+  const signFrameCol = isUpgradedSign ? '#14233C' : (isLegendGold ? '#8B6508' : tp.signFrame);
+  const signBgCol = isUpgradedSign ? '#B83340' : (isLegendGold ? '#FFF7D6' : tp.signBg);
+  const signBorderCol = isUpgradedSign ? '#F2C14E' : (isLegendGold ? '#E2A93B' : tp.signBorder);
+  const signTextCol = isUpgradedSign ? '#FFFDF7' : (isLegendGold ? '#4A3000' : tp.signText);
 
   // Tall steel truss legs extending down to the roof deck
   const legLeftX = signX + 28;
   const legRightX = signX + signW - 28;
-  const legStartY = signY + 34;
+  const legStartY = signY + signH - 4;
   const legH = Math.max(24, deckY - legStartY);
-  g.appendChild(l(`M${legLeftX} ${legStartY}v${legH}M${legRightX} ${legStartY}v${legH}`, signFrameCol, 3.2));
-  // Subtle cross-brace near the upper sign mount
+  g.appendChild(l(`M${legLeftX} ${legStartY}v${legH}M${legRightX} ${legStartY}v${legH}`, signFrameCol, isUpgradedSign ? 3.6 : 3.2));
   g.appendChild(l(`M${legLeftX} ${legStartY + 12}H${legRightX}`, signFrameCol, 1.4));
 
-  // Main signboard plaque
-  g.appendChild(paperShape(RR(signX, signY, signW, 38, 5), signFrameCol, { shadow: 3, rim: true, rimColor: tp.rim }));
-  g.appendChild(paperShape(RR(signX + 4, signY + 4, signW - 8, 30, 3), signBgCol, { shadow: 1 }));
-  g.appendChild(el('rect', {
-    x: signX + 6,
-    y: signY + 6,
-    width: signW - 12,
-    height: 26,
-    rx: 2,
-    fill: 'none',
-    stroke: signBorderCol,
-    'stroke-width': isLegendGold ? 2.2 : 1.6,
-  }));
-  if (tp.accentSecondary && !isLegendGold) {
+  if (isUpgradedSign) {
+    // Upgraded 120k Neon Gold Rooftop Sign (Flat Papercut SVG, Zero <filter>, Zero blur())
+    // Top gold crest ornament
+    const crestW = 54;
+    const crestX = signX + (signW - crestW) / 2;
+    g.appendChild(paperShape(RR(crestX, signY - 8, crestW, 12, 4), '#F2C14E', { shadow: 1 }));
     g.appendChild(el('rect', {
-      x: signX + 2,
-      y: signY + 2,
-      width: signW - 4,
-      height: 34,
-      rx: 4,
-      fill: 'none',
-      stroke: tp.accentSecondary,
+      x: crestX + 4,
+      y: signY - 5,
+      width: crestW - 8,
+      height: 6,
+      rx: 2,
+      fill: '#14233C',
+    }));
+    g.appendChild(el('polygon', {
+      points: `${signX + signW / 2},${signY - 4} ${signX + signW / 2 + 4},${signY - 2} ${signX + signW / 2},${signY} ${signX + signW / 2 - 4},${signY - 2}`,
+      fill: '#F2C14E',
+    }));
+
+    // Double-layered outer navy + gold rim + bold crimson inner plate
+    g.appendChild(paperShape(RR(signX, signY, signW, signH, 7), '#14233C', { shadow: 4, rim: true, rimColor: '#F2C14E' }));
+    g.appendChild(el('rect', {
+      x: signX + 3,
+      y: signY + 3,
+      width: signW - 6,
+      height: signH - 6,
+      rx: 5,
+      fill: '#F2C14E',
+      stroke: '#8B6508',
       'stroke-width': 1.2,
     }));
+    g.appendChild(el('rect', {
+      x: signX + 7,
+      y: signY + 7,
+      width: signW - 14,
+      height: signH - 14,
+      rx: 3.5,
+      fill: isLegendGold ? '#7C2029' : signBgCol,
+      stroke: '#FFF4C2',
+      'stroke-width': 1.1,
+    }));
+
+    // Crisp retro paper light bulbs along top & bottom gold border
+    const bulbCount = 9;
+    const bulbSpan = signW - 28;
+    for (let i = 0; i < bulbCount; i += 1) {
+      const bx = signX + 14 + (bulbSpan * i) / (bulbCount - 1);
+      g.appendChild(el('circle', { cx: bx, cy: signY + 5, r: 2.1, fill: '#FFFDF0', stroke: '#8B6508', 'stroke-width': 0.6 }));
+      g.appendChild(el('circle', { cx: bx, cy: signY + signH - 5, r: 2.1, fill: '#FFFDF0', stroke: '#8B6508', 'stroke-width': 0.6 }));
+    }
+  } else {
+    // Free Standard Rooftop Sign (Clean papercut plaque)
+    g.appendChild(paperShape(RR(signX, signY, signW, signH, 5), signFrameCol, { shadow: 3, rim: true, rimColor: tp.rim }));
+    g.appendChild(paperShape(RR(signX + 4, signY + 4, signW - 8, signH - 8, 3), signBgCol, { shadow: 1 }));
+    g.appendChild(el('rect', {
+      x: signX + 6,
+      y: signY + 6,
+      width: signW - 12,
+      height: signH - 12,
+      rx: 2,
+      fill: 'none',
+      stroke: signBorderCol,
+      'stroke-width': isLegendGold ? 2.2 : 1.6,
+    }));
+    if (tp.accentSecondary && !isLegendGold) {
+      g.appendChild(el('rect', {
+        x: signX + 2,
+        y: signY + 2,
+        width: signW - 4,
+        height: signH - 4,
+        rx: 4,
+        fill: 'none',
+        stroke: tp.accentSecondary,
+        'stroke-width': 1.2,
+      }));
+    }
   }
-  g.appendChild(thaiLabel(signX + signW / 2, signY + 25, signTitleText, {
-    size: signTitleText.length > 18 ? 12.5 : 14,
+
+  // Auto-fit Thai dorm name (keeps >= 12px font and uses textLength when near 24 chars so Thai tone marks never clip)
+  const charLen = Array.from(signTitleText).length;
+  const maxTextW = signW - (isUpgradedSign ? 28 : 22);
+  const fontSize = charLen > 18 ? 12.2 : (charLen > 14 ? 13 : 14);
+  const estWidth = charLen * (fontSize * 0.62);
+  const textY = signY + (isUpgradedSign ? 29 : 27);
+  const labelAttrs = {
+    size: fontSize,
     fill: signTextCol,
     weight: 800,
-  }));
+  };
+  const labelNode = thaiLabel(signX + signW / 2, textY, signTitleText, labelAttrs);
+  if (estWidth > maxTextW) {
+    labelNode.setAttribute('textLength', String(Math.round(maxTextW)));
+    labelNode.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+  }
+  if (isUpgradedSign) {
+    // Crisp dark ink offset shadow behind white neon text (zero <filter>)
+    const shadowNode = thaiLabel(signX + signW / 2 + 0.9, textY + 1.1, signTitleText, {
+      size: fontSize,
+      fill: '#231015',
+      weight: 800,
+    });
+    if (estWidth > maxTextW) {
+      shadowNode.setAttribute('textLength', String(Math.round(maxTextW)));
+      shadowNode.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    }
+    g.appendChild(shadowNode);
+  }
+  g.appendChild(labelNode);
 
   // Equipped Title Plaque mounted directly under main signboard (still cleanly above rooftop communal labels)
   if (equippedTitleLabel) {
     const tW = Math.min(signW - 12, Math.max(126, equippedTitleLabel.length * 8 + 26));
     const tX = signX + (signW - tW) / 2;
-    const tY = signY + 35;
+    const tY = signY + signH - 3;
     const tG = el('g', { class: 'roof-title-plaque', 'data-title-plaque': '1' });
     tG.appendChild(paperShape(RR(tX, tY, tW, 18, 4), isLegendGold ? '#B8860B' : tp.badgeBg, {
       shadow: 2,

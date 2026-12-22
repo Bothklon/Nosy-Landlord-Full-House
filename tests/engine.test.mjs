@@ -77,6 +77,12 @@ import {
   buyPrestigeProp,
   setCustomDormName,
   sanitizeCustomDormName,
+  sanitizeDormName,
+  countDormNameChars,
+  getDormNamePresets,
+  getDormDisplayName,
+  getApplicantPrestigeChance,
+  DEFAULT_DORM_NAME,
   resolveDepositDrama,
   resolveBuildingEvent,
   resolveAnnualAward,
@@ -200,7 +206,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.8');
+  assert.equal(GAME_VERSION, '0.3.9');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3421,8 +3427,11 @@ test('v0.3.0: Legend Book (54 items), Relic Loadout, 7 Building Themes, 3 Presti
   assert.equal(sTh.hrRngState, thHr0, 'buyOrSelectTheme must NOT consume hrRngState');
   assert.equal(sTh.rngState, thRng0, 'buyOrSelectTheme must NOT consume rngState');
 
-  // Cannot set custom dorm name before buying customSign
-  assert.equal(setCustomDormName(sTh, 'หอซอย 9').error, 'PROP_NOT_OWNED');
+  // v0.3.9: Free custom dorm name allowed before buying customSign (zero RNG mutation)
+  const freeNameRes = setCustomDormName(sTh, 'หอซอย 9');
+  assert.equal(freeNameRes.ok, true);
+  assert.equal(freeNameRes.name, 'หอซอย 9');
+  assert.equal(freeNameRes.state.rngState, thRng0);
   for (const pr of props) {
     const res = buyPrestigeProp(sTh, pr.id);
     assert.equal(res.ok, true, `Prop ${pr.id} must be buyable`);
@@ -3434,7 +3443,7 @@ test('v0.3.0: Legend Book (54 items), Relic Loadout, 7 Building Themes, 3 Presti
   assert.equal(nameRes.ok, true);
   assert.ok(!/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(nameRes.name), 'Emojis must be stripped');
   assert.ok(!/Heat|Risk|ซองเทา|ครับ|ค่ะ|โยม/i.test(nameRes.name), 'Forbidden words must be stripped');
-  assert.ok(Array.from(nameRes.name).length <= 24, 'Custom dorm name must be capped at 24 chars');
+  assert.ok(countDormNameChars(nameRes.name) <= 24, 'Custom dorm name must be capped at 24 graphemes');
   assert.equal(nameRes.state.hrRngState, thHr0);
   assert.equal(nameRes.state.rngState, thRng0);
 
@@ -3473,7 +3482,7 @@ test('v0.3.0: Legend Book (54 items), Relic Loadout, 7 Building Themes, 3 Presti
   assert.equal(norm29.buildingTheme, 'classic');
   assert.deepEqual(norm29.unlockedThemes, ['classic']);
   assert.deepEqual(norm29.prestigeProps, { gateArch: false, luckyCat: false, customSign: false });
-  assert.equal(norm29.customDormName, '');
+  assert.equal(norm29.customDormName, DEFAULT_DORM_NAME);
   assert.deepEqual(norm29.equippedRelics, []);
   assert.equal(norm29.equippedTitleId, null);
   assert.deepEqual(norm29.collection, { tenants: {}, events: {}, titles: {}, relics: {} });
@@ -4516,16 +4525,16 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/audio-bgm.js'"), 'sw.js PRECACHE_URLS must include ./src/audio-bgm.js');
   assert.ok(swCode.includes("'./src/audio-sfx.js'"), 'sw.js PRECACHE_URLS must include ./src/audio-sfx.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.8';"));
+  assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.8');
-  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, '0.3.8');
-  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, '0.3.8');
-  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, '0.3.8');
-  assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes('?v=0.3.8'));
-  assert.equal(shouldNotifyVersionChange('0.3.7', '0.3.8'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.8', '0.3.8'), false);
+  assert.equal(GAME_VERSION, '0.3.9');
+  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
+  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
+  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
+  assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
+  assert.equal(shouldNotifyVersionChange('0.3.8', '0.3.9'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.9', '0.3.9'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -4591,4 +4600,101 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   bgm.dispose();
   assert.equal(state.rngState, rngBefore, 'audio subsystem must never mutate rngState');
   assert.equal(state.hrRngState, hrBefore, 'audio subsystem must never mutate hrRngState');
+});
+
+test('v0.3.9: sanitizeDormName, DORM_NAME_PRESETS, free custom naming, 120k customSign bonus (+800/4w & +5%), legacy save & NLFH1 round-trip', () => {
+  // 1. sanitizeDormName edge cases
+  assert.equal(sanitizeDormName(''), DEFAULT_DORM_NAME);
+  assert.equal(sanitizeDormName('   \n\t  '), DEFAULT_DORM_NAME);
+  assert.equal(sanitizeDormName('<img src=x onerror=alert(1)>'), DEFAULT_DORM_NAME);
+  const xssMixed = sanitizeDormName('<b>หอสุขใจ</b>\n\r\t   ซอย 9<script>alert(1)</script>');
+  assert.equal(xssMixed.includes('<'), false);
+  assert.equal(xssMixed.includes('>'), false);
+  assert.equal(xssMixed.includes('\n'), false);
+  assert.equal(xssMixed, 'หอสุขใจ ซอย 9 alert(1)');
+
+  // Thai combining marks / tone marks capped at 24 graphemes without splitting base+tone
+  const longThai = 'หอพักเรือนรับรองคลองแสนแสบซอยเก้าแกรนด์วิลล่าและเพื่อนพ้อง';
+  const cappedThai = sanitizeDormName(longThai);
+  assert.equal(countDormNameChars(cappedThai), 24);
+  assert.equal(/^[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/.test(cappedThai), false, 'must not start with dangling Thai mark');
+
+  // 2. DORM_NAME_PRESETS: >= 16 presets, all non-empty, <= 24 chars, 0 emojis, 0 forbidden words
+  const presets = getDormNamePresets();
+  assert.ok(Array.isArray(presets) && presets.length >= 16 && presets.length <= 20);
+  const emojiRe = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const forbiddenRe = /\b(Heat|Risk|Clean|Dirty|Swap|Buff|Debuff|Cooldown|Synergy|What's New)\b|ซองเทา|ครับ|ค่ะ|คะ|โยม/i;
+  for (const name of presets) {
+    assert.ok(typeof name === 'string' && name.trim().length > 0);
+    assert.ok(countDormNameChars(name) <= 24, `Preset "${name}" exceeds 24 graphemes`);
+    assert.equal(emojiRe.test(name), false, `Preset "${name}" must not contain emojis`);
+    assert.equal(forbiddenRe.test(name), false, `Preset "${name}" must not contain forbidden words`);
+    assert.equal(sanitizeDormName(name), name);
+  }
+
+  // 3. Free naming from day 1 (before buying customSign) without mutating RNG
+  let s = createInitialState({ seed: 390001, customDormName: 'หอพักข้างร้านหมูกระทะ' });
+  assert.equal(s.prestigeProps.customSign, false);
+  assert.equal(s.customDormName, 'หอพักข้างร้านหมูกระทะ');
+  assert.equal(getDormDisplayName(s), 'หอพักข้างร้านหมูกระทะ');
+  const rng0 = s.rngState;
+  const hr0 = s.hrRngState;
+  const renameRes = setCustomDormName(s, 'บ้านเช่ารวยไม่รู้เรื่อง');
+  assert.equal(renameRes.ok, true);
+  assert.equal(renameRes.state.customDormName, 'บ้านเช่ารวยไม่รู้เรื่อง');
+  assert.equal(renameRes.state.rngState, rng0, 'setCustomDormName must not mutate rngState');
+  assert.equal(renameRes.state.hrRngState, hr0, 'setCustomDormName must not mutate hrRngState');
+  s = renameRes.state;
+
+  // 4. Buying 120k customSign gives +5% applicant bonus (stacking with gateArch <= 1.0) & +800 cash every 4 weeks
+  assert.equal(getApplicantPrestigeChance(s), 0);
+  s.cash = 200000;
+  const buySign = buyPrestigeProp(s, 'customSign');
+  assert.equal(buySign.ok, true);
+  assert.equal(buySign.prop.cost, 120000);
+  assert.equal(buySign.state.prestigeProps.customSign, true);
+  assert.equal(getApplicantPrestigeChance(buySign.state), 0.05);
+  const buyBoth = buyPrestigeProp(buySign.state, 'gateArch');
+  assert.equal(buyBoth.ok, true);
+  assert.ok(Math.abs(getApplicantPrestigeChance(buyBoth.state) - 0.40) < 1e-9);
+  assert.ok(getApplicantPrestigeChance(buyBoth.state) <= 1.0);
+
+  // Verify +800 cash bonus every 4 weeks on identical seeded pair (with vs without customSign)
+  let sNoSign = createInitialState(390005);
+  let sWithSign = createInitialState(390005);
+  sWithSign.prestigeProps.customSign = true;
+  // Advance 3 ticks so next.week becomes 4 (week 1 -> 2 -> 3 -> 4)
+  for (let i = 0; i < 3; i += 1) {
+    sNoSign = tickWeek(sNoSign).state;
+    sWithSign = tickWeek(sWithSign).state;
+  }
+  assert.equal(sWithSign.week, 4);
+  assert.equal(sWithSign.cash - sNoSign.cash, 800, 'customSign must grant +800 cash on week % 4 === 0');
+  assert.ok(sWithSign.logs.some((lg) => String(lg.text || '').includes('+800')), 'customSign bonus must be logged');
+
+  // 5. Legacy save with customSign=true retains upgraded status & customDormName without mutating RNG
+  const legacyRaw = {
+    v: 1,
+    gameVersion: '0.3.6',
+    week: 40,
+    cash: 150000,
+    rngState: 12345678,
+    hrRngState: 87654321,
+    prestigeProps: { gateArch: false, luckyCat: false, customSign: true },
+    customDormName: 'อพาร์ตเมนต์ป้าแดง',
+  };
+  const normLegacy = normalizeState(legacyRaw);
+  assert.equal(normLegacy.prestigeProps.customSign, true);
+  assert.equal(normLegacy.customDormName, 'อพาร์ตเมนต์ป้าแดง');
+  assert.equal(normLegacy.rngState, 12345678, 'normalizeState must not mutate rngState');
+  assert.equal(normLegacy.hrRngState, 87654321, 'normalizeState must not mutate hrRngState');
+  assert.equal(getApplicantPrestigeChance(normLegacy), 0.05);
+
+  // 6. exportSaveCode / importSaveCode (NLFH1.) preserves Thai dorm name
+  const code = exportSaveCode(normLegacy);
+  assert.ok(code.startsWith('NLFH1.'));
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(imp.state.customDormName, 'อพาร์ตเมนต์ป้าแดง');
+  assert.equal(imp.state.prestigeProps.customSign, true);
 });
