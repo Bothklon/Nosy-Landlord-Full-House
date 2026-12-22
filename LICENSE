@@ -1,0 +1,38 @@
+Copyright (c) 2026 Bothklon
+All Rights Reserved.
+
+Game Title: Nosy-Landlord-Full-House (หอนี้มีเรื่อง · FULL HOUSE)
+
+This repository and all of its contents—including but not limited to source code,
+data files (JSON dialogue, events, banter, traits, and catalogs), visual assets
+(SVG and Canvas artwork, layouts, UI design, and CSS themes), audio synthesis logic,
+characters, narrative text, game mechanics documentation, and branding—are the
+exclusive property of Bothklon.
+
+Without explicit prior written permission from the copyright holder, you may NOT:
+1. Copy, reproduce, clone, mirror, or re-host this game or any substantial part
+   of it on another website, repository, app wrapper, or platform.
+2. Modify, translate, adapt, or create derivative works based on the code, data,
+   artwork, or narrative content.
+3. Distribute, sell, sublicense, monetize, or use any portion of this project for
+   commercial purposes or ad-supported reposting.
+4. Remove, obscure, or alter copyright notices, attribution, or branding.
+
+Public visibility of this repository on GitHub (for live hosting and viewing)
+does NOT grant any license or permission to reuse its contents.
+
+Permission requests: contact Bothklon via the official creator page or GitHub profile.
+
+---
+
+สงวนลิขสิทธิ์ทั้งหมด (c) 2026 Bothklon
+เกม: หอนี้มีเรื่อง · FULL HOUSE (Nosy-Landlord-Full-House)
+
+ซอร์สโค้ด ไฟล์ข้อมูลเกม (บทสนทนา เหตุการณ์ บับเบิล และสมุดสะสม) งานภาพ SVG/Canvas
+รูปแบบหน้าตาและธีม ระบบเสียง ตัวละคร เนื้อเรื่อง และชื่อเกมทั้งหมดในคลังนี้เป็นทรัพย์สิน
+ของ Bothklon แต่เพียงผู้เดียว
+
+ไม่อนุญาตให้คัดลอก ทำซ้ำ ดึงไฟล์ไปโฮสต์ซ้ำ ดัดแปลง ทำภาคต่อ ตัดต่อใส่แอป/เว็บอื่น
+นำไปแสวงหาผลประโยชน์เชิงพาณิชย์ หรือลบชื่อผู้สร้างและเครื่องหมายลิขสิทธิ์ โดยไม่ได้รับ
+อนุญาตเป็นลายลักษณ์อักษรจากผู้สร้างล่วงหน้า การเปิดเผยโค้ดต่อสาธารณะเพื่อใช้แสดงผลเกม
+บน GitHub Pages ไม่ถือเป็นการอนุญาตให้นำไปใช้งานต่อแต่อย่างใด

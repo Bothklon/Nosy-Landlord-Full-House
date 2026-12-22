@@ -3225,6 +3225,10 @@ export function renderSheet(sheetEl, state, uiState) {
       body.appendChild(hIcon('button', { type: 'button', class: 'btn-ghost', 'data-act': 'returnToTitle' }, 'building', 'กลับหน้าไตเติ้ล', 16));
     }
     body.appendChild(h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'resetGame' }, 'เริ่มเกมใหม่ทั้งหมด'));
+    body.appendChild(h('p', {
+      class: 'card-desc settings-copyright',
+      style: 'text-align:center;font-size:14px;opacity:0.75;margin:4px 0 0;',
+    }, 'สงวนลิขสิทธิ์ (c) 2026 Bothklon'));
   } else if (activeKind === 'decadeHistory') {
     titleEl.textContent = 'ประวัติหมุดครบรอบ';
     const decList = Array.isArray(state.decadeReports) ? state.decadeReports : [];
