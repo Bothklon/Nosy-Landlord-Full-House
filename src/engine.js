@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.9';
+export const GAME_VERSION = '0.3.10';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -661,9 +661,46 @@ function pushLog(state, text, kind = 'info') {
   state.logs = [{ week: state.week, kind, text: String(text || '') }, ...(state.logs || [])].slice(0, 40);
 }
 
+export const CHAT_READONLY_NOTICE_KINDS = Object.freeze(['notice', 'interview', 'note', 'fine']);
+
+export function isSystemChatNotice(msg) {
+  if (!msg || typeof msg !== 'object') return true;
+  const kind = String(msg.kind || 'info');
+  if (msg.meta?.systemNotice) return true;
+  if (CHAT_READONLY_NOTICE_KINDS.includes(kind)) return true;
+  // Legacy saves before v0.3.10: pushChatNotice('info' | 'reveal' | 'crisis') had no sender/room/person target
+  if (
+    ['info', 'reveal', 'crisis'].includes(kind)
+    && !msg.senderName
+    && !msg.roomId
+    && !msg.sourceRoomId
+    && !msg.meta?.personId
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function canReplyJuristicChat(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (isSystemChatNotice(msg)) return false;
+  if (msg.threadStatus === 'resolved') return false;
+  if (msg.kind === 'rent_defer' && msg.actionState === 'pending') return false;
+  const curTurns = Math.max(0, Math.floor(safeNum(msg.replyTurns, 0)));
+  if (curTurns >= CHAT_MAX_REPLY_TURNS) return false;
+  return true;
+}
+
 function pushChat(state, opts) {
   const kind = String(opts?.kind || 'info');
-  const defaultStatus = ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(kind)
+  const isSysNotice = isSystemChatNotice({
+    kind,
+    senderName: String(opts?.senderName || ''),
+    roomId: opts?.roomId || null,
+    sourceRoomId: opts?.sourceRoomId || null,
+    meta: opts?.meta || null,
+  });
+  const defaultStatus = !isSysNotice && ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(kind)
     ? 'pending'
     : null;
   const entry = {
@@ -679,7 +716,7 @@ function pushChat(state, opts) {
     read: false,
     escalated: Boolean(opts?.escalated),
     actionState: opts?.actionState || null,
-    threadStatus: opts?.threadStatus || defaultStatus,
+    threadStatus: isSysNotice ? null : (opts?.threadStatus || defaultStatus),
     replyTurns: Math.max(0, Math.floor(safeNum(opts?.replyTurns, 0))),
     replies: Array.isArray(opts?.replies) ? opts.replies.slice(-8) : [],
     meta: opts?.meta ? { ...opts.meta } : null,
@@ -691,7 +728,14 @@ function pushChat(state, opts) {
 }
 
 function pushChatNotice(state, kind, text, extra = null) {
-  return pushChat(state, { kind, text, ...(extra || {}) });
+  const extraMeta = extra?.meta && typeof extra.meta === 'object' ? extra.meta : {};
+  return pushChat(state, {
+    kind,
+    text,
+    threadStatus: null,
+    ...(extra || {}),
+    meta: { ...extraMeta, systemNotice: true },
+  });
 }
 
 export function markChatNoticesRead(state) {
@@ -3566,6 +3610,9 @@ export function replyJuristicChat(state, chatId, action) {
   const list = Array.isArray(next.chats) ? next.chats : [];
   const msg = list.find((m) => m && m.id === chatId);
   if (!msg) return { ok: false, error: 'CHAT_NOT_FOUND', state };
+  if (isSystemChatNotice(msg)) {
+    return { ok: false, error: 'SYSTEM_NOTICE_NOT_REPLYABLE', state };
+  }
   if (msg.threadStatus === 'resolved') {
     return { ok: false, error: 'THREAD_ALREADY_RESOLVED', state };
   }

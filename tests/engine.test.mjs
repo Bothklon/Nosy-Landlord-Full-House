@@ -56,6 +56,8 @@ import {
   executeRoomMove,
   resolveRentDeferChat,
   replyJuristicChat,
+  isSystemChatNotice,
+  canReplyJuristicChat,
   CHAT_VOUCHER_COST,
   CHAT_INVESTIGATE_COST,
   CHAT_MAX_REPLY_TURNS,
@@ -206,7 +208,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.9');
+  assert.equal(GAME_VERSION, '0.3.10');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4528,13 +4530,13 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.9');
+  assert.equal(GAME_VERSION, '0.3.10');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
   assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
-  assert.equal(shouldNotifyVersionChange('0.3.8', '0.3.9'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.9', '0.3.9'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.9', '0.3.10'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.10', '0.3.10'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -4697,4 +4699,123 @@ test('v0.3.9: sanitizeDormName, DORM_NAME_PRESETS, free custom naming, 120k cust
   assert.equal(imp.ok, true);
   assert.equal(imp.state.customDormName, 'อพาร์ตเมนต์ป้าแดง');
   assert.equal(imp.state.prestigeProps.customSign, true);
+});
+
+test('v0.3.10: prevent juristic reply actions on interview walkout & system chat notices while keeping real tenant threads interactive', () => {
+  let s = createInitialState(310001);
+  s.cash = 50000;
+  // Build stairs and move in one innocent resident so any unintended fallback would have a target
+  const stRes = buildStairs(s, 2);
+  assert.equal(stRes.ok, true);
+  s = stRes.state;
+  const rBuild = buildRoom(s, 2, 0, 1);
+  assert.equal(rBuild.ok, true);
+  s = rBuild.state;
+  const firstApp = s.applicants[0];
+  assert.ok(firstApp, 'Need an initial applicant to move in');
+  const acc = acceptApplicant(s, firstApp.id, rBuild.roomId);
+  assert.equal(acc.ok, true);
+  s = acc.state;
+
+  // Build a second room so another applicant is available for interview walkout
+  const rBuild2 = buildRoom(s, 2, 1, 1);
+  assert.equal(rBuild2.ok, true);
+  s = rBuild2.state;
+  s.cash = 10000;
+  s.heat = 25;
+  s.pageRisk = 12;
+
+  const walkoutApp = s.applicants[0];
+  assert.ok(walkoutApp, 'Need an applicant to interview');
+  // Stubborn applicant with patience=1 walks out on question 2 (asked > patience)
+  walkoutApp.traits = ['stubborn'];
+  walkoutApp.patience = 1;
+  const q1 = askInterviewQuestion(s, walkoutApp.id, 'occupants_pets');
+  assert.equal(q1.ok, true);
+  s = q1.state;
+  const qRes = askInterviewQuestion(s, walkoutApp.id, 'room_habits');
+  assert.equal(qRes.ok, true);
+  assert.equal(qRes.walkedOut, true, 'Stubborn applicant pushed past patience must walk out');
+  s = qRes.state;
+
+  const interviewNotice = s.chats.find((m) => m.kind === 'interview');
+  assert.ok(interviewNotice, 'Walkout must create an interview notice');
+  assert.equal(isSystemChatNotice(interviewNotice), true);
+  assert.equal(canReplyJuristicChat(interviewNotice), false);
+  assert.equal(interviewNotice.threadStatus, null);
+
+  const heatBefore = s.heat;
+  const riskBefore = s.pageRisk;
+  const cashBefore = s.cash;
+  const rngBefore = s.rngState;
+  const hrRngBefore = s.hrRngState;
+
+  for (const act of ['warn', 'mediate', 'voucher', 'investigate']) {
+    const res = replyJuristicChat(s, interviewNotice.id, act);
+    assert.equal(res.ok, false, `replyJuristicChat(${act}) must reject interview walkout notice`);
+    assert.equal(res.error, 'SYSTEM_NOTICE_NOT_REPLYABLE');
+    assert.equal(res.state.heat, heatBefore, `${act} must not alter heat`);
+    assert.equal(res.state.pageRisk, riskBefore, `${act} must not alter pageRisk`);
+    assert.equal(res.state.cash, cashBefore, `${act} must not deduct cash`);
+    assert.equal(res.state.rngState, rngBefore, `${act} must not mutate rngState`);
+    assert.equal(res.state.hrRngState, hrRngBefore, `${act} must not mutate hrRngState`);
+    const sameMsg = res.state.chats.find((m) => m.id === interviewNotice.id);
+    assert.equal((sameMsg.replies || []).length, 0, `${act} must not attach any innocent tenant reply`);
+  }
+
+  // Legacy save normalization: old interview/notice/system notices stay read-only without mutating RNG
+  const legacySave = {
+    v: 1,
+    gameVersion: '0.3.9',
+    week: 18,
+    cash: 12000,
+    heat: 30,
+    rngState: 24681357,
+    hrRngState: 13572468,
+    rooms: s.rooms,
+    households: s.households,
+    persons: s.persons,
+    chats: [
+      { id: 'msg_old_interview', week: 18, kind: 'interview', text: 'ฟลุ๊ค รู้สึกอึดอัดจึงขอตัวไม่เช่าห้อง', read: false },
+      { id: 'msg_old_notice', week: 18, kind: 'notice', text: 'ประกาศแจ้งเตือนระบบหอพัก', read: false },
+      { id: 'msg_old_sys_info', week: 18, kind: 'info', text: 'ยุติรับสินบนห้องชั้น 2', read: false },
+      { id: 'msg_old_sys_reveal', week: 18, kind: 'reveal', text: 'กล้อง CCTV จับภาพผิดปกติในห้องชั้น 2 ได้แล้ว!', threadStatus: 'pending', read: false },
+      { id: 'msg_real_complaint', week: 18, kind: 'complaint', senderName: firstApp.name, roomId: rBuild.roomId, text: 'ห้องข้าง ๆ เปิดเพลงดังมาก', read: false },
+      { id: 'msg_real_quest', week: 18, kind: 'quest', senderName: firstApp.name, roomId: rBuild.roomId, actionState: 'pending', text: 'อยากให้ติดแอร์เพิ่มหน่อย', read: false },
+      { id: 'msg_real_defer', week: 18, kind: 'rent_defer', senderName: firstApp.name, roomId: rBuild.roomId, actionState: 'pending', text: 'ขอผัดค่าเช่า 1 สัปดาห์', read: false },
+    ],
+  };
+  const norm = normalizeState(legacySave);
+  assert.equal(norm.rngState, 24681357, 'normalizeState must not mutate rngState');
+  assert.equal(norm.hrRngState, 13572468, 'normalizeState must not mutate hrRngState');
+
+  for (const sysId of ['msg_old_interview', 'msg_old_notice', 'msg_old_sys_info', 'msg_old_sys_reveal']) {
+    const m = norm.chats.find((c) => c.id === sysId);
+    assert.ok(m, `Legacy notice ${sysId} must be preserved`);
+    assert.equal(m.threadStatus, null, `Legacy notice ${sysId} must clear threadStatus`);
+    assert.equal(isSystemChatNotice(m), true, `Legacy notice ${sysId} must be marked read-only`);
+    assert.equal(canReplyJuristicChat(m), false);
+    const blocked = replyJuristicChat(norm, sysId, 'warn');
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.error, 'SYSTEM_NOTICE_NOT_REPLYABLE');
+    assert.equal(blocked.state.heat, 30);
+  }
+
+  // Real tenant complaint, quest, and rent_defer preserve expected behavior
+  const compMsg = norm.chats.find((c) => c.id === 'msg_real_complaint');
+  assert.equal(canReplyJuristicChat(compMsg), true);
+  const compRes = replyJuristicChat(norm, 'msg_real_complaint', 'warn');
+  assert.equal(compRes.ok, true, 'Real tenant complaint must remain replyable');
+  assert.equal(compRes.state.chats.find((c) => c.id === 'msg_real_complaint').replies.length, 2);
+
+  const questMsg = norm.chats.find((c) => c.id === 'msg_real_quest');
+  assert.equal(canReplyJuristicChat(questMsg), true);
+  const questRes = replyJuristicChat(norm, 'msg_real_quest', 'mediate');
+  assert.equal(questRes.ok, true, 'Real tenant quest must remain replyable');
+
+  const deferMsg = norm.chats.find((c) => c.id === 'msg_real_defer');
+  assert.equal(canReplyJuristicChat(deferMsg), false);
+  const deferRes = replyJuristicChat(norm, 'msg_real_defer', 'mediate');
+  assert.equal(deferRes.ok, false);
+  assert.equal(deferRes.error, 'USE_DEDICATED_ACTION');
 });

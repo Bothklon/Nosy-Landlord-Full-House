@@ -44,6 +44,8 @@ import {
   DORM_NAME_MAX_LEN,
   countDormNameChars,
   getDormDisplayName,
+  isSystemChatNotice,
+  canReplyJuristicChat,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -914,8 +916,15 @@ export function renderSheet(sheetEl, state, uiState) {
   } else if (activeKind === 'chat') {
     const activeChatTab = modal.tab === 'records' ? 'records' : 'feed';
     const list = Array.isArray(state.chats) ? state.chats : (state.chatNotices || []);
-    const feedMsgs = list.filter((m) => m.kind !== 'note' && m.kind !== 'fine');
-    const recordMsgs = list.filter((m) => m.kind === 'note' || m.kind === 'fine');
+    const isRecordNotice = (m) => (
+      m.kind === 'note'
+      || m.kind === 'fine'
+      || m.kind === 'interview'
+      || m.kind === 'notice'
+      || (m.kind === 'info' && isSystemChatNotice(m))
+    );
+    const feedMsgs = list.filter((m) => !isRecordNotice(m));
+    const recordMsgs = list.filter((m) => isRecordNotice(m));
     titleEl.textContent = `แชทนิติ · ${getDormDisplayName(state)}`;
 
     // v0.2.9: Prominent Major Multi-Week Event Card at top of Juristic Chat
@@ -1002,6 +1011,9 @@ export function renderSheet(sheetEl, state, uiState) {
       reveal: { label: 'จับโป๊ะ', icon: 'gossip' },
       fine: { label: 'ค่าปรับ', icon: 'check' },
       note: { label: 'บันทึกคำให้การ', icon: 'quest' },
+      interview: { label: 'สัมภาษณ์', icon: 'quest' },
+      notice: { label: 'แจ้งเตือนระบบ', icon: 'building' },
+      info: { label: 'แจ้งเตือน', icon: 'chat' },
       crisis: { label: 'ด่วน', icon: 'warn' },
       quest: { label: 'คำขอพิเศษ', icon: 'quest' },
       alumni_visit: { label: 'ศิษย์เก่าแวะเยี่ยม', icon: 'alumni' },
@@ -1039,7 +1051,10 @@ export function renderSheet(sheetEl, state, uiState) {
         for (const th of threads) {
           const primary = th.msgs[0];
           const hasEsc = th.msgs.some((x) => x.escalated);
-          const threadStatus = primary.threadStatus || (['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(primary.kind) ? 'pending' : null);
+          const isSysNotice = isSystemChatNotice(primary);
+          const threadStatus = isSysNotice
+            ? null
+            : (primary.threadStatus || (['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(primary.kind) ? 'pending' : null));
           const extraCls = threadStatus === 'resolved'
             ? ' resolved'
             : (hasEsc || threadStatus === 'tense'
@@ -1247,9 +1262,8 @@ export function renderSheet(sheetEl, state, uiState) {
             }
           }
 
-          // v0.2.7.2: Primary Juristic reply commands per thread (block only rent_defer pending, cap at 3 turns)
-          const isDedicatedPending = primary.kind === 'rent_defer' && primary.actionState === 'pending';
-          if (!isDedicatedPending && threadStatus !== 'resolved' && replyTurns < 3) {
+          // v0.2.7.2 / v0.3.10: Primary Juristic reply commands per thread (block system notices & rent_defer pending, cap at 3 turns)
+          if (canReplyJuristicChat(primary)) {
             const cmdRow = h('div', { class: 'chat-actions chat-juristic-actions' });
             cmdRow.append(
               h('button', {
@@ -1317,7 +1331,7 @@ export function renderSheet(sheetEl, state, uiState) {
       // Sub-tab: บันทึก (Testimony notes, fines & system notices)
       if (recordMsgs.length > 0) {
         const recCard = h('div', { class: 'card-item' });
-        recCard.appendChild(hIcon('span', { class: 'card-title' }, 'quest', 'บันทึกคำให้การและค่าปรับ', 16));
+        recCard.appendChild(hIcon('span', { class: 'card-title' }, 'quest', 'บันทึกคำให้การ ค่าปรับ และแจ้งเตือน', 16));
         for (const m of recordMsgs) {
           const rTop = h('div', { class: 'card-top' });
           const bMeta = kindBadgeMeta[m.kind] || { label: 'บันทึก', icon: 'quest' };

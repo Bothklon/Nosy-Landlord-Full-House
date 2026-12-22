@@ -18,6 +18,7 @@ import {
   inferGenderFromName,
   chatStableHash,
   sanitizeDormName,
+  isSystemChatNotice,
   safeNum,
   clamp,
 } from './engine.js';
@@ -567,22 +568,27 @@ export function normalizeState(raw) {
   out.chats = rawChats.slice(0, 30).map((m) => {
     const kind = String(m?.kind || 'info');
     const validStatuses = ['pending', 'resolved', 'tense'];
-    const defaultStatus = ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(kind) ? 'pending' : null;
+    const senderName = typeof m?.senderName === 'string' ? m.senderName : '';
+    const roomId = typeof m?.roomId === 'string' ? m.roomId : null;
+    const sourceRoomId = typeof m?.sourceRoomId === 'string' ? m.sourceRoomId : null;
+    const rawMeta = m?.meta && typeof m.meta === 'object' ? { ...m.meta } : null;
+    const isSysNotice = isSystemChatNotice({ kind, senderName, roomId, sourceRoomId, meta: rawMeta });
+    const defaultStatus = !isSysNotice && ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(kind) ? 'pending' : null;
     const rawReplies = Array.isArray(m?.replies) ? m.replies : [];
     return {
       id: String(m?.id || `msg_${out.seq += 1}`),
       week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
       kind,
       zoneId: ['B1', 'F1', 'R'].includes(m?.zoneId) ? m.zoneId : null,
-      senderName: typeof m?.senderName === 'string' ? m.senderName : '',
-      roomId: typeof m?.roomId === 'string' ? m.roomId : null,
-      sourceRoomId: typeof m?.sourceRoomId === 'string' ? m.sourceRoomId : null,
+      senderName,
+      roomId,
+      sourceRoomId,
       chemId: typeof m?.chemId === 'string' ? m.chemId : null,
       text: String(m?.text || ''),
       read: Boolean(m?.read),
       escalated: Boolean(m?.escalated),
       actionState: typeof m?.actionState === 'string' ? m.actionState : null,
-      threadStatus: validStatuses.includes(m?.threadStatus) ? m.threadStatus : defaultStatus,
+      threadStatus: isSysNotice ? null : (validStatuses.includes(m?.threadStatus) ? m.threadStatus : defaultStatus),
       replyTurns: Math.max(0, Math.min(3, Math.floor(safeNum(m?.replyTurns, Math.floor(rawReplies.length / 2))))),
       replies: rawReplies.slice(-8).map((r) => ({
         id: String(r?.id || `rep_${out.seq += 1}`),
@@ -596,7 +602,7 @@ export function normalizeState(raw) {
         tone: typeof r?.tone === 'string' ? r.tone : 'accept',
         effectNote: typeof r?.effectNote === 'string' ? r.effectNote : '',
       })),
-      meta: m?.meta && typeof m.meta === 'object' ? { ...m.meta } : null,
+      meta: isSysNotice ? { ...(rawMeta || {}), systemNotice: true } : rawMeta,
     };
   });
   out.chatNotices = out.chats;
