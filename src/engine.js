@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.10';
+export const GAME_VERSION = '0.3.11';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -615,8 +615,11 @@ export function createInitialState(seedOrOpts = 20261221) {
     completedArcs: [],
     recentBubbles: [],
     pendingEvent: null,
+    lastBuildingEventId: null,
     lastMonthlyReport: null,
     discoveredChemistries: [],
+    redeemedCodes: [],
+    commemorativeBadges: [],
     chats: [],
     chatNotices: [],
     milestones: { claimed: [], hasTycoonBadge: false },
@@ -4944,8 +4947,155 @@ export function hostBigEvent(state, eventId) {
   return { ok: true, state: next, event: def };
 }
 
+const DEFAULT_GIFT_CODES = Object.freeze([
+  {
+    id: 'SOI9BOOM',
+    code: 'SOI9BOOM',
+    cash: 3500,
+    heatReduce: 10,
+    pageRiskReduce: 10,
+    badgeId: 'soi9_launch_crash',
+    badgeName: 'รุ่นบุกเบิกซอย 9 เว็บล่ม',
+    badgeDesc: 'ที่ระลึกช่วงคนแห่เข้าซอย 9 จนระบบจองห้องแทบแตก',
+    toast: 'ขอบคุณที่แห่เข้าซอย 9 จนระบบจองห้องแทบแตก รับขวัญถุง 3,500 บาท และตราที่ระลึกเรียบร้อยแล้ว',
+  },
+]);
+
+export function normalizeGiftCode(rawCode) {
+  return String(rawCode ?? '').replace(/[\u0000-\u001F\u007F\s]+/g, '').trim().toUpperCase();
+}
+
+export function getGiftCodesCatalog() {
+  const list = activeData?.catalog?.GIFT_CODES;
+  return Array.isArray(list) && list.length > 0 ? list : DEFAULT_GIFT_CODES;
+}
+
+export function getCommemorativeBadges(state) {
+  const rawIds = Array.isArray(state?.commemorativeBadges) ? state.commemorativeBadges : [];
+  if (rawIds.length === 0) return [];
+  const catalog = getGiftCodesCatalog();
+  const seen = new Set();
+  const out = [];
+  for (const raw of rawIds) {
+    const id = typeof raw === 'string' ? raw.trim() : String(raw?.id || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const meta = catalog.find((c) => c && c.badgeId === id);
+    out.push({
+      id,
+      name: meta?.badgeName || (typeof raw === 'object' && raw?.name ? String(raw.name) : id),
+      desc: meta?.badgeDesc || (typeof raw === 'object' && raw?.desc ? String(raw.desc) : ''),
+    });
+  }
+  return out;
+}
+
+export function redeemGiftCode(state, rawCode) {
+  const normalized = normalizeGiftCode(rawCode);
+  const invalidMsg = 'ไม่พบโค้ดนี้ กรุณาตรวจสอบอีกครั้ง';
+  if (!normalized || normalized.length > 32) {
+    return { ok: false, error: 'INVALID_CODE', message: invalidMsg, state };
+  }
+  const catalog = getGiftCodesCatalog();
+  const entry = catalog.find((c) => c && normalizeGiftCode(c.code) === normalized);
+  if (!entry) {
+    return { ok: false, error: 'INVALID_CODE', message: invalidMsg, state };
+  }
+  const existing = Array.isArray(state?.redeemedCodes)
+    ? state.redeemedCodes.map((c) => normalizeGiftCode(c)).filter(Boolean)
+    : [];
+  if (existing.includes(normalized)) {
+    return { ok: false, error: 'ALREADY_REDEEMED', message: 'เซฟนี้รับโค้ดนี้ไปแล้ว', state };
+  }
+
+  const next = cloneState(state);
+  next.redeemedCodes = Array.from(new Set([...existing, normalized]));
+  const grant = Math.max(0, Math.round(safeNum(entry.cash, 0)));
+  if (grant > 0) {
+    next.cash = Math.round(safeNum(next.cash, 0) + grant);
+    next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + grant);
+  }
+  const heatCut = Math.max(0, safeNum(entry.heatReduce, 0));
+  if (heatCut > 0) {
+    next.heat = clamp(safeNum(next.heat, 0) - heatCut, 0, 100);
+  }
+  const riskCut = Math.max(0, safeNum(entry.pageRiskReduce, 0));
+  if (riskCut > 0) {
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - riskCut, 0, 100);
+  }
+  const badgeId = typeof entry.badgeId === 'string' && entry.badgeId.trim() ? entry.badgeId.trim() : null;
+  if (badgeId) {
+    const prevBadges = Array.isArray(next.commemorativeBadges)
+      ? next.commemorativeBadges.filter((b) => typeof b === 'string' && b.trim())
+      : [];
+    next.commemorativeBadges = Array.from(new Set([...prevBadges, badgeId]));
+  }
+  const badgeLabel = entry.badgeName ? ` · ตรา "${entry.badgeName}"` : '';
+  pushLog(next, `รับโค้ดของขวัญ ${normalized} (+${grant.toLocaleString()} บาท${badgeLabel})`, 'info');
+  return {
+    ok: true,
+    state: next,
+    code: normalized,
+    cashAdded: grant,
+    badge: badgeId ? { id: badgeId, name: entry.badgeName || badgeId, desc: entry.badgeDesc || '' } : null,
+    message: entry.toast || `รับโค้ดของขวัญ ${normalized} เรียบร้อยแล้ว`,
+  };
+}
+
+export function buildBuildingEventPayload(bEvType, state = null) {
+  if (bEvType === 'lottery_day') {
+    return {
+      type: 'building_event',
+      eventId: 'lottery_day',
+      title: 'วันหวยออกซอย 9!',
+      text: 'บ่ายสี่โมงเสียงเฮลั่นตึก! ลูกบ้านชั้นบนถูกเลขท้ายสองตัวเหมาขนมมาเลี้ยง แต่บางห้องช็อตหนักขอให้ช่วยปลอบใจ',
+      choices: [
+        { label: 'จัดน้ำหวานฉลองร่วมกับลูกบ้าน (-300 · อารมณ์ +8 · เพจแฉ -3%)', cash: -300, mood: 8, pageRisk: -3 },
+        { label: 'รับขนมและทิปช่วยค่าส่วนกลาง (+600 · อารมณ์ +3)', cash: 600, mood: 3, pageRisk: 0 },
+      ],
+    };
+  }
+  if (bEvType === 'dorm_reviewer') {
+    const goodReputation = safeNum(state?.pageRisk, 0) < 35;
+    return {
+      type: 'building_event',
+      eventId: 'dorm_reviewer',
+      title: 'สายรีวิวหอพักแวะมาถ่ายคอนเทนต์!',
+      text: goodReputation
+        ? 'อินฟลูสายรีวิวหอพักมาเดินชมตึกและชมว่าสะอาดน่าอยู่ ถ้าต้อนรับดีอาจได้รีวิว 5 ดาวติดเทรนด์ซอย!'
+        : 'สายรีวิวหอพักมาซูมถ่ายมุมโทรมหน้าตึก เตรียมลงคลิปวิจารณ์ถ้าไม่รีบชี้แจง',
+      choices: [
+        { label: 'พาเดินชมและเลี้ยงกาแฟ (-450 · เพจแฉ -8% · ได้ผู้สมัครเพิ่ม)', cash: -450, mood: 4, pageRisk: -8, bonusApplicant: true },
+        { label: 'ปล่อยรีวิวตามจริง (ไม่เสียเงิน)', cash: 0, mood: goodReputation ? 2 : -4, pageRisk: goodReputation ? -3 : 6 },
+      ],
+    };
+  }
+  if (bEvType === 'server_boom') {
+    return {
+      type: 'building_event',
+      eventId: 'server_boom',
+      title: 'ซอย 9 คนแน่นจนตู้ไฟล่ม',
+      text: 'เพจรีวิวหอเพิ่งลงโพสต์แนะนำซอย 9 ไปหยก ๆ คนแห่ทักแชทจองห้องจนระบบจองแทบแตก แถมตู้ไฟชั้นล่างโหลดหนักจนตัดพรึ่บ ช่างกำลังรีบวิ่งเข้ามาขยายระบบให้',
+      choices: [
+        { label: 'เรียกช่างขยายตู้ไฟด่วน (-2,400 · อารมณ์ +8 · เพจแฉ -5%)', cash: -2400, mood: 8, pageRisk: -5 },
+        { label: 'ติดป้ายขอโทษ + แจกลูกชิ้นทอด (-650 · อารมณ์ +4 · ได้ผู้สมัครเพิ่ม)', cash: -650, mood: 4, pageRisk: -1, bonusApplicant: true },
+      ],
+    };
+  }
+  return {
+    type: 'building_event',
+    eventId: 'soi_outage',
+    title: 'ไฟดับ/น้ำไม่ไหลทั้งซอย!',
+    text: 'หม้อแปลงปากซอยช็อตพร้อมท่อประปาซ่อมด่วน ลูกบ้านเริ่มทักถามในแชทกันรัว ๆ',
+    choices: [
+      { label: 'เหมารถน้ำ/ไฟสำรองแก้ด่วน (-1,200 · อารมณ์ +6 · เพจแฉ -4%)', cash: -1200, mood: 6, pageRisk: -4 },
+      { label: 'รอการไฟฟ้าซ่อมตามคิว (อารมณ์ -8 · เพจแฉ +5%)', cash: 0, mood: -8, pageRisk: 5 },
+    ],
+  };
+}
+
 /**
- * Resolve Building-Wide Events (lottery_day, dorm_reviewer, soi_outage)
+ * Resolve Building-Wide Events (lottery_day, dorm_reviewer, soi_outage, server_boom)
  */
 export function resolveBuildingEvent(state, choiceIndex) {
   const next = cloneState(state);
@@ -6249,46 +6399,13 @@ export function tickWeek(state) {
     }
   }
 
-  // 5.8 Building-Wide Events (lottery_day, dorm_reviewer, soi_outage)
+  // 5.8 Building-Wide Events (lottery_day, dorm_reviewer, soi_outage, server_boom) with anti-repeat
   if (!next.pendingEvent && Object.keys(next.households).length > 0 && next.week >= 4 && rand.chance(0.07)) {
-    const bEvType = rand.pick(['lottery_day', 'dorm_reviewer', 'soi_outage']);
-    if (bEvType === 'lottery_day') {
-      next.pendingEvent = {
-        type: 'building_event',
-        eventId: 'lottery_day',
-        title: 'วันหวยออกซอย 9!',
-        text: 'บ่ายสี่โมงเสียงเฮลั่นตึก! ลูกบ้านชั้นบนถูกเลขท้ายสองตัวเหมาขนมมาเลี้ยง แต่บางห้องช็อตหนักขอให้ช่วยปลอบใจ',
-        choices: [
-          { label: 'จัดน้ำหวานฉลองร่วมกับลูกบ้าน (-300 · อารมณ์ +8 · เพจแฉ -3%)', cash: -300, mood: 8, pageRisk: -3 },
-          { label: 'รับขนมและทิปช่วยค่าส่วนกลาง (+600 · อารมณ์ +3)', cash: 600, mood: 3, pageRisk: 0 },
-        ],
-      };
-    } else if (bEvType === 'dorm_reviewer') {
-      const goodReputation = next.pageRisk < 35;
-      next.pendingEvent = {
-        type: 'building_event',
-        eventId: 'dorm_reviewer',
-        title: 'สายรีวิวหอพักแวะมาถ่ายคอนเทนต์!',
-        text: goodReputation
-          ? 'อินฟลูสายรีวิวหอพักมาเดินชมตึกและชมว่าสะอาดน่าอยู่ ถ้าต้อนรับดีอาจได้รีวิว 5 ดาวติดเทรนด์ซอย!'
-          : 'สายรีวิวหอพักมาซูมถ่ายมุมโทรมหน้าตึก เตรียมลงคลิปวิจารณ์ถ้าไม่รีบชี้แจง',
-        choices: [
-          { label: 'พาเดินชมและเลี้ยงกาแฟ (-450 · เพจแฉ -8% · ได้ผู้สมัครเพิ่ม)', cash: -450, mood: 4, pageRisk: -8, bonusApplicant: true },
-          { label: 'ปล่อยรีวิวตามจริง (ไม่เสียเงิน)', cash: 0, mood: goodReputation ? 2 : -4, pageRisk: goodReputation ? -3 : 6 },
-        ],
-      };
-    } else {
-      next.pendingEvent = {
-        type: 'building_event',
-        eventId: 'soi_outage',
-        title: 'ไฟดับ/น้ำไม่ไหลทั้งซอย!',
-        text: 'หม้อแปลงปากซอยช็อตพร้อมท่อประปาซ่อมด่วน ลูกบ้านเริ่มทักถามในแชทกันรัว ๆ',
-        choices: [
-          { label: 'เหมารถน้ำ/ไฟสำรองแก้ด่วน (-1,200 · อารมณ์ +6 · เพจแฉ -4%)', cash: -1200, mood: 6, pageRisk: -4 },
-          { label: 'รอการไฟฟ้าซ่อมตามคิว (อารมณ์ -8 · เพจแฉ +5%)', cash: 0, mood: -8, pageRisk: 5 },
-        ],
-      };
-    }
+    const allBuildingEvents = ['lottery_day', 'dorm_reviewer', 'soi_outage', 'server_boom'];
+    const bEvPool = allBuildingEvents.filter((id) => id !== next.lastBuildingEventId);
+    const bEvType = rand.pick(bEvPool.length > 0 ? bEvPool : allBuildingEvents);
+    next.lastBuildingEventId = bEvType;
+    next.pendingEvent = buildBuildingEventPayload(bEvType, next);
   }
 
   // 6. Mini-Arc trigger

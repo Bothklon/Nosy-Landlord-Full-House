@@ -49,6 +49,7 @@ import {
   getDormDisplayName,
   getDormNamePresets,
   sanitizeDormName,
+  redeemGiftCode,
   acceptTenantQuest,
   declineTenantQuest,
   hostBigEvent,
@@ -1370,6 +1371,15 @@ function handleAction(target) {
     uiState.modal = null;
     commit(res.state, 'นำเข้าเซฟสำเร็จ!');
     fitCamera();
+    return;
+  }
+  if (act === 'redeemGiftCode') {
+    const input = document.getElementById('gift-code-input');
+    const res = redeemGiftCode(state, input?.value || '');
+    if (!res.ok) return showToast(res.message);
+    audioSfx.play('coin', { force: true });
+    if (input) input.value = '';
+    commit(res.state, res.message);
     return;
   }
   if (act === 'continueEndless') {

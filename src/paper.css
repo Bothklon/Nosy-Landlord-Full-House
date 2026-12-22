@@ -2853,3 +2853,64 @@ dialog#sheet[open] #toast.show {
   padding: 10px 14px;
   cursor: pointer;
 }
+
+.gift-code-card {
+  border-left: 4px solid #C99A2E;
+  background: #FFFBF0;
+}
+
+.gift-code-input {
+  font-size: 16px;
+  min-height: 44px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: #FFFFFF;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.gift-code-btn {
+  min-height: 44px;
+  min-width: 44px;
+  width: 100%;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.gift-badge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.gift-badge-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.gift-badge-pill {
+  font-size: 14px;
+  padding: 4px 10px;
+}
+
+.newspaper-commemorative-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--navy);
+  background: #FFF6DC;
+  border: 1.5px solid #C99A2E;
+  border-radius: 6px;
+  padding: 7px 10px;
+  margin-top: 8px;
+}

@@ -44,6 +44,7 @@ import {
   DORM_NAME_MAX_LEN,
   countDormNameChars,
   getDormDisplayName,
+  getCommemorativeBadges,
   isSystemChatNotice,
   canReplyJuristicChat,
 } from './engine.js';
@@ -3055,6 +3056,24 @@ export function renderSheet(sheetEl, state, uiState) {
       );
       body.appendChild(statCard);
 
+      // v0.3.11: Commemorative Badges (shown only when unlocked, zero impact on 54 Legend Book count)
+      const commBadges = getCommemorativeBadges(state);
+      if (commBadges.length > 0) {
+        const badgeCard = h('div', { class: 'card-item commemorative-card' });
+        badgeCard.appendChild(hIcon('span', { class: 'card-title' }, 'sparkle', `ตราที่ระลึกเฉพาะกิจ (${commBadges.length})`, 16));
+        const badgeList = h('div', { class: 'gift-badge-list' });
+        for (const b of commBadges) {
+          const item = h('div', { class: 'gift-badge-item' });
+          item.append(
+            hIcon('span', { class: 'tag vip-tag gift-badge-pill' }, 'trophy', b.name, 14),
+            b.desc ? h('p', { class: 'card-desc' }, b.desc) : h('span', {})
+          );
+          badgeList.appendChild(item);
+        }
+        badgeCard.appendChild(badgeList);
+        body.appendChild(badgeCard);
+      }
+
       // Annual Awards Trophy Case
       const awards = Array.isArray(state.annualAwards) ? state.annualAwards : [];
       const trophyCard = h('div', { class: 'card-item' });
@@ -3153,6 +3172,15 @@ export function renderSheet(sheetEl, state, uiState) {
       const mutNote = h('div', { class: 'newspaper-mutator-note' });
       mutNote.append(createUiIcon(activeMut.icon || 'warn', 15), document.createTextNode(` โหมดท้าทาย: ${activeMut.name}`));
       paper.appendChild(mutNote);
+    }
+    const endingBadges = getCommemorativeBadges(state);
+    if (endingBadges.length > 0) {
+      const bNote = h('div', { class: 'newspaper-commemorative-note' });
+      bNote.append(
+        createUiIcon('trophy', 15),
+        document.createTextNode(` ตราที่ระลึก: ${endingBadges.map((b) => b.name).join(' · ')}`)
+      );
+      paper.appendChild(bNote);
     }
 
     const actions = h('div', { class: 'newspaper-actions' });
@@ -3343,6 +3371,39 @@ export function renderSheet(sheetEl, state, uiState) {
       h('button', { type: 'button', class: 'btn-primary', 'data-act': 'importSaveCode' }, 'นำเข้าเซฟ')
     );
 
+    const unlockedBadges = getCommemorativeBadges(state);
+    const giftCard = h('div', { class: 'card-item gift-code-card' });
+    giftCard.append(
+      hIcon('span', { class: 'card-title' }, 'sparkle', 'โค้ดของขวัญซอย 9', 16),
+      h('p', { class: 'card-desc' }, 'กรอกโค้ดกิจกรรมซอย 9 เพื่อรับของขวัญและตราที่ระลึกเฉพาะกิจ (1 ครั้งต่อเซฟ)'),
+      h('input', {
+        type: 'text',
+        id: 'gift-code-input',
+        class: 'gift-code-input',
+        maxlength: '32',
+        autocomplete: 'off',
+        autocapitalize: 'characters',
+        spellcheck: 'false',
+        placeholder: 'กรอกโค้ดของขวัญ เช่น SOI9BOOM',
+        'aria-label': 'กรอกโค้ดของขวัญซอย 9',
+      }),
+      h('button', {
+        type: 'button',
+        class: 'btn-primary gift-code-btn',
+        'data-act': 'redeemGiftCode',
+      }, 'รับของขวัญ')
+    );
+    if (unlockedBadges.length > 0) {
+      const bWrap = h('div', { class: 'gift-badge-list', 'data-commemorative-badges': String(unlockedBadges.length) });
+      for (const b of unlockedBadges) {
+        const bItem = h('div', { class: 'gift-badge-item' });
+        bItem.append(hIcon('span', { class: 'tag vip-tag gift-badge-pill' }, 'trophy', b.name, 14));
+        if (b.desc) bItem.append(h('p', { class: 'card-desc' }, b.desc));
+        bWrap.appendChild(bItem);
+      }
+      giftCard.appendChild(bWrap);
+    }
+
     const pwa = uiState.pwa || {};
     let installCard = null;
     if (!pwa.inIframe) {
@@ -3379,7 +3440,8 @@ export function renderSheet(sheetEl, state, uiState) {
       soundCard,
       bgmCard,
       ambCard,
-      saveCard
+      saveCard,
+      giftCard
     );
     if (installCard) body.appendChild(installCard);
     body.append(

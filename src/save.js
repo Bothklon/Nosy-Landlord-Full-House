@@ -18,6 +18,7 @@ import {
   inferGenderFromName,
   chatStableHash,
   sanitizeDormName,
+  normalizeGiftCode,
   isSystemChatNotice,
   safeNum,
   clamp,
@@ -560,9 +561,18 @@ export function normalizeState(raw) {
   out.completedArcs = Array.isArray(raw.completedArcs) ? raw.completedArcs.filter((x) => typeof x === 'string') : [];
   out.recentBubbles = Array.isArray(raw.recentBubbles) ? raw.recentBubbles.filter((x) => typeof x === 'string').slice(-30) : [];
   out.pendingEvent = raw.pendingEvent && typeof raw.pendingEvent === 'object' ? structuredClone(raw.pendingEvent) : null;
+  out.lastBuildingEventId = typeof raw.lastBuildingEventId === 'string' && raw.lastBuildingEventId.trim()
+    ? raw.lastBuildingEventId.trim()
+    : null;
   out.lastMonthlyReport = raw.lastMonthlyReport && typeof raw.lastMonthlyReport === 'object' ? { ...raw.lastMonthlyReport } : null;
   out.discoveredChemistries = Array.isArray(raw.discoveredChemistries)
     ? Array.from(new Set(raw.discoveredChemistries.filter((x) => typeof x === 'string')))
+    : [];
+  out.redeemedCodes = Array.isArray(raw.redeemedCodes)
+    ? Array.from(new Set(raw.redeemedCodes.map((c) => normalizeGiftCode(c)).filter(Boolean)))
+    : [];
+  out.commemorativeBadges = Array.isArray(raw.commemorativeBadges)
+    ? Array.from(new Set(raw.commemorativeBadges.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())))
     : [];
   const rawChats = Array.isArray(raw.chats) ? raw.chats : (Array.isArray(raw.chatNotices) ? raw.chatNotices : []);
   out.chats = rawChats.slice(0, 30).map((m) => {

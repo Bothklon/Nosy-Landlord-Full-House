@@ -85,6 +85,11 @@ import {
   getDormDisplayName,
   getApplicantPrestigeChance,
   DEFAULT_DORM_NAME,
+  normalizeGiftCode,
+  getGiftCodesCatalog,
+  getCommemorativeBadges,
+  redeemGiftCode,
+  buildBuildingEventPayload,
   resolveDepositDrama,
   resolveBuildingEvent,
   resolveAnnualAward,
@@ -208,7 +213,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.10');
+  assert.equal(GAME_VERSION, '0.3.11');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4530,13 +4535,13 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.10');
+  assert.equal(GAME_VERSION, '0.3.11');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
   assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
-  assert.equal(shouldNotifyVersionChange('0.3.9', '0.3.10'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.10', '0.3.10'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.10', '0.3.11'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.11', '0.3.11'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -4818,4 +4823,114 @@ test('v0.3.10: prevent juristic reply actions on interview walkout & system chat
   const deferRes = replyJuristicChat(norm, 'msg_real_defer', 'mediate');
   assert.equal(deferRes.ok, false);
   assert.equal(deferRes.error, 'USE_DEDICATED_ACTION');
+});
+
+test('v0.3.11: Soi 9 gift code (SOI9BOOM), commemorative badge, NLFH1 persistence, server_boom event & 54 Legend Book guard', () => {
+  // 1. GIFT_CODES catalog & normalizeGiftCode
+  const codes = getGiftCodesCatalog();
+  assert.ok(codes.some((c) => c.code === 'SOI9BOOM'), 'SOI9BOOM must exist in GIFT_CODES');
+  assert.equal(normalizeGiftCode('  soi 9\tboom \n'), 'SOI9BOOM');
+
+  let s = createInitialState(311001);
+  s.cash = 5000;
+  s.heat = 16;
+  s.pageRisk = 7;
+  const rngBefore = s.rngState;
+  const hrRngBefore = s.hrRngState;
+  const f1IncomeBefore = s.monthlyF1Income;
+
+  // 2. Invalid / empty / XSS-like inputs do not crash or mutate RNG
+  for (const bad of ['', '   ', 'WRONG999', '<script>alert(1)</script>']) {
+    const badRes = redeemGiftCode(s, bad);
+    assert.equal(badRes.ok, false);
+    assert.equal(badRes.error, 'INVALID_CODE');
+    assert.equal(badRes.message, 'ไม่พบโค้ดนี้ กรุณาตรวจสอบอีกครั้ง');
+    assert.equal(badRes.state.rngState, rngBefore);
+    assert.equal(badRes.state.hrRngState, hrRngBefore);
+    assert.equal(badRes.state.cash, 5000);
+  }
+
+  // 3. Redeem "  soi9boom  " -> +3,500 cash & monthlyF1Income, heat -10, pageRisk clamped >= 0, commemorative badge unlocked, RNG unchanged
+  const okRes = redeemGiftCode(s, '  soi9boom  ');
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.code, 'SOI9BOOM');
+  assert.equal(okRes.state.cash, 8500);
+  assert.equal(okRes.state.monthlyF1Income, f1IncomeBefore + 3500, 'Gift cash must sync with monthly accounting');
+  assert.equal(okRes.state.heat, 6);
+  assert.equal(okRes.state.pageRisk, 0, 'pageRisk must clamp at >= 0');
+  assert.equal(okRes.state.rngState, rngBefore, 'redeemGiftCode must not mutate rngState');
+  assert.equal(okRes.state.hrRngState, hrRngBefore, 'redeemGiftCode must not mutate hrRngState');
+  assert.deepEqual(okRes.state.redeemedCodes, ['SOI9BOOM']);
+  const badges = getCommemorativeBadges(okRes.state);
+  assert.equal(badges.length, 1);
+  assert.equal(badges[0].name, 'รุ่นบุกเบิกซอย 9 เว็บล่ม');
+
+  // 4. Duplicate redemption is blocked cleanly without mutating state or RNG
+  const dupRes = redeemGiftCode(okRes.state, 'SOI9BOOM');
+  assert.equal(dupRes.ok, false);
+  assert.equal(dupRes.error, 'ALREADY_REDEEMED');
+  assert.equal(dupRes.message, 'เซฟนี้รับโค้ดนี้ไปแล้ว');
+  assert.equal(dupRes.state.cash, 8500);
+  assert.equal(dupRes.state.rngState, rngBefore);
+  assert.equal(dupRes.state.hrRngState, hrRngBefore);
+
+  // 5. Legend Book total remains strictly 54 (commemorative badges are separate)
+  const colProg = getCollectionProgress(okRes.state);
+  assert.equal(colProg.totalCount, 54, 'Legend Book totalCount must remain 54');
+  assert.equal(colProg.unlockedCount, 0, 'Commemorative badge must not inflate Legend Book unlockedCount');
+
+  // 6. normalizeState handles old saves without redeemedCodes/commemorativeBadges (zero RNG drift)
+  const legacyRaw = {
+    v: 1,
+    gameVersion: '0.3.10',
+    week: 12,
+    cash: 15000,
+    rngState: 98765432,
+    hrRngState: 12345678,
+  };
+  const normLegacy = normalizeState(legacyRaw);
+  assert.deepEqual(normLegacy.redeemedCodes, []);
+  assert.deepEqual(normLegacy.commemorativeBadges, []);
+  assert.equal(normLegacy.rngState, 98765432);
+  assert.equal(normLegacy.hrRngState, 12345678);
+
+  // 7. NLFH1. export/import preserves redeemedCodes & commemorativeBadges (blocks re-redeeming after transfer)
+  const code = exportSaveCode(okRes.state);
+  assert.ok(code.startsWith('NLFH1.'));
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.deepEqual(imp.state.redeemedCodes, ['SOI9BOOM']);
+  assert.deepEqual(imp.state.commemorativeBadges, ['soi9_launch_crash']);
+  assert.equal(redeemGiftCode(imp.state, 'SOI9BOOM').error, 'ALREADY_REDEEMED');
+
+  // 8. New building event "server_boom" ("ซอย 9 คนแน่นจนตู้ไฟล่ม") resolves both choices cleanly
+  let sEv = createInitialState(311002);
+  sEv.cash = 20000;
+  sEv = buildStairs(sEv, 2).state;
+  const r1 = buildRoom(sEv, 2, 0, 1);
+  sEv = r1.state;
+  sEv = acceptApplicant(sEv, sEv.applicants[0].id, r1.roomId).state;
+  sEv.pageRisk = 20;
+  const evPayload = buildBuildingEventPayload('server_boom', sEv);
+  assert.equal(evPayload.eventId, 'server_boom');
+  assert.equal(evPayload.title, 'ซอย 9 คนแน่นจนตู้ไฟล่ม');
+  assert.equal(evPayload.choices.length, 2);
+
+  const sChoiceA = structuredClone(sEv);
+  sChoiceA.pendingEvent = structuredClone(evPayload);
+  const resA = resolveBuildingEvent(sChoiceA, 0);
+  assert.equal(resA.ok, true);
+  assert.equal(resA.state.cash, sChoiceA.cash - 2400);
+  assert.equal(resA.state.pageRisk, 15);
+  assert.equal(resA.state.pendingEvent, null);
+
+  const sChoiceB = structuredClone(sEv);
+  sChoiceB.pendingEvent = structuredClone(evPayload);
+  const appsBefore = sChoiceB.applicants.length;
+  const resB = resolveBuildingEvent(sChoiceB, 1);
+  assert.equal(resB.ok, true);
+  assert.equal(resB.state.cash, sChoiceB.cash - 650);
+  assert.equal(resB.state.pageRisk, 19);
+  assert.ok(resB.state.applicants.length >= Math.min(6, appsBefore + 1), 'Choice B must add a bonus applicant');
+  assert.equal(resB.state.pendingEvent, null);
 });
