@@ -46,19 +46,25 @@ import {
   pickRandomBubble,
   evaluateEnding,
   continueEndlessMode,
+  computeNetWorth,
+  WEEKS_PER_YEAR,
+  ENDING_TARGET_WEEK,
   VALID_MUTATORS,
   tickWeek,
   hasAnyNaN,
 } from '../src/engine.js';
+import { normalizeState } from '../src/save.js';
 import { createRand } from '../src/rng.js';
 
 const data = await loadDataInNode();
 initGameData(data);
 
-function runSuite(label, runs, weeksPerRun, seedOffset) {
+function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
+  const forcedMutator = opts.forcedMutator !== undefined ? opts.forcedMutator : undefined;
   let nanRuns = 0;
   let softlockRuns = 0;
   let totalCash = 0;
+  let totalNetWorth = 0;
   let totalBribeCollected = 0;
   let totalRooms = 0;
   let totalFloors = 0;
@@ -76,6 +82,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let elevatorsBuilt = 0;
   let communalBuilt = 0;
   let totalFamilyTrees = 0;
+  let maxFamilyGenSum = 0;
   let familyCycleRuns = 0;
   let zoneDramaCount = 0;
   let legacyDramaCount = 0;
@@ -87,6 +94,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let themesBought = 0;
   let propsBought = 0;
   let collectionPctSum = 0;
+  let maxSaveJsonBytes = 0;
+  let decadeMilestonesHit = 0;
+  let earlyGoodEndings = 0;
   const endingCounts = {
     shutdown_bad: 0,
     mu_empire: 0,
@@ -130,7 +140,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     const botRng = createRand(seedOffset + i * 31);
     const shadyBias = 0.25 + botRng.next() * 0.55;
     const mod10 = i % 10;
-    const runMutator = mod10 >= 7 ? VALID_MUTATORS[mod10 - 7] : null;
+    const runMutator = forcedMutator !== undefined
+      ? forcedMutator
+      : (mod10 >= 7 ? VALID_MUTATORS[mod10 - 7] : null);
     mutatorRuns[runMutator || 'normal'] += 1;
     let s = createInitialState({ seed: seedOffset + 50000 + i * 17, mutator: runMutator });
     let peakHeat = 0;
@@ -427,6 +439,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
       if (s.endingReached && !recordedEnding) {
         recordedEnding = true;
         const eid = s.endingReached.id;
+        if (eid !== 'shutdown_bad' && s.week < ENDING_TARGET_WEEK) {
+          earlyGoodEndings += 1;
+        }
         if (endingCounts[eid] !== undefined) endingCounts[eid] += 1;
         if (eid !== 'shutdown_bad') {
           const cont = continueEndlessMode(s);
@@ -441,15 +456,21 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
 
     if (hasAnyNaN(s)) nanRuns += 1;
     if (s.cash < 1000 && Object.keys(s.households).length === 0) softlockRuns += 1;
+    decadeMilestonesHit += (s.decadeMilestonesSeen || []).length;
+    const fam = buildFamilyTrees(s);
+    const runMaxGen = (fam.trees || []).reduce((mx, t) => Math.max(mx, t.generationCount || 0), 0);
+    maxFamilyGenSum += runMaxGen;
     if (weeksPerRun >= 240) {
-      const fam = buildFamilyTrees(s);
       totalFamilyTrees += (fam.trees || []).length;
       if (!Array.isArray(fam.trees) || hasFamilyCycle(s, fam)) {
         familyCycleRuns += 1;
       }
+      const bytes = Buffer.byteLength(JSON.stringify(normalizeState(s)), 'utf8');
+      if (bytes > maxSaveJsonBytes) maxSaveJsonBytes = bytes;
     }
 
     totalCash += s.cash;
+    totalNetWorth += computeNetWorth(s);
     totalBribeCollected += s.stats.totalBribeCollected || 0;
     totalRooms += Object.keys(s.rooms).length;
     totalFloors += s.floors.length;
@@ -479,13 +500,15 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   const monthsPerRun = Math.max(1, weeksPerRun / 4);
   const avgMapRating = Number((mapRatingSum / runs).toFixed(2));
   const avgCollectionPct = Number((collectionPctSum / runs).toFixed(2));
-  console.log(`\n=== ${label} (${runs} runs × ${weeksPerRun} weeks / ${Math.round(weeksPerRun / 4)} in-game years) ===`);
+  const avgMaxFamilyGen = Number((maxFamilyGenSum / runs).toFixed(2));
+  const avgNetWorth = Math.round(totalNetWorth / runs);
+  console.log(`\n=== ${label} (${runs} runs × ${weeksPerRun} weeks / ${Math.round(weeksPerRun / WEEKS_PER_YEAR)} in-game years) ===`);
   console.log(`NaN Rate:        ${((nanRuns / runs) * 100).toFixed(2)}% (${nanRuns}/${runs})`);
   console.log(`Softlock Rate:   ${((softlockRuns / runs) * 100).toFixed(2)}% (${softlockRuns}/${runs})`);
-  console.log(`Avg Cash:        ${Math.round(totalCash / runs).toLocaleString()} | Avg Bribe/mo: ${Math.round(totalBribeCollected / runs / monthsPerRun).toLocaleString()}`);
+  console.log(`Avg Cash:        ${Math.round(totalCash / runs).toLocaleString()} | Avg NetWorth: ${avgNetWorth.toLocaleString()} | Avg Bribe/mo: ${Math.round(totalBribeCollected / runs / monthsPerRun).toLocaleString()}`);
   console.log(`Avg Floors:      ${(totalFloors / runs).toFixed(2)} | Avg Rooms: ${(totalRooms / runs).toFixed(2)} | Avg Peak Heat: ${(maxHeatSum / runs).toFixed(1)}%`);
   console.log(`Risk Events:     policeRaids=${totalPoliceRaids} | pageExposes=${totalPageExposes} | shadyReveals=${totalShadyReveals}`);
-  console.log(`Life Cycle:      marriages=${totalMarriages} (${(totalMarriages / runs).toFixed(2)}/run) | births=${totalBirths} (${(totalBirths / runs).toFixed(2)}/run)`);
+  console.log(`Life Cycle:      marriages=${totalMarriages} (${(totalMarriages / runs).toFixed(2)}/run) | births=${totalBirths} (${(totalBirths / runs).toFixed(2)}/run) | avgMaxFamilyGen=${avgMaxFamilyGen}`);
   console.log(`Age 20 / 70:     age20 stay=${totalAge20Stay} / rent_local=${totalAge20Rent} / queued=${totalAge20Queued} / move_out=${totalAge20Out} | passedAway(70)=${totalPassed70}`);
   console.log(`Elevators/Trees: elevatorsBuilt=${elevatorsBuilt} | communalBuilt=${communalBuilt}${weeksPerRun >= 240 ? ` | familyTrees=${totalFamilyTrees} | familyCycles=${familyCycleRuns}` : ''}`);
   console.log(`v0.2.8 Events:   zoneDramaCount=${zoneDramaCount} | legacyDramaCount=${legacyDramaCount} | chatInvestigateCount=${chatInvestigateCount}`);
@@ -494,22 +517,82 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   const endSummary = Object.entries(endingCounts)
     .map(([k, v]) => `${k}=${v} (${((v / runs) * 100).toFixed(1)}%)`)
     .join(', ');
-  console.log(`v1.0.0 Endings:  ${endSummary}`);
-  console.log(`v1.0.0 Mutators: normal=${mutatorRuns.normal}, permanent_flood=${mutatorRuns.permanent_flood}, haunted_dorm=${mutatorRuns.haunted_dorm}, press_x2=${mutatorRuns.press_x2}`);
+  console.log(`v0.3.3 Endings:  ${endSummary}`);
+  console.log(`v0.3.3 Guard:    decadeMilestones=${decadeMilestonesHit} | earlyGoodEndings=${earlyGoodEndings}${weeksPerRun >= 240 ? ` | maxSaveJsonBytes=${maxSaveJsonBytes.toLocaleString()}` : ''}`);
+  console.log(`v0.3.3 Mutators: normal=${mutatorRuns.normal}, permanent_flood=${mutatorRuns.permanent_flood}, haunted_dorm=${mutatorRuns.haunted_dorm}, press_x2=${mutatorRuns.press_x2}`);
 
-  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount, majorEventsTriggered, staffHired, molesCaught, avgMapRating, themesBought, propsBought, avgCollectionPct, endingCounts };
+  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, avgMaxFamilyGen, avgNetWorth, maxSaveJsonBytes, decadeMilestonesHit, earlyGoodEndings, endingCounts };
 }
 
-const s60 = runSuite('Standard Suite (60 Weeks)', 500, 60, 10000);
-const s240 = runSuite('Long-Term Lifecycle Suite (240 Weeks / 60 Years)', 200, 240, 90000);
+function runArchetypeSanityCheck() {
+  const results = {};
+  const archetypes = ['shutdown_bad', 'mu_empire', 'shady_tycoon', 'grand_family', 'viral_legend', 'dream_dorm'];
+  for (const arch of archetypes) {
+    let hits = 0;
+    for (let i = 0; i < 12; i += 1) {
+      let s = createInitialState(770000 + archetypes.indexOf(arch) * 100 + i);
+      s.week = ENDING_TARGET_WEEK;
+      if (arch === 'shutdown_bad') {
+        s.week = 24 + i * 4;
+        s.heat = 100;
+      } else if (arch === 'mu_empire') {
+        s.communal.R = [{ id: 'shrine', startSlot: 0, slots: 1, level: 1 }];
+        s.buildingTheme = 'mu_gold';
+      } else if (arch === 'shady_tycoon') {
+        s.cash = 420000 + i * 10000;
+        s.heat = 35;
+        s.pageRisk = 20;
+        s.stats.shadyActionsCount = 4;
+      } else if (arch === 'grand_family') {
+        s.persons = {
+          g1a: { id: 'g1a', name: 'ปู่ หนึ่ง', age: 66, status: 'active', mood: 80, partnerId: 'g1b', parentIds: [] },
+          g1b: { id: 'g1b', name: 'ย่า หนึ่ง', age: 64, status: 'active', mood: 80, partnerId: 'g1a', parentIds: [] },
+          g2a: { id: 'g2a', name: 'พ่อ หนึ่ง', age: 42, status: 'active', mood: 80, partnerId: null, parentIds: ['g1a', 'g1b'] },
+          g3a: { id: 'g3a', name: 'หลาน หนึ่ง', age: 16, status: 'active', mood: 80, partnerId: null, parentIds: ['g2a'] },
+          f2a: { id: 'f2a', name: 'แม่ สอง', age: 40, status: 'active', mood: 80, partnerId: null, parentIds: [] },
+          f2b: { id: 'f2b', name: 'ลูก สอง', age: 18, status: 'active', mood: 80, partnerId: null, parentIds: ['f2a'] },
+        };
+      } else if (arch === 'viral_legend') {
+        s.mapRating = 4.85;
+        s.stats.viralEventsWon = 1;
+      } else if (arch === 'dream_dorm') {
+        s.cash = 120000;
+        s.heat = 10;
+        s.pageRisk = 10;
+        s.mapRating = 4.5;
+      }
+      const ev = evaluateEnding(s);
+      if (ev?.id === arch) hits += 1;
+    }
+    results[arch] = `${hits}/12`;
+    if (hits !== 12) {
+      console.error(`ARCHETYPE FAILED: ${arch} only hit ${hits}/12`);
+      process.exit(1);
+    }
+  }
+  console.log(`\n=== Archetype Reachability Sanity Check (6 Endings × 12 runs) ===`);
+  console.log(Object.entries(results).map(([k, v]) => `${k}=${v}`).join(' | '));
+  return results;
+}
+
+const s60 = runSuite('Mid-Game Suite (60 Weeks / Year 15)', 500, 60, 10000);
+const s240 = runSuite('Year-60 Full Horizon Suite (240 Weeks / 60 Years)', 300, 240, 90000);
+const s320 = runSuite('Year-80 Endless Soak Suite (320 Weeks / 80 Years)', 100, 320, 190000);
+const mFlood = runSuite('Mutator Suite: permanent_flood (240w × 60)', 60, 240, 310000, { forcedMutator: 'permanent_flood' });
+const mHaunt = runSuite('Mutator Suite: haunted_dorm (240w × 60)', 60, 240, 320000, { forcedMutator: 'haunted_dorm' });
+const mPress = runSuite('Mutator Suite: press_x2 (240w × 60)', 60, 240, 330000, { forcedMutator: 'press_x2' });
+runArchetypeSanityCheck();
 
 if (
-  s60.nanRuns > 0 || s60.softlockRuns > 0 ||
-  s240.nanRuns > 0 || s240.softlockRuns > 0 ||
+  s60.nanRuns > 0 || s60.softlockRuns > 0 || s60.earlyGoodEndings > 0 || s60.decadeMilestonesHit <= 0 ||
+  s240.nanRuns > 0 || s240.softlockRuns > 0 || s240.familyCycleRuns > 0 ||
+  s320.nanRuns > 0 || s320.softlockRuns > 0 || s320.familyCycleRuns > 0 ||
+  mFlood.nanRuns > 0 || mFlood.softlockRuns > 0 ||
+  mHaunt.nanRuns > 0 || mHaunt.softlockRuns > 0 ||
+  mPress.nanRuns > 0 || mPress.softlockRuns > 0 ||
   s60.elevatorsBuilt <= 0 || s240.elevatorsBuilt <= 0 ||
-  s60.communalBuilt <= 0 || s240.communalBuilt <= 0 ||
-  s240.familyCycleRuns > 0
+  s60.communalBuilt <= 0 || s240.communalBuilt <= 0
 ) {
-  console.error('SIM FAILED: NaN, Softlock, missing elevators/communal, or Family Tree cycle detected!');
+  console.error('SIM FAILED: NaN, Softlock, early good ending, missing milestones/elevators/communal, or Family Tree cycle detected!');
   process.exit(1);
 }

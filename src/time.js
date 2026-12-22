@@ -75,14 +75,21 @@ export function createTimeController({ speed = 1, elapsedMs = 0 } = {}) {
 
   function advance(dtMs) {
     if (!isRunning()) return 0;
-    const safeDt = Math.max(0, Math.min(250, Number(dtMs) || 0));
-    elapsed += safeDt;
+    let remaining = Math.max(0, Math.min(250, Number(dtMs) || 0));
     const dur = getDurationMs();
-    if (elapsed >= dur) {
-      elapsed -= dur;
-      return 1;
+    let ticks = 0;
+    const STEP_MS = 50;
+    while (remaining > 0) {
+      const slice = Math.min(STEP_MS, remaining);
+      elapsed += slice;
+      remaining -= slice;
+      if (elapsed >= dur) {
+        elapsed -= dur;
+        ticks += 1;
+        break; // At most 1 week tick per frame so weekly/decade triggers are never skipped
+      }
     }
-    return 0;
+    return ticks;
   }
 
   function resetElapsed() {

@@ -10,6 +10,9 @@ import {
   SAVE_VERSION,
   GAME_VERSION,
   COMMUNAL_MAX_SLOTS,
+  WEEKS_PER_YEAR,
+  ENDING_TARGET_WEEK,
+  DECADE_MILESTONE_YEARS,
   createInitialState,
   getWeeksPerAgeYear,
   safeNum,
@@ -119,11 +122,34 @@ export function normalizeState(raw) {
     lastEavesdropWeek: Math.max(0, Math.floor(safeNum(raw.lastEavesdropWeek, 0))),
     eavesdropWeekCount: clamp(Math.floor(safeNum(raw.eavesdropWeekCount, 0)), 0, 2),
     lastMoleEavesdropWeek: Math.max(0, Math.floor(safeNum(raw.lastMoleEavesdropWeek, 0))),
+    lastMajorEventId: typeof raw.lastMajorEventId === 'string' && raw.lastMajorEventId ? raw.lastMajorEventId : null,
+    decadeMilestonesSeen: Array.isArray(raw.decadeMilestonesSeen)
+      ? Array.from(new Set(
+        raw.decadeMilestonesSeen
+          .map((y) => Math.floor(safeNum(y, 0)))
+          .filter((y) => DECADE_MILESTONE_YEARS.includes(y))
+      )).sort((a, b) => a - b)
+      : [],
+    decadeReports: Array.isArray(raw.decadeReports)
+      ? raw.decadeReports
+        .filter((r) => r && typeof r === 'object')
+        .slice(-10)
+        .map((r) => ({
+          year: Math.max(1, Math.floor(safeNum(r.year, 10))),
+          week: Math.max(1, Math.floor(safeNum(r.week, 40))),
+          cash: Math.round(safeNum(r.cash, migratedCash)),
+          mapRating: Math.round(clamp(safeNum(r.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
+          collectionCount: Math.max(0, Math.floor(safeNum(r.collectionCount, 0))),
+          activeTenants: Math.max(0, Math.floor(safeNum(r.activeTenants, 0))),
+          familyTrees: Math.max(0, Math.floor(safeNum(r.familyTrees, 0))),
+          maxGen: Math.max(0, Math.floor(safeNum(r.maxGen, 0))),
+        }))
+      : [],
     endingReached: raw.endingReached && typeof raw.endingReached === 'object' && typeof raw.endingReached.id === 'string'
       ? {
         id: String(raw.endingReached.id),
         title: String(raw.endingReached.title || 'หอในฝันแห่งซอย 9'),
-        badge: String(raw.endingReached.badge || 'ฉบับพิเศษครบรอบ 10 ปี'),
+        badge: String(raw.endingReached.badge || 'ฉบับพิเศษหอซอย 9'),
         headline: String(raw.endingReached.headline || ''),
         summary: String(raw.endingReached.summary || ''),
         canContinueEndless: raw.endingReached.id === 'shutdown_bad' ? false : Boolean(raw.endingReached.canContinueEndless !== false),
@@ -131,6 +157,7 @@ export function normalizeState(raw) {
         stats: raw.endingReached.stats && typeof raw.endingReached.stats === 'object'
           ? {
             cash: Math.round(safeNum(raw.endingReached.stats.cash, migratedCash)),
+            netWorth: Math.round(safeNum(raw.endingReached.stats.netWorth, safeNum(raw.endingReached.stats.cash, migratedCash))),
             mapRating: Math.round(clamp(safeNum(raw.endingReached.stats.mapRating, safeNum(raw.mapRating, 4.2)), 1.0, 5.0) * 100) / 100,
             collectionUnlocked: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.collectionUnlocked, 0))),
             collectionTotal: Math.max(1, Math.floor(safeNum(raw.endingReached.stats.collectionTotal, 54))),
@@ -139,9 +166,12 @@ export function normalizeState(raw) {
             staffCount: clamp(Math.floor(safeNum(raw.endingReached.stats.staffCount, 0)), 0, 3),
             activeTenants: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.activeTenants, 0))),
             familyTrees: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.familyTrees, 0))),
+            maxGen: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.maxGen, 0))),
+            year: Math.max(1, Math.floor(safeNum(raw.endingReached.stats.year, Math.max(1, Math.floor(safeNum(raw.endingReached.week, safeNum(raw.week, 1)) / WEEKS_PER_YEAR))))),
           }
           : {
             cash: migratedCash,
+            netWorth: migratedCash,
             mapRating: Math.round(clamp(safeNum(raw.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
             collectionUnlocked: 0,
             collectionTotal: 54,
@@ -150,6 +180,8 @@ export function normalizeState(raw) {
             staffCount: 0,
             activeTenants: 0,
             familyTrees: 0,
+            maxGen: 0,
+            year: Math.max(1, Math.floor(safeNum(raw.week, 1) / WEEKS_PER_YEAR)),
           },
       }
       : null,
@@ -418,7 +450,21 @@ export function normalizeState(raw) {
     }
   }
 
-  out.alumni = Array.isArray(raw.alumni) ? raw.alumni.map((a) => ({
+  // v0.3.3 migration: never reject/reset 1.0.0 saves; clear non-bad endingReached if week < ENDING_TARGET_WEEK (240) and !endlessMode
+  if (out.endingReached && out.endingReached.id !== 'shutdown_bad' && out.week < ENDING_TARGET_WEEK && !out.endlessMode) {
+    out.endingReached = null;
+  }
+
+  // Sanitize orphan partnerId / parentIds references inside out.persons
+  const validPersonIds = new Set(Object.keys(out.persons));
+  for (const p of Object.values(out.persons)) {
+    if (p.partnerId && !validPersonIds.has(p.partnerId)) p.partnerId = null;
+    if (Array.isArray(p.parentIds)) {
+      p.parentIds = p.parentIds.filter((id) => id && id !== p.id && validPersonIds.has(id));
+    }
+  }
+
+  out.alumni = Array.isArray(raw.alumni) ? raw.alumni.slice(0, 120).map((a) => ({
     personId: String(a?.personId || ''),
     name: String(a?.name || 'อดีตลูกบ้าน'),
     ageAtExit: clamp(Math.floor(safeNum(a?.ageAtExit, 20)), 0, 120),
@@ -470,7 +516,7 @@ export function normalizeState(raw) {
 
   out.activeArc = raw.activeArc && typeof raw.activeArc === 'object' ? { ...raw.activeArc } : null;
   out.completedArcs = Array.isArray(raw.completedArcs) ? raw.completedArcs.filter((x) => typeof x === 'string') : [];
-  out.recentBubbles = Array.isArray(raw.recentBubbles) ? raw.recentBubbles.filter((x) => typeof x === 'string') : [];
+  out.recentBubbles = Array.isArray(raw.recentBubbles) ? raw.recentBubbles.filter((x) => typeof x === 'string').slice(-30) : [];
   out.pendingEvent = raw.pendingEvent && typeof raw.pendingEvent === 'object' ? structuredClone(raw.pendingEvent) : null;
   out.lastMonthlyReport = raw.lastMonthlyReport && typeof raw.lastMonthlyReport === 'object' ? { ...raw.lastMonthlyReport } : null;
   out.discoveredChemistries = Array.isArray(raw.discoveredChemistries)

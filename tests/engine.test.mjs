@@ -9,6 +9,11 @@ import {
   GAME_VERSION,
   SAVE_VERSION,
   FURN_SLOTS,
+  WEEKS_PER_YEAR,
+  ENDING_TARGET_YEAR,
+  ENDING_TARGET_WEEK,
+  DECADE_MILESTONE_YEARS,
+  BANKRUPTCY_LIMIT,
   initGameData,
   getBanterData,
   eavesdropBanter,
@@ -96,11 +101,14 @@ import {
   getEndingsCatalog,
   getMutatorsCatalog,
   applyPageRiskDelta,
+  computeNetWorth,
+  processDecadeMilestones,
   evaluateEnding,
   continueEndlessMode,
   startNewGameWithMutator,
   hasAnyNaN,
 } from '../src/engine.js';
+import { shouldNotifyVersionChange } from '../src/notices.js';
 import { WEEK_DURATION_MS, PAUSE_REASONS, createTimeController } from '../src/time.js';
 import { createRand, createHrRng, createVisualRng } from '../src/rng.js';
 import {
@@ -172,7 +180,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '1.0.0');
+  assert.equal(GAME_VERSION, '0.3.3');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3601,6 +3609,9 @@ test('v0.3.1: data/banter.json integrity, eavesdropBanter (secret/mole/quota/RNG
 test('v1.0.0: evaluateEnding covers all 6 endings + continueEndlessMode prevents re-trigger without RNG mutation', () => {
   assert.equal(getEndingsCatalog().length, 6);
   assert.equal(getMutatorsCatalog().length, 3);
+  assert.equal(WEEKS_PER_YEAR, 4);
+  assert.equal(ENDING_TARGET_YEAR, 60);
+  assert.equal(ENDING_TARGET_WEEK, 240);
 
   // 1. shutdown_bad triggers any week on heat >= 100, pageRisk >= 100, or severe bankruptcy
   let sBad = createInitialState(100001);
@@ -3609,56 +3620,58 @@ test('v1.0.0: evaluateEnding covers all 6 endings + continueEndlessMode prevents
   const eBad = evaluateEnding(sBad);
   assert.equal(eBad?.id, 'shutdown_bad');
   assert.equal(eBad?.canContinueEndless, false);
+  assert.equal(eBad?.stats?.year, 3, 'early shutdown_bad must record actual year (3), not 60');
   const badCont = continueEndlessMode({ ...sBad, endingReached: eBad });
   assert.equal(badCont.ok, false);
   assert.equal(badCont.error, 'CANNOT_CONTINUE_SHUTDOWN');
 
-  // 2. mu_empire at week >= 40 (shrine on R + mu_gold theme or legacyDramaCount >= 2)
+  // 2. mu_empire at week >= 240 (shrine on R + mu_gold theme or legacyEventsResolved >= 4)
   let sMu = createInitialState(100002);
-  sMu.week = 40;
+  sMu.week = ENDING_TARGET_WEEK;
   sMu.communal.R = [{ id: 'shrine', startSlot: 0, slots: 1, level: 1 }];
   sMu.buildingTheme = 'mu_gold';
   const eMu = evaluateEnding(sMu);
   assert.equal(eMu?.id, 'mu_empire');
   assert.equal(eMu?.canContinueEndless, true);
 
-  // 3. shady_tycoon at week >= 40 (cash >= 250,000 + shady activity + heat < 100)
+  // 3. shady_tycoon at week >= 240 (netWorth >= 400,000 + shadyActionsCount >= 3 + heat/pageRisk < 100)
   let sShady = createInitialState(100003);
-  sShady.week = 40;
-  sShady.cash = 260000;
+  sShady.week = ENDING_TARGET_WEEK;
+  sShady.cash = 420000;
   sShady.heat = 45;
-  sShady.stats.totalBribeCollected = 15000;
+  sShady.pageRisk = 25;
+  sShady.stats.shadyActionsCount = 3;
   const eShady = evaluateEnding(sShady);
   assert.equal(eShady?.id, 'shady_tycoon');
 
-  // 4. grand_family at week >= 40 (familyTrees >= 1 with >= 2 generations + active tenants >= 4)
+  // 4. grand_family at week >= 240 (maxFamilyGen >= 3 + familyTrees >= 2 + activeTenants >= 5)
   let sFam = createInitialState(100004);
-  sFam.week = 40;
+  sFam.week = ENDING_TARGET_WEEK;
   sFam.persons = {
-    p1: { id: 'p1', name: 'พ่อ สมชาย', age: 45, status: 'active', mood: 80, partnerId: 'p2', parentIds: [] },
-    p2: { id: 'p2', name: 'แม่ สมหญิง', age: 43, status: 'active', mood: 82, partnerId: 'p1', parentIds: [] },
-    p3: { id: 'p3', name: 'ลูก หนึ่ง', age: 20, status: 'active', mood: 78, partnerId: null, parentIds: ['p1', 'p2'] },
-    p4: { id: 'p4', name: 'ลูก สอง', age: 18, status: 'active', mood: 79, partnerId: null, parentIds: ['p1', 'p2'] },
+    // Tree 1: 3 generations (p1/p2 -> p3 -> p4)
+    p1: { id: 'p1', name: 'ปู่ หนึ่ง', age: 65, status: 'active', mood: 80, partnerId: 'p2', parentIds: [] },
+    p2: { id: 'p2', name: 'ย่า หนึ่ง', age: 63, status: 'active', mood: 82, partnerId: 'p1', parentIds: [] },
+    p3: { id: 'p3', name: 'พ่อ หนึ่ง', age: 40, status: 'active', mood: 78, partnerId: null, parentIds: ['p1', 'p2'] },
+    p4: { id: 'p4', name: 'หลาน หนึ่ง', age: 15, status: 'active', mood: 79, partnerId: null, parentIds: ['p3'] },
+    // Tree 2: 2 generations (p5 -> p6)
+    p5: { id: 'p5', name: 'แม่ สอง', age: 42, status: 'active', mood: 80, partnerId: null, parentIds: [] },
+    p6: { id: 'p6', name: 'ลูก สอง', age: 18, status: 'active', mood: 80, partnerId: null, parentIds: ['p5'] },
   };
   const eFam = evaluateEnding(sFam);
   assert.equal(eFam?.id, 'grand_family');
+  assert.ok(eFam?.stats?.maxGen >= 3);
 
-  // 5. viral_legend at week >= 40 (mapRating >= 4.7 or viralWeeks > 0 + collection >= 40%)
+  // 5. viral_legend at week >= 240 (mapRating >= 4.7 + viralEventsWon >= 1 or collectionPct >= 65%)
   let sViral = createInitialState(100005);
-  sViral.week = 40;
+  sViral.week = ENDING_TARGET_WEEK;
   sViral.mapRating = 4.8;
-  const legendCat = getLegendCatalog();
-  const allLegendPairs = [];
-  for (const catK of ['tenants', 'events', 'titles', 'relics']) {
-    for (const item of legendCat[catK] || []) allLegendPairs.push([catK, item.id]);
-  }
-  for (let i = 0; i < 24; i += 1) unlockCollectionItem(sViral, allLegendPairs[i][0], allLegendPairs[i][1]);
+  sViral.stats.viralEventsWon = 1;
   const eViral = evaluateEnding(sViral);
   assert.equal(eViral?.id, 'viral_legend');
 
-  // 6. dream_dorm default good ending at week >= 40 + continueEndlessMode prevents re-trigger & preserves RNG
+  // 6. dream_dorm default good ending at week >= 240 + continueEndlessMode prevents re-trigger & preserves RNG
   let sDream = createInitialState(100006);
-  sDream.week = 40;
+  sDream.week = ENDING_TARGET_WEEK;
   sDream.heat = 10;
   sDream.pageRisk = 12;
   const eDream = evaluateEnding(sDream);
@@ -3673,7 +3686,7 @@ test('v1.0.0: evaluateEnding covers all 6 endings + continueEndlessMode prevents
   assert.equal(contRes.state.endingReached, null);
   assert.equal(contRes.state.hrRngState, hr0, 'continueEndlessMode must NOT mutate hrRngState');
   assert.equal(contRes.state.rngState, rng0, 'continueEndlessMode must NOT mutate rngState');
-  assert.equal(evaluateEnding(contRes.state), null, 'endlessMode must not trigger endings again');
+  assert.equal(evaluateEnding({ ...contRes.state, week: 320 }), null, 'endlessMode must not trigger endings again at week 320');
 });
 
 test('v1.0.0: New Game+ mutators (permanent_flood, haunted_dorm, press_x2) apply effects cleanly with zero NaN', () => {
@@ -3747,4 +3760,102 @@ test('v1.0.0: v0.3.1 old save normalizes cleanly with zero NaN & ending/mutator 
     assert.equal(emojiRe.test(joined), false, `Mutator ${m.id} must have zero emojis`);
     assert.equal(forbiddenRe.test(joined), false, `Mutator ${m.id} must have zero forbidden words`);
   }
+});
+
+test('v0.3.3: version comparison rollback guard (1.0.0 -> 0.3.3) & v1.0.0 save migration', () => {
+  // 1. Version comparison uses strict inequality (not semver ">") and never loops once matched
+  assert.equal(shouldNotifyVersionChange('1.0.0', '0.3.3'), true, 'cached 1.0.0 must detect 0.3.3 rollback');
+  assert.equal(shouldNotifyVersionChange('0.3.3', '0.3.3'), false, 'matching 0.3.3 must NOT trigger loop');
+  assert.equal(shouldNotifyVersionChange('', '0.3.3'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.3', null), false);
+
+  // 2. v1.0.0 save with non-bad endingReached at week 40 -> clears endingReached so player continues to Year 60
+  const v100Good = {
+    v: 1,
+    gameVersion: '1.0.0',
+    week: 40,
+    cash: 155000,
+    endlessMode: false,
+    endingReached: { id: 'dream_dorm', title: 'หอในฝันแห่งซอย 9', week: 40 },
+    persons: {
+      p_1: { id: 'p_1', name: 'สมชาย', age: 30, status: 'active', partnerId: 'deleted_ghost', parentIds: ['missing_par'] },
+    },
+  };
+  const normGood = normalizeState(v100Good);
+  assert.equal(hasAnyNaN(normGood), false);
+  assert.equal(normGood.cash, 155000, 'must preserve cash from 1.0.0 save');
+  assert.equal(normGood.endingReached, null, 'non-bad endingReached before week 240 must be cleared');
+  assert.equal(normGood.endlessMode, false);
+  assert.equal(normGood.persons.p_1.partnerId, null, 'orphan partnerId must be sanitized');
+  assert.deepEqual(normGood.persons.p_1.parentIds, [], 'orphan parentIds must be sanitized');
+
+  // 3. v1.0.0 save with shutdown_bad at week 36 -> MUST keep shutdown_bad
+  const v100Bad = {
+    v: 1,
+    gameVersion: '1.0.0',
+    week: 36,
+    cash: 0,
+    heat: 100,
+    endlessMode: false,
+    endingReached: { id: 'shutdown_bad', title: 'ปิดตำนานซอย 9', week: 36 },
+  };
+  const normBad = normalizeState(v100Bad);
+  assert.equal(normBad.endingReached?.id, 'shutdown_bad', 'shutdown_bad must be preserved');
+  assert.equal(normBad.endingReached?.canContinueEndless, false);
+
+  // 4. v1.0.0 save with endlessMode: true -> MUST preserve endlessMode
+  const v100Endless = {
+    v: 1,
+    gameVersion: '1.0.0',
+    week: 52,
+    cash: 220000,
+    endlessMode: true,
+    endingReached: null,
+  };
+  const normEndless = normalizeState(v100Endless);
+  assert.equal(normEndless.endlessMode, true, 'endlessMode must be preserved');
+});
+
+test('v0.3.3: 60-year horizon (240w), non-blocking decade milestones (10/20/30/40/50), netWorth & 4x fixed-step speed', () => {
+  let s = createInitialState(33001);
+  s.cash = 50000;
+  s.pageRisk = 20;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  s = acceptApplicant(s, s.applicants[0].id, r1.roomId).state;
+
+  // Week 40 (Year 10): does NOT trigger Year-60 ending, triggers Decade 10 milestone exactly once
+  s.week = 40;
+  assert.equal(evaluateEnding(s), null, 'week 40 must NOT end game under 60-year horizon');
+  const cashBefore10 = s.cash;
+  const d10 = processDecadeMilestones(s);
+  assert.equal(d10?.year, 10);
+  assert.equal(s.cash, cashBefore10 + 2500);
+  assert.equal(s.pageRisk, 18);
+  assert.deepEqual(s.decadeMilestonesSeen, [10]);
+  assert.equal(processDecadeMilestones(s), null, 'Decade 10 must not duplicate');
+
+  // Years 20, 30, 40, 50 trigger cleanly in sequence without blocking modals
+  for (const yr of [20, 30, 40, 50]) {
+    s.week = yr * WEEKS_PER_YEAR;
+    const dm = processDecadeMilestones(s);
+    assert.equal(dm?.year, yr);
+    assert.equal(s.pendingEvent, null, 'Decade milestone must NOT open a blocking pendingEvent modal');
+  }
+  assert.deepEqual(s.decadeMilestonesSeen, [10, 20, 30, 40, 50]);
+  assert.equal(s.decadeReports.length, 5);
+
+  // computeNetWorth includes cash + purchased themes + prestige props
+  const nwBase = computeNetWorth(s);
+  s.unlockedThemes.push('mu_gold');
+  s.prestigeProps.gateArch = true;
+  assert.ok(computeNetWorth(s) > nwBase, 'computeNetWorth must count purchased themes & prestige props');
+
+  // Fixed-step 4x speed never skips week ticks
+  const tc = createTimeController({ speed: 4 });
+  let ticks = 0;
+  for (let i = 0; i < 450; i += 1) {
+    ticks += tc.advance(100);
+  }
+  assert.equal(ticks, 1, '45,000ms at 4x speed must produce exactly 1 week tick');
 });

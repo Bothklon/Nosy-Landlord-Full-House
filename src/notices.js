@@ -3,6 +3,21 @@
  * Sets CSS custom property --notice so the 9:16 layout never overflows.
  */
 
+/**
+ * Safe version comparison helper (v0.3.3):
+ * Uses strict inequality (remote !== local) instead of semver ">" so rollback
+ * from a cached 1.0.0 build to 0.3.3 is detected cleanly without reload loops.
+ */
+export function shouldNotifyVersionChange(localVersion, remoteVersion) {
+  try {
+    const local = typeof localVersion === 'string' ? localVersion.trim() : '';
+    const remote = typeof remoteVersion === 'string' ? remoteVersion.trim() : '';
+    return Boolean(remote && local && remote !== local);
+  } catch {
+    return false;
+  }
+}
+
 export function detectInAppBrowser(ua = typeof navigator !== 'undefined' ? navigator.userAgent : '') {
   const s = String(ua || '');
   if (/Line\//i.test(s)) return 'LINE';

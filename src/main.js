@@ -96,7 +96,7 @@ import { createActorMotion } from './core/actor-motion.js';
 import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
 import { createRedrawController } from './redraw.js';
-import { initNotices } from './notices.js';
+import { initNotices, shouldNotifyVersionChange } from './notices.js';
 import {
   renderHud,
   updateTimeBarOnly,
@@ -1351,7 +1351,11 @@ async function boot() {
   const meta = loadMeta();
   uiState.soundMuted = Boolean(meta.soundMuted);
   audioSfx.setMuted(uiState.soundMuted);
-  if (meta.lastSeenVersion && meta.lastSeenVersion !== GAME_VERSION) {
+  const remoteVer = loaded?.version?.version || '';
+  if (shouldNotifyVersionChange(GAME_VERSION, remoteVer)) {
+    showToast(`ตรวจพบรุ่นใหม่ v${remoteVer} กดรีโหลดเพื่ออัปเดต`);
+  }
+  if (shouldNotifyVersionChange(meta.lastSeenVersion, GAME_VERSION)) {
     uiState.showTitle = true;
   }
   meta.lastSeenVersion = GAME_VERSION;

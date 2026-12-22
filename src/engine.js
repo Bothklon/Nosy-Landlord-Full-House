@@ -7,9 +7,14 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '1.0.0';
+export const GAME_VERSION = '0.3.3';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
+export const WEEKS_PER_YEAR = 4;
+export const ENDING_TARGET_YEAR = 60;
+export const ENDING_TARGET_WEEK = WEEKS_PER_YEAR * ENDING_TARGET_YEAR;
+export const DECADE_MILESTONE_YEARS = Object.freeze([10, 20, 30, 40, 50]);
+export const BANKRUPTCY_LIMIT = -10000;
 export const VALID_MUTATORS = Object.freeze(['permanent_flood', 'haunted_dorm', 'press_x2']);
 
 const DEFAULT_ENDINGS = Object.freeze([
@@ -26,7 +31,7 @@ const DEFAULT_ENDINGS = Object.freeze([
     title: 'อาณาจักรสายมูแห่งชาติ',
     badge: 'ฉากจบพิเศษ · สายมู',
     headline: 'ฮือฮาทั้งบาง! หอซอย 9 ผงาดแลนด์มาร์กสายมู คนแห่จองห้องข้ามปี',
-    summary: 'ศาลเจ้าบนดาดฟ้าและบารมีประจำตึกเปลี่ยนเรื่องชวนขนลุกให้กลายเป็นจุดขายสุดปังตลอด 10 ปี',
+    summary: 'ศาลเจ้าบนดาดฟ้าและบารมีประจำตึกเปลี่ยนเรื่องชวนขนลุกให้กลายเป็นจุดขายสุดปังตลอด 60 ปี',
     canContinueEndless: true,
   },
   {
@@ -57,7 +62,7 @@ const DEFAULT_ENDINGS = Object.freeze([
     id: 'dream_dorm',
     title: 'หอในฝันแห่งซอย 9',
     badge: 'ฉากจบมาตรฐาน · สายดี',
-    headline: '10 ปีแห่งความภูมิใจ! หอซอย 9 คว้ารางวัลหอพักน่าอยู่ประจำย่าน',
+    headline: '60 ปีแห่งความภูมิใจ! หอซอย 9 คว้ารางวัลหอพักน่าอยู่ประจำย่าน',
     summary: 'บริหารด้วยใจ คุมบรรยากาศลงตัว ลูกบ้านอยู่เย็นเป็นสุขและพร้อมอยู่ต่ออีกยาวนาน',
     canContinueEndless: true,
   },
@@ -559,6 +564,9 @@ export function createInitialState(seedOrOpts = 20261221) {
     lastEavesdropWeek: 0,
     eavesdropWeekCount: 0,
     lastMoleEavesdropWeek: 0,
+    lastMajorEventId: null,
+    decadeMilestonesSeen: [],
+    decadeReports: [],
     endingReached: null,
     endlessMode: false,
     mutator,
@@ -623,6 +631,10 @@ export function createInitialState(seedOrOpts = 20261221) {
       age20MovedOut: 0,
       passedAway: 0,
       earlyMoveOuts: 0,
+      legacyEventsResolved: 0,
+      shadyActionsCount: 0,
+      viralEventsWon: 0,
+      bankruptWeeks: 0,
       bubblesResolved: 0,
       arcsCompleted: 0,
       policeRaids: 0,
@@ -1491,6 +1503,7 @@ export function decideShadyResident(state, roomId, action) {
     }
     hh.shadyDealActive = true;
     hh.shadyDecision = 'extort';
+    next.stats.shadyActionsCount = safeNum(next.stats.shadyActionsCount, 0) + 1;
     next.cash = Math.round(next.cash + 1200);
     next.bribePool = Math.round(safeNum(next.bribePool, 0) + 1200);
     next.monthlyBribeIncome = Math.round(safeNum(next.monthlyBribeIncome, 0) + 1200);
@@ -2562,11 +2575,25 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
     const cap = activeData.catalog.ROOM_TIERS[String(room.level)]?.maxOccupants || 3;
     if (hh.memberIds.length >= cap) continue;
 
-    const head = state.persons[hh.memberIds[0]];
-    const partner = head?.partnerId ? state.persons[head.partnerId] : null;
-    if (!head || !partner || partner.status !== 'active') continue;
-    if (head.age < 22 || head.age > 45 || partner.age < 22 || partner.age > 45) continue;
-    if (head.mood < 50 || partner.mood < 50) continue;
+    // Allow any active married couple inside the household (including grown adult children who stayed) to have children
+    const checkedPairs = new Set();
+    let head = null;
+    let partner = null;
+    for (const mid of hh.memberIds) {
+      const m = state.persons[mid];
+      if (!m || m.status !== 'active' || !m.partnerId) continue;
+      const p2 = state.persons[m.partnerId];
+      if (!p2 || p2.status !== 'active' || p2.householdId !== hh.id) continue;
+      const key = m.id < p2.id ? `${m.id}:${p2.id}` : `${p2.id}:${m.id}`;
+      if (checkedPairs.has(key)) continue;
+      checkedPairs.add(key);
+      if (m.age >= 22 && m.age <= 45 && p2.age >= 22 && p2.age <= 45 && m.mood >= 50 && p2.mood >= 50) {
+        head = m;
+        partner = p2;
+        break;
+      }
+    }
+    if (!head || !partner) continue;
 
     if (hrRng.chance(0.055)) {
       const childId = nextId(state, 'p');
@@ -3893,6 +3920,7 @@ export function manageMapReview(state, mode) {
   if (mode === 'boost') {
     next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.4);
     applyPageRiskDelta(next, 4);
+    next.stats.shadyActionsCount = safeNum(next.stats.shadyActionsCount, 0) + 1;
     pushLog(next, `จ้างหน้าม้าปั่นรีวิว 5 ดาว (-1,200 บาท · เรตติ้งแผนที่เป็น ${next.mapRating.toFixed(2)}, เพจแฉ +4%)`, 'event');
   } else {
     next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
@@ -3981,6 +4009,7 @@ export function resolveMajorEvent(state, choiceId) {
       const isCleanBuilding = !hasHiddenOrShady && safeNum(next.heat, 0) < 35;
       if (isCleanBuilding) {
         next.viralWeeks = Math.max(safeNum(next.viralWeeks, 0), 4);
+        next.stats.viralEventsWon = safeNum(next.stats.viralEventsWon, 0) + 1;
         next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
         summary = 'คลิปออกมาดีเกินคาด! หอติดกระแสไวรัล 4 สัปดาห์ (ค่าเช่า +20%, เรตติ้งแผนที่ +0.3)';
       } else {
@@ -3994,6 +4023,7 @@ export function resolveMajorEvent(state, choiceId) {
     } else {
       next.heat = clamp(safeNum(next.heat, 0) + 4, 0, 100);
       next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      next.stats.shadyActionsCount = safeNum(next.stats.shadyActionsCount, 0) + 1;
       summary = 'จ่ายค่าปิดปาก 3,000 บาท คลิปไม่ลงแต่มีคนเริ่มจับตา (เพ่งเล็ง +4%, เพจแฉ -2%)';
     }
   } else if (ev.id === 'rooftop_festival') {
@@ -4017,6 +4047,7 @@ export function resolveMajorEvent(state, choiceId) {
       for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 4, 0, 100);
       summary = 'จัดโปรส่วนกลางฟรี 2,000 บาท คงค่าเช่าเดิมและเพิ่มความพอใจ (อารมณ์ +4)';
     } else {
+      next.stats.shadyActionsCount = safeNum(next.stats.shadyActionsCount, 0) + 1;
       const hSpy = chatStableHash(`${next.seed}:${next.week}:rival_spy:${ev.startedWeek || 0}`);
       if ((hSpy % 2) === 0) {
         next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
@@ -5608,6 +5639,9 @@ export function tickWeek(state) {
         });
         next.legacyEventCooldown = next.mutator === 'haunted_dorm' ? 2 : 4;
         next.stats.legacyDramaCount = safeNum(next.stats.legacyDramaCount, 0) + 1;
+        if (hasShrineOnR || isMuGold) {
+          next.stats.legacyEventsResolved = safeNum(next.stats.legacyEventsResolved, 0) + 1;
+        }
         unlockCollectionItem(next, 'events', 'e_room_history');
         const relicChance = next.buildingTheme === 'retro90' ? 0.75 : 0.45;
         if (rand.chance(relicChance)) {
@@ -5695,8 +5729,15 @@ export function tickWeek(state) {
         weightedPool.push(def, def);
       }
     }
-    const pickedMajor = rand.pick(weightedPool.length > 0 ? weightedPool : majorDefs);
+    const basePool = weightedPool.length > 0 ? weightedPool : majorDefs;
+    // Anti-repeat: avoid picking the exact same majorEvent.id twice in a row when alternatives exist
+    const nonRepeatPool = next.lastMajorEventId
+      ? basePool.filter((d) => d && d.id !== next.lastMajorEventId)
+      : basePool;
+    const finalPool = nonRepeatPool.length > 0 ? nonRepeatPool : basePool;
+    const pickedMajor = rand.pick(finalPool);
     if (pickedMajor) {
+      next.lastMajorEventId = pickedMajor.id;
       next.majorEvent = {
         id: pickedMajor.id,
         title: pickedMajor.title,
@@ -5999,10 +6040,19 @@ export function tickWeek(state) {
     }
   }
 
-  // 7. Keep applicants topped up
+  // 7. Keep applicants topped up & cap unbounded history/archived persons
   ensureApplicantsForVacancy(next);
+  if (Array.isArray(next.recentBubbles) && next.recentBubbles.length > 30) {
+    next.recentBubbles = next.recentBubbles.slice(-30);
+  }
+  if (next.week % 12 === 0) {
+    pruneArchivedPersons(next);
+  }
 
-  // 8. v1.0.0: Evaluate 6 Endings (Bad Ending every week; 5 Main Endings at Year 10 / week >= 40)
+  // 7.5 v0.3.3: Non-blocking Decade Milestones (Years 10 / 20 / 30 / 40 / 50)
+  const decadeTriggered = processDecadeMilestones(next);
+
+  // 8. v0.3.3: Evaluate 6 Endings (Bad Ending every week; 5 Main Endings at Year 60 / week >= 240)
   const triggeredEnding = evaluateEnding(next);
   if (triggeredEnding) {
     next.endingReached = triggeredEnding;
@@ -6022,13 +6072,139 @@ export function tickWeek(state) {
       lifeNotices,
       monthlyReport,
       pendingEvent: next.pendingEvent,
+      decadeTriggered,
       endingReached: triggeredEnding,
     },
   };
 }
 
 /**
- * v1.0.0: Start a new game with an optional New Game+ challenge mutator.
+ * v0.3.3: Safely prune unlinked alumni/passed persons beyond cap (40) so saves stay compact
+ * over 240-320 weeks without ever deleting active/waiting_room persons or any family tree member.
+ */
+function pruneArchivedPersons(state) {
+  if (!state || !state.persons || typeof state.persons !== 'object') return;
+  const persons = state.persons;
+  const referenced = new Set();
+  for (const p of Object.values(persons)) {
+    if (!p) continue;
+    if (p.partnerId) referenced.add(p.partnerId);
+    if (Array.isArray(p.parentIds)) {
+      for (const pid of p.parentIds) {
+        if (pid) referenced.add(pid);
+      }
+    }
+  }
+  const unlinkedArchived = [];
+  for (const [id, p] of Object.entries(persons)) {
+    if (!p) continue;
+    if (p.status === 'active' || p.status === 'waiting_room') continue;
+    const hasOwnLinks = Boolean(p.partnerId) || (Array.isArray(p.parentIds) && p.parentIds.length > 0);
+    if (hasOwnLinks || referenced.has(id)) continue;
+    unlinkedArchived.push(id);
+  }
+  const MAX_UNLINKED_ARCHIVED = 40;
+  if (unlinkedArchived.length > MAX_UNLINKED_ARCHIVED) {
+    const toRemove = unlinkedArchived.slice(0, unlinkedArchived.length - MAX_UNLINKED_ARCHIVED);
+    for (const rid of toRemove) {
+      delete persons[rid];
+    }
+  }
+}
+
+const DECADE_MILESTONE_TEXTS = Object.freeze({
+  10: (bonus, gen) => `ครบรอบ 10 ปีหอซอย 9! รับเงินขวัญถุง ${bonus.toLocaleString()} บาท อารมณ์ตึกดีขึ้น (+2) ลดเพจแฉ (-2) · ลูกหลานรุ่นที่ ${gen}`,
+  20: (bonus, gen) => `ครบรอบ 20 ปีหอซอย 9! รับเงินขวัญถุง ${bonus.toLocaleString()} บาท ทั้งตึกยังอยู่กันเหนียวแน่น · ลูกหลานรุ่นที่ ${gen}`,
+  30: (bonus, gen) => `ครบรอบ 30 ปีหอซอย 9! รับเงินขวัญถุง ${bonus.toLocaleString()} บาท ก้าวสู่ตำนานประจำย่าน · ลูกหลานรุ่นที่ ${gen}`,
+  40: (bonus, gen) => `ครบรอบ 40 ปีหอซอย 9! รับเงินขวัญถุง ${bonus.toLocaleString()} บาท ชื่อเสียงข้ามรุ่นทั่วซอย · ลูกหลานรุ่นที่ ${gen}`,
+  50: (bonus, gen) => `ครบรอบ 50 ปีหอซอย 9! รับเงินขวัญถุง ${bonus.toLocaleString()} บาท กึ่งศตวรรษแห่งความผูกพัน · ลูกหลานรุ่นที่ ${gen}`,
+});
+
+/**
+ * v0.3.3: Non-blocking Decade Milestones (Years 10, 20, 30, 40, 50).
+ */
+export function processDecadeMilestones(state) {
+  if (!state || typeof state !== 'object') return null;
+  if (state.endingReached) return null;
+  if (safeNum(state.heat, 0) >= 100 || safeNum(state.pageRisk, 0) >= 100 || safeNum(state.cash, 0) < BANKRUPTCY_LIMIT) {
+    return null;
+  }
+  if (!Array.isArray(state.decadeMilestonesSeen)) state.decadeMilestonesSeen = [];
+  if (!Array.isArray(state.decadeReports)) state.decadeReports = [];
+
+  const currentYear = Math.floor(safeNum(state.week, 1) / WEEKS_PER_YEAR);
+  let lastTriggered = null;
+
+  for (const mYear of DECADE_MILESTONE_YEARS) {
+    if (currentYear < mYear) continue;
+    if (state.decadeMilestonesSeen.includes(mYear)) continue;
+
+    const bonus = Math.min(15000, 2500 * Math.floor(mYear / 10));
+    state.cash = Math.max(0, Math.round(safeNum(state.cash, 0) + bonus));
+    const activePersons = Object.values(state.persons || {}).filter((p) => p && p.status === 'active');
+    for (const p of activePersons) {
+      p.mood = clamp(safeNum(p.mood, 70) + 2, 0, 100);
+    }
+    state.pageRisk = clamp(Math.round((safeNum(state.pageRisk, 0) - 2) * 10) / 10, 0, 100);
+
+    const colProg = getCollectionProgress(state);
+    const famRes = buildFamilyTrees(state);
+    const multiGenTrees = (famRes.trees || []).filter((t) => safeNum(t.generationCount, 0) >= 2).length;
+    const maxTreeGen = (famRes.trees || []).reduce((mx, t) => Math.max(mx, safeNum(t.generationCount, 0)), 0);
+    const maxGen = maxTreeGen > 0 ? maxTreeGen : (activePersons.length > 0 ? 1 : 0);
+
+    const reportEntry = {
+      year: mYear,
+      week: Math.max(1, Math.floor(safeNum(state.week, 1))),
+      cash: state.cash,
+      mapRating: Math.round(clamp(safeNum(state.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
+      collectionCount: safeNum(colProg.unlockedCount, 0),
+      activeTenants: activePersons.length,
+      familyTrees: multiGenTrees,
+      maxGen,
+    };
+    state.decadeMilestonesSeen.push(mYear);
+    state.decadeReports = [...state.decadeReports, reportEntry].slice(-10);
+
+    const formatter = DECADE_MILESTONE_TEXTS[mYear] || DECADE_MILESTONE_TEXTS[10];
+    const msgText = formatter(bonus, Math.max(1, maxGen));
+    pushChat(state, {
+      kind: 'praise',
+      senderName: `หมุดครบรอบปีที่ ${mYear}`,
+      text: msgText,
+      threadStatus: 'resolved',
+      meta: { decadeYear: mYear, bonus, maxGen },
+    });
+    pushLog(state, msgText, 'event');
+    lastTriggered = reportEntry;
+  }
+
+  return lastTriggered;
+}
+
+/**
+ * v0.3.3: Compute total building net worth (cash + purchased themes + prestige props).
+ */
+export function computeNetWorth(state) {
+  if (!state || typeof state !== 'object') return 0;
+  let total = Math.round(safeNum(state.cash, 0));
+  const ownedThemes = new Set(Array.isArray(state.unlockedThemes) ? state.unlockedThemes : []);
+  for (const th of getBuildingThemesCatalog()) {
+    if (th && ownedThemes.has(th.id) && safeNum(th.cost, 0) > 0) {
+      total += Math.round(safeNum(th.cost, 0));
+    }
+  }
+  const ownedProps = state.prestigeProps || {};
+  for (const pr of getPrestigePropsCatalog()) {
+    if (pr && ownedProps[pr.id] && safeNum(pr.cost, 0) > 0) {
+      total += Math.round(safeNum(pr.cost, 0));
+    }
+  }
+  return Number.isFinite(total) ? total : 0;
+}
+
+/**
+ * v0.3.3: Start a new game with an optional New Game+ challenge mutator.
  */
 export function startNewGameWithMutator(mutatorId = null, seed = Date.now()) {
   const validMut = VALID_MUTATORS.includes(mutatorId) ? mutatorId : null;
@@ -6036,7 +6212,7 @@ export function startNewGameWithMutator(mutatorId = null, seed = Date.now()) {
 }
 
 /**
- * v1.0.0: Evaluate 6 Endings (1 Bad Ending checked every week + 5 Year-10 Endings at week >= 40).
+ * v0.3.3: Evaluate 6 Endings (1 Bad Ending checked every week + 5 Year-60 Endings at week >= 240).
  * Pure read-only evaluation (does NOT mutate state or consume RNG).
  */
 export function evaluateEnding(state) {
@@ -6054,21 +6230,28 @@ export function evaluateEnding(state) {
   const colProg = getCollectionProgress(state);
   const famRes = buildFamilyTrees(state);
   const multiGenTrees = (famRes.trees || []).filter((t) => safeNum(t.generationCount, 0) >= 2).length;
+  const maxTreeGen = (famRes.trees || []).reduce((mx, t) => Math.max(mx, safeNum(t.generationCount, 0)), 0);
+  const maxGen = maxTreeGen > 0 ? maxTreeGen : (activeTenants > 0 ? 1 : 0);
   const staffCount = ['guard', 'maid', 'tech'].filter((k) => Boolean(state.staff?.[k])).length;
-  const unlockedThemes = Array.isArray(state.unlockedThemes) ? state.unlockedThemes.length : 1;
+  const unlockedThemesList = Array.isArray(state.unlockedThemes) ? state.unlockedThemes : ['classic'];
+  const unlockedThemes = unlockedThemesList.length;
+  const netWorth = computeNetWorth(state);
+  const curWeek = Math.max(1, Math.floor(safeNum(state.week, 1)));
+  const curYear = Math.max(1, Math.floor(curWeek / WEEKS_PER_YEAR));
 
   const buildPayload = (endingId) => {
     const meta = findEnding(endingId) || DEFAULT_ENDINGS[DEFAULT_ENDINGS.length - 1];
     return {
       id: meta.id,
       title: meta.title,
-      badge: meta.badge || 'ฉบับพิเศษครบรอบ 10 ปี',
+      badge: meta.badge || `ฉบับพิเศษครบรอบ ${ENDING_TARGET_YEAR} ปี`,
       headline: meta.headline,
       summary: meta.summary,
       canContinueEndless: meta.id === 'shutdown_bad' ? false : Boolean(meta.canContinueEndless !== false),
-      week: Math.max(1, Math.floor(safeNum(state.week, 1))),
+      week: curWeek,
       stats: {
         cash: Math.round(safeNum(state.cash, 0)),
+        netWorth,
         mapRating: Math.round(clamp(safeNum(state.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
         collectionUnlocked: safeNum(colProg.unlockedCount, 0),
         collectionTotal: safeNum(colProg.totalCount, 54),
@@ -6077,6 +6260,8 @@ export function evaluateEnding(state) {
         staffCount,
         activeTenants,
         familyTrees: multiGenTrees,
+        maxGen,
+        year: curYear,
         avgMood,
         heat: Math.round(safeNum(state.heat, 0)),
         pageRisk: Math.round(safeNum(state.pageRisk, 0)),
@@ -6088,42 +6273,41 @@ export function evaluateEnding(state) {
   const heat = safeNum(state.heat, 0);
   const pageRisk = safeNum(state.pageRisk, 0);
   const cash = safeNum(state.cash, 0);
-  if (heat >= 100 || pageRisk >= 100 || cash <= -10000) {
+  if (heat >= 100 || pageRisk >= 100 || cash < BANKRUPTCY_LIMIT) {
     return buildPayload('shutdown_bad');
   }
 
-  // 2..6. Year-10 Main Endings (week >= 40, strict priority order)
-  if (safeNum(state.week, 1) < 40) return null;
+  // 2..6. Year-60 Main Endings (week >= ENDING_TARGET_WEEK = 240, strict priority order)
+  if (curWeek < ENDING_TARGET_WEEK) return null;
 
   const hasShrineOnR = Array.isArray(state.communal?.R) && state.communal.R.some((it) => it && it.id === 'shrine');
-  const legacyCount = safeNum(state.stats?.legacyDramaCount, 0);
-  if (hasShrineOnR && (state.buildingTheme === 'mu_gold' || legacyCount >= 2)) {
+  const legacyResolved = safeNum(state.stats?.legacyEventsResolved, 0);
+  if (hasShrineOnR && (state.buildingTheme === 'mu_gold' || (state.buildingTheme === 'classic' && legacyResolved >= 4))) {
     return buildPayload('mu_empire');
   }
 
-  const shadyActivity = safeNum(state.stats?.totalBribeCollected, 0) > 0
-    || safeNum(state.stats?.shadyReveals, 0) >= 2
-    || safeNum(state.eavesdropCount, 0) >= 2;
-  if (cash >= 250000 && shadyActivity && heat < 100) {
+  const shadyCount = safeNum(state.stats?.shadyActionsCount, 0)
+    + (safeNum(state.stats?.totalBribeCollected, 0) > 0 ? 1 : 0);
+  if (heat < 100 && pageRisk < 100 && netWorth >= 400000 && shadyCount >= 3) {
     return buildPayload('shady_tycoon');
   }
 
-  if (multiGenTrees >= 1 && activeTenants >= 4) {
+  if (maxTreeGen >= 3 && multiGenTrees >= 2 && activeTenants >= 5) {
     return buildPayload('grand_family');
   }
 
   const mapRating = safeNum(state.mapRating, 4.2);
-  const hasViral = safeNum(state.viralWeeks, 0) > 0;
-  if ((mapRating >= 4.7 || hasViral) && safeNum(colProg.pct, 0) >= 40) {
+  const viralWins = safeNum(state.stats?.viralEventsWon, 0);
+  if (mapRating >= 4.7 && (viralWins >= 1 || safeNum(state.viralWeeks, 0) > 0 || safeNum(colProg.pct, 0) >= 65)) {
     return buildPayload('viral_legend');
   }
 
-  // 6. Default Good Ending (Year-10 stability)
+  // 6. Default Good Ending (Year-60 stability fallback — never returns null at week >= 240)
   return buildPayload('dream_dorm');
 }
 
 /**
- * v1.0.0: Continue playing endlessly after a Year-10 ending (disables future ending triggers).
+ * v0.3.3: Continue playing endlessly after a Year-60 ending (disables future ending triggers).
  * Does NOT consume hrRngState or rngState.
  */
 export function continueEndlessMode(state) {

@@ -8,6 +8,9 @@ import {
   GAME_VERSION,
   FURN_SLOTS,
   BIG_EVENTS,
+  WEEKS_PER_YEAR,
+  ENDING_TARGET_YEAR,
+  ENDING_TARGET_WEEK,
   getGameData,
   getBuildingWidth,
   getFloorUnlockCost,
@@ -3042,12 +3045,19 @@ export function renderSheet(sheetEl, state, uiState) {
     closeBtn.hidden = true;
     const ending = state.endingReached || {};
     const stats = ending.stats || {};
+    const endWeek = Math.max(1, Math.floor(ending.week || state.week || ENDING_TARGET_WEEK));
+    const endYear = Math.max(1, Math.floor(stats.year || Math.floor(endWeek / WEEKS_PER_YEAR)));
+    const isEarlyBad = ending.id === 'shutdown_bad' && endWeek < ENDING_TARGET_WEEK;
+    const durationHeading = isEarlyBad
+      ? `สรุปผลงานตลอด ${endYear} ปี (สัปดาห์ที่ ${endWeek})`
+      : `สรุปผลงานตลอด ${ENDING_TARGET_YEAR} ปี`;
+
     titleEl.textContent = 'หนังสือพิมพ์ซอย 9 ฉบับพิเศษ';
     const paper = h('div', { class: ending.id === 'shutdown_bad' ? 'newspaper-sheet is-bad' : 'newspaper-sheet' });
     const masthead = h('div', { class: 'newspaper-masthead' });
     masthead.append(
       h('div', { class: 'newspaper-brand' }, 'หนังสือพิมพ์ซอย 9 ฉบับพิเศษ'),
-      h('div', { class: 'newspaper-meta' }, `ฉบับพิเศษ สัปดาห์ที่ ${ending.week || state.week || 40} · บันทึกผลงานหอพัก`)
+      h('div', { class: 'newspaper-meta' }, `ฉบับพิเศษ สัปดาห์ที่ ${endWeek} · บันทึกผลงานหอพัก`)
     );
     const badgeRow = h('div', { class: 'newspaper-badge-row' });
     badgeRow.append(
@@ -3057,13 +3067,13 @@ export function renderSheet(sheetEl, state, uiState) {
     const headline = h('h3', { class: 'newspaper-headline' }, ending.headline || '');
     const summary = h('p', { class: 'newspaper-summary' }, ending.summary || '');
 
-    const statsTitle = h('div', { class: 'newspaper-section-title' }, 'สรุปผลงานตลอด 10 ปี');
+    const statsTitle = h('div', { class: 'newspaper-section-title' }, durationHeading);
     const statsGrid = h('div', { class: 'newspaper-stats-grid' });
     const statItems = [
       { label: 'เงินหอสะสม', value: `${Math.round(stats.cash ?? state.cash ?? 0).toLocaleString()} บ.` },
       { label: 'เรตติ้งแผนที่', value: `${Number(stats.mapRating ?? state.mapRating ?? 4.2).toFixed(2)} / 5.00` },
       { label: 'สมุดตำนานซอย 9', value: `${stats.collectionUnlocked ?? 0}/${stats.collectionTotal ?? 54} (${stats.collectionPct ?? 0}%)` },
-      { label: 'ธีมตึก / พนักงาน', value: `${stats.unlockedThemes ?? 1} ธีม · ${stats.staffCount ?? 0}/3 คน` },
+      { label: 'ตระกูล / รุ่นสูงสุด', value: `${stats.familyTrees ?? 0} ตระกูล · รุ่นที่ ${stats.maxGen ?? 1}` },
     ];
     for (const item of statItems) {
       const cell = h('div', { class: 'newspaper-stat-cell' });
@@ -3101,7 +3111,7 @@ export function renderSheet(sheetEl, state, uiState) {
     );
     body.append(paper, actions);
   } else if (activeKind === 'ngPlus') {
-    titleEl.textContent = 'เริ่มใหม่ · โหมดท้าทาย New Game+';
+    titleEl.textContent = 'โหมดท้าทาย (NG+)';
     const intro = h('p', { class: 'card-desc' }, 'เลือกกฎท้าทายพิเศษสำหรับรอบใหม่ หรือเลือกโหมดปกติเพื่อเริ่มต้นใหม่อีกครั้ง');
     body.appendChild(intro);
     const mutators = getMutatorsCatalog();
@@ -3154,9 +3164,13 @@ export function renderSheet(sheetEl, state, uiState) {
     if (activeMut) {
       modeCard.appendChild(h('p', { class: 'card-desc' }, activeMut.desc));
     } else if (state.endlessMode) {
-      modeCard.appendChild(h('p', { class: 'card-desc' }, 'กำลังเล่นต่อแบบ Endless ไม่จำกัดเวลาหลังจบปีที่ 10'));
+      modeCard.appendChild(h('p', { class: 'card-desc' }, `กำลังเล่นต่อแบบ Endless ไม่จำกัดเวลาหลังจบปีที่ ${ENDING_TARGET_YEAR}`));
     } else {
       modeCard.appendChild(h('p', { class: 'card-desc' }, 'โหมดมาตรฐานซอย 9 (ปลดล็อกโหมดท้าทาย New Game+ ได้ด้านล่าง)'));
+    }
+    if (Array.isArray(state.decadeReports) && state.decadeReports.length > 0) {
+      const latestDec = state.decadeReports[state.decadeReports.length - 1];
+      modeCard.appendChild(h('p', { class: 'card-desc note-line' }, `หมุดครบรอบล่าสุด: ปีที่ ${latestDec.year} · ลูกหลานรุ่นที่ ${Math.max(1, latestDec.maxGen || 1)} (${state.decadeReports.length}/5 หมุด)`));
     }
     const soundCard = h('div', { class: 'card-item' });
     const sRow = h('div', { class: 'rule-row' });
