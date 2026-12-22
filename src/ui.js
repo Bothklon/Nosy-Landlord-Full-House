@@ -32,6 +32,10 @@ import {
   getCommunalItemMeta,
   getStaffCatalog,
   getMajorEventChoices,
+  getLegendCatalog,
+  getCollectionProgress,
+  getBuildingThemesCatalog,
+  getPrestigePropsCatalog,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -222,21 +226,23 @@ export function renderHud(hudEl, state, timeSnap, uiState) {
     seasonPill
   );
 
-  // Right: Milestones + Donate + Settings (SVG icons)
+  // Right: Soi 9 Legend Book & Milestones + Donate + Settings (SVG icons)
   const msStatus = getMilestonesStatus(state);
+  const colProg = getCollectionProgress(state);
   const actions = h('div', { class: 'hud-actions' });
   const msBtn = h('button', {
     type: 'button',
     class: 'hud-milestone-btn',
     'data-act': 'openMilestones',
-    'aria-label': `ภารกิจและสมุดเรื่องในหอ ${msStatus.claimedCount}/${msStatus.totalCount}`,
-    title: `ภารกิจ ${msStatus.claimedCount}/${msStatus.totalCount}`,
+    'data-tab': 'legend',
+    'aria-label': `สมุดตำนานซอย 9 ${colProg.unlockedCount}/${colProg.totalCount}`,
+    title: `สมุดตำนานซอย 9 (${colProg.unlockedCount}/${colProg.totalCount})`,
   });
   if (msStatus.claimableCount > 0) {
     msBtn.appendChild(h('span', { class: 'gold-dot', 'aria-hidden': 'true' }));
   }
   msBtn.appendChild(createUiIcon('trophy', 15));
-  msBtn.appendChild(h('span', { class: 'hud-milestone-count' }, `${msStatus.claimedCount}/${msStatus.totalCount}`));
+  msBtn.appendChild(h('span', { class: 'hud-milestone-count' }, `${colProg.unlockedCount}/${colProg.totalCount}`));
   const donateBtn = h('button', { type: 'button', class: 'hud-icon-btn', 'data-act': 'openDonate', 'aria-label': 'สนับสนุน' });
   donateBtn.appendChild(createUiIcon('heart', 17));
   const settingsBtn = h('button', { type: 'button', class: 'hud-icon-btn', 'data-act': 'openSettings', 'aria-label': 'ตั้งค่า' });
@@ -1309,16 +1315,27 @@ export function renderSheet(sheetEl, state, uiState) {
       body.appendChild(sysCard);
     }
   } else if (activeKind === 'milestones') {
-    const activeTab = modal.tab === 'book' ? 'book' : 'missions';
+    const activeTab = modal.tab === 'missions'
+      ? 'missions'
+      : (modal.tab === 'book' ? 'book' : 'legend');
     const msStatus = getMilestonesStatus(state);
+    const colProg = getCollectionProgress(state);
     const chemMeta = data.chats?.chemistryMeta || [];
     const discovered = new Set(Array.isArray(state.discoveredChemistries) ? state.discoveredChemistries : []);
-    titleEl.textContent = activeTab === 'book'
-      ? `สมุดเรื่องในหอ (${discovered.size}/${chemMeta.length || 10})`
-      : `ภารกิจเจ้าของหอ (${msStatus.claimedCount}/${msStatus.totalCount})`;
+    titleEl.textContent = activeTab === 'legend'
+      ? `สมุดตำนานซอย 9 (${colProg.unlockedCount}/${colProg.totalCount})`
+      : (activeTab === 'book'
+        ? `สมุดเรื่องในหอ (${discovered.size}/${chemMeta.length || 10})`
+        : `ภารกิจเจ้าของหอ (${msStatus.claimedCount}/${msStatus.totalCount})`);
 
-    const tabBar = h('div', { class: 'tab-bar' });
+    const tabBar = h('div', { class: 'tab-bar legend-top-tabs' });
     tabBar.append(
+      h('button', {
+        type: 'button',
+        class: activeTab === 'legend' ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'openMilestones',
+        'data-tab': 'legend',
+      }, `สมุดตำนาน (${colProg.unlockedCount}/${colProg.totalCount})`),
       h('button', {
         type: 'button',
         class: activeTab === 'missions' ? 'btn-primary' : 'btn-ghost',
@@ -1330,11 +1347,150 @@ export function renderSheet(sheetEl, state, uiState) {
         class: activeTab === 'book' ? 'btn-primary' : 'btn-ghost',
         'data-act': 'openMilestones',
         'data-tab': 'book',
-      }, `สมุดเรื่องในหอ (${discovered.size}/${chemMeta.length || 10})`)
+      }, `เรื่องในหอ (${discovered.size}/${chemMeta.length || 10})`)
     );
     body.appendChild(tabBar);
 
-    if (activeTab === 'missions') {
+    if (activeTab === 'legend') {
+      const catalog = getLegendCatalog();
+      const col = state.collection || { tenants: {}, events: {}, titles: {}, relics: {} };
+      const equippedRelics = Array.isArray(state.equippedRelics) ? state.equippedRelics : [];
+      const subTab = ['tenants', 'events', 'titles', 'relics'].includes(modal.subTab) ? modal.subTab : 'tenants';
+
+      // 1. Overall progress bar + 25/50/75/100% milestone bonus chips
+      const progCard = h('div', { class: 'card-item legend-progress-card' });
+      const pTop = h('div', { class: 'card-top' });
+      pTop.append(
+        hIcon('span', { class: 'card-title' }, 'trophy', `ปลดแล้ว ${colProg.unlockedCount}/${colProg.totalCount} (${colProg.pct}%)`, 16),
+        h('span', { class: colProg.bonuses.legendGoldSign ? 'tag vip-tag' : 'tag' }, colProg.bonuses.legendGoldSign ? 'ป้ายทองตำนานซอย 9' : `ตู้โชว์ ${colProg.maxRelicSlots} ช่อง`)
+      );
+      const pTrack = h('div', { class: 'legend-progress-track' });
+      const pFill = h('div', { class: 'legend-progress-fill' });
+      pFill.style.width = `${colProg.pct}%`;
+      pTrack.appendChild(pFill);
+
+      const bonusGrid = h('div', { class: 'legend-bonus-grid' });
+      const tiers = [
+        { pct: 25, label: '25%: ลดจ้างพนักงาน -15%', active: colProg.pct >= 25 },
+        { pct: 50, label: '50%: ตู้โชว์นิติ 3 ช่อง', active: colProg.pct >= 50 },
+        { pct: 75, label: '75%: ค่าเช่าทั้งตึก +5%', active: colProg.pct >= 75 },
+        { pct: 100, label: '100%: ป้ายทอง ตำนานซอย 9', active: colProg.pct >= 100 },
+      ];
+      for (const t of tiers) {
+        bonusGrid.appendChild(h('span', {
+          class: t.active ? 'legend-bonus-chip is-unlocked' : 'legend-bonus-chip',
+        }, t.label));
+      }
+      progCard.append(pTop, pTrack, bonusGrid);
+      body.appendChild(progCard);
+
+      // 2. ตู้โชว์นิติ (Relic Loadout)
+      const caseCard = h('div', { class: 'card-item relic-case-card' });
+      const cTop = h('div', { class: 'card-top' });
+      cTop.append(
+        hIcon('span', { class: 'card-title' }, 'sparkle', 'ตู้โชว์นิติ (ของตกค้างที่ติดตั้ง)', 16),
+        h('span', { class: 'tag tag-juristic' }, `${equippedRelics.length}/${colProg.maxRelicSlots} ช่อง`)
+      );
+      caseCard.appendChild(cTop);
+      const slotsWrap = h('div', { class: 'relic-slots-list' });
+      for (let i = 0; i < colProg.maxRelicSlots; i += 1) {
+        const rid = equippedRelics[i] || null;
+        const rMeta = rid ? (catalog.relics || []).find((r) => r && r.id === rid) : null;
+        const sRow = h('div', { class: rMeta ? 'relic-slot-row is-filled' : 'relic-slot-row' });
+        if (rMeta) {
+          const info = h('div', { class: 'relic-slot-info' });
+          info.append(
+            h('div', { class: 'card-title' }, rMeta.name),
+            h('p', { class: 'card-desc' }, rMeta.effectText)
+          );
+          sRow.append(
+            info,
+            h('button', {
+              type: 'button',
+              class: 'btn-ghost relic-slot-btn',
+              'data-act': 'unequipRelic',
+              'data-relic-id': rMeta.id,
+            }, 'ถอดออก')
+          );
+        } else {
+          sRow.appendChild(h('p', { class: 'card-desc' }, `ช่องที่ ${i + 1}: ว่าง (เลือกของตกค้างที่ปลดแล้วจากแท็บ ของตกค้าง)`));
+        }
+        slotsWrap.appendChild(sRow);
+      }
+      caseCard.appendChild(slotsWrap);
+      body.appendChild(caseCard);
+
+      // 3. 4 Sub-tabs: ลูกบ้าน / เหตุการณ์ / ฉายา / ของตกค้าง
+      const subTabsDef = [
+        { id: 'tenants', label: 'ลูกบ้าน' },
+        { id: 'events', label: 'เหตุการณ์' },
+        { id: 'titles', label: 'ฉายา' },
+        { id: 'relics', label: 'ของตกค้าง' },
+      ];
+      const subBar = h('div', { class: 'legend-subtab-bar' });
+      for (const st of subTabsDef) {
+        const list = catalog[st.id] || [];
+        const bag = col[st.id] || {};
+        const count = list.filter((it) => it && bag[it.id]).length;
+        subBar.appendChild(h('button', {
+          type: 'button',
+          class: subTab === st.id ? 'btn-primary' : 'btn-ghost',
+          'data-act': 'openLegendSubTab',
+          'data-sub-tab': st.id,
+        }, `${st.label} (${count}/${list.length})`));
+      }
+      body.appendChild(subBar);
+
+      // 4. Items in active sub-tab
+      const items = catalog[subTab] || [];
+      const bag = col[subTab] || {};
+      for (const it of items) {
+        const rec = bag[it.id] || null;
+        const isUnlocked = Boolean(rec) || (subTab === 'titles' && it.id === 'title_soi9_legend' && colProg.bonuses.legendGoldSign);
+        const card = h('div', { class: isUnlocked ? 'card-item legend-item-card' : 'card-item legend-card-locked' });
+        const iTop = h('div', { class: 'card-top' });
+        if (isUnlocked) {
+          iTop.append(
+            hIcon('span', { class: 'card-title' }, subTab === 'titles' ? 'trophy' : (subTab === 'relics' ? 'sparkle' : 'check'), it.name, 15),
+            h('span', { class: 'tag' }, rec?.unlockedWeek ? `สัปดาห์ที่ ${rec.unlockedWeek}` : 'ปลดแล้ว')
+          );
+          card.appendChild(iTop);
+          if (subTab === 'relics') {
+            card.appendChild(h('p', { class: 'card-desc' }, `ผลพิเศษ: ${it.effectText}`));
+            const isEq = equippedRelics.includes(it.id);
+            const canEq = !isEq && equippedRelics.length < colProg.maxRelicSlots;
+            card.appendChild(h('button', {
+              type: 'button',
+              class: isEq ? 'btn-ghost staff-action-btn' : (canEq ? 'btn-sage staff-action-btn' : 'btn-ghost staff-action-btn'),
+              'data-act': isEq ? 'unequipRelic' : 'equipRelic',
+              'data-relic-id': it.id,
+              disabled: !isEq && !canEq,
+            }, isEq ? 'ถอดออกจากตู้โชว์' : (canEq ? 'ใส่ตู้โชว์นิติ' : 'ตู้โชว์เต็มแล้ว')));
+          } else if (subTab === 'titles') {
+            card.appendChild(h('p', { class: 'card-desc' }, it.hint));
+            const isEquippedTitle = state.equippedTitleId === it.id;
+            card.appendChild(h('button', {
+              type: 'button',
+              class: isEquippedTitle ? 'btn-ghost staff-action-btn' : 'btn-primary staff-action-btn',
+              'data-act': 'equipTitle',
+              'data-title-id': isEquippedTitle ? '' : it.id,
+            }, isEquippedTitle ? 'ถอดป้ายฉายาหน้าตึก' : 'ติดป้ายฉายาหน้าตึก'));
+          } else {
+            card.appendChild(h('p', { class: 'card-desc' }, it.hint));
+          }
+        } else {
+          iTop.append(
+            hIcon('span', { class: 'card-title legend-locked-title' }, 'lock', '??? (ยังไม่ปลดล็อก)', 15),
+            h('span', { class: 'tag unknown-trait' }, 'เงาปริศนา')
+          );
+          card.append(
+            iTop,
+            h('p', { class: 'card-desc' }, `คำใบ้: ${it.hint}`)
+          );
+        }
+        body.appendChild(card);
+      }
+    } else if (activeTab === 'missions') {
       if (msStatus.hasTycoonBadge) {
         body.appendChild(hIcon('div', { class: 'tycoon-banner' }, 'trophy', 'ตราเจ้าสัวหอพัก · ปลดล็อกเกียรติยศครบ 3 ปีใสสะอาด', 16));
       }
@@ -1942,12 +2098,16 @@ export function renderSheet(sheetEl, state, uiState) {
 
     const activeBuildTab = modal.tab === 'communal'
       ? 'communal'
-      : (modal.tab === 'staff' ? 'staff' : 'structure');
+      : (modal.tab === 'staff'
+        ? 'staff'
+        : (modal.tab === 'themes' ? 'themes' : 'structure'));
     titleEl.textContent = activeBuildTab === 'communal'
       ? 'ส่วนกลาง B1/F1/R'
       : (activeBuildTab === 'staff'
         ? 'พนักงานหอ & รีวิว'
-        : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`);
+        : (activeBuildTab === 'themes'
+          ? 'ธีมตึก & ของแต่งหน้าตึก'
+          : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`));
 
     const bTabBar = h('div', { class: 'tab-bar building-tab-bar' });
     bTabBar.append(
@@ -1968,7 +2128,13 @@ export function renderSheet(sheetEl, state, uiState) {
         class: activeBuildTab === 'staff' ? 'btn-primary' : 'btn-ghost',
         'data-act': 'switchBuildingTab',
         'data-tab': 'staff',
-      }, 'พนักงานหอ')
+      }, 'พนักงานหอ'),
+      h('button', {
+        type: 'button',
+        class: activeBuildTab === 'themes' ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'switchBuildingTab',
+        'data-tab': 'themes',
+      }, 'ธีม & ของแต่ง')
     );
     body.appendChild(bTabBar);
 
@@ -2146,6 +2312,8 @@ export function renderSheet(sheetEl, state, uiState) {
           h('p', { class: 'card-desc' }, st.desc),
           h('p', { class: 'communal-stat-line' }, `ค่าจ้างแรกเข้า ${st.hireCost.toLocaleString()} บาท · เงินเดือน ${st.weeklySalary.toLocaleString()} บาท/สัปดาห์`)
         );
+        const staffDisc = getCollectionProgress(state).bonuses.staffHireDiscountPct || 0;
+        const effectiveHireCost = Math.max(0, Math.round(st.hireCost * (1 - staffDisc)));
         if (hired) {
           sCard.appendChild(h('button', {
             type: 'button',
@@ -2159,10 +2327,101 @@ export function renderSheet(sheetEl, state, uiState) {
             class: 'btn-sage staff-action-btn',
             'data-act': 'hireStaff',
             'data-role': st.id,
-            disabled: state.cash < st.hireCost,
-          }, `จ้าง ${st.name} (${st.hireCost.toLocaleString()} บาท)`));
+            disabled: state.cash < effectiveHireCost,
+          }, `จ้าง ${st.name} (${effectiveHireCost.toLocaleString()} บาท${staffDisc > 0 ? ' · ลด 15%' : ''})`));
         }
         body.appendChild(sCard);
+      }
+    } else if (activeBuildTab === 'themes') {
+      const themes = getBuildingThemesCatalog();
+      const unlockedThemes = new Set(Array.isArray(state.unlockedThemes) ? state.unlockedThemes : ['classic']);
+      const curTheme = state.buildingTheme || 'classic';
+
+      const themeHead = h('div', { class: 'card-item' });
+      themeHead.append(
+        hIcon('span', { class: 'card-title' }, 'building', 'รีโนเวตธีมตึก (7 ธีม)', 16),
+        h('p', { class: 'card-desc' }, 'เปลี่ยนโฉมผนัง หลังคา และป้ายตึกพร้อมความสามารถพิเศษเฉพาะธีม ซื้อครั้งเดียวสลับใช้งานได้ตลอด')
+      );
+      body.appendChild(themeHead);
+
+      for (const th of themes) {
+        const isOwned = unlockedThemes.has(th.id);
+        const isActive = curTheme === th.id;
+        const tCard = h('div', { class: isActive ? 'card-item theme-card is-active' : 'card-item theme-card' });
+        const tTop = h('div', { class: 'card-top' });
+        const nameWrap = h('span', { class: 'theme-name-wrap' });
+        const sw = h('span', { class: 'theme-swatch-row', 'aria-hidden': 'true' });
+        for (const colHex of (th.swatch || ['#14233C', '#D95C66', '#FBF5E6'])) {
+          const dot = h('span', { class: 'theme-swatch-dot' });
+          dot.style.backgroundColor = colHex;
+          sw.appendChild(dot);
+        }
+        nameWrap.append(sw, h('span', { class: 'card-title' }, th.name));
+        tTop.append(
+          nameWrap,
+          h('span', { class: isActive ? 'tag tag-juristic' : 'tag' }, isActive ? 'กำลังใช้งาน' : (isOwned ? 'เป็นเจ้าของแล้ว' : `${th.cost.toLocaleString()} บาท`))
+        );
+        tCard.append(tTop, h('p', { class: 'card-desc' }, th.desc));
+        tCard.appendChild(h('button', {
+          type: 'button',
+          class: isActive ? 'btn-ghost staff-action-btn' : (isOwned ? 'btn-primary staff-action-btn' : 'btn-sage staff-action-btn'),
+          'data-act': 'buyOrSelectTheme',
+          'data-theme-id': th.id,
+          disabled: isActive || (!isOwned && state.cash < th.cost),
+        }, isActive ? 'กำลังใช้งานธีมนี้' : (isOwned ? `สลับใช้ธีม ${th.name}` : `ซื้อและรีโนเวต (${th.cost.toLocaleString()} บาท)`)));
+        body.appendChild(tCard);
+      }
+
+      // 3 Prestige Props
+      const propsHead = h('div', { class: 'card-item' });
+      propsHead.append(
+        hIcon('span', { class: 'card-title' }, 'sparkle', 'ของแต่งหน้าตึก (3 ชิ้น)', 16),
+        h('p', { class: 'card-desc' }, 'ติดตั้งของแต่งถาวรหน้าตึกและดาดฟ้า แสดงผลจริงบนฉากตึกพร้อมโบนัสพิเศษ')
+      );
+      body.appendChild(propsHead);
+
+      const propsList = getPrestigePropsCatalog();
+      for (const pr of propsList) {
+        const owned = Boolean(state.prestigeProps?.[pr.id]);
+        const pCard = h('div', { class: owned ? 'card-item theme-card is-active' : 'card-item theme-card' });
+        const pTop = h('div', { class: 'card-top' });
+        pTop.append(
+          h('span', { class: 'card-title' }, pr.name),
+          h('span', { class: owned ? 'tag tag-juristic' : 'tag' }, owned ? 'ติดตั้งแล้ว' : `${pr.cost.toLocaleString()} บาท`)
+        );
+        pCard.append(pTop, h('p', { class: 'card-desc' }, pr.desc));
+        pCard.appendChild(h('button', {
+          type: 'button',
+          class: owned ? 'btn-ghost staff-action-btn' : 'btn-sage staff-action-btn',
+          'data-act': 'buyPrestigeProp',
+          'data-prop-id': pr.id,
+          disabled: owned || state.cash < pr.cost,
+        }, owned ? 'ติดตั้งหน้าตึกแล้ว' : `ติดตั้ง (${pr.cost.toLocaleString()} บาท)`));
+        body.appendChild(pCard);
+      }
+
+      // Custom Dorm Name Editor (unlocked when customSign is owned)
+      if (state.prestigeProps?.customSign) {
+        const signCard = h('div', { class: 'card-item rating-card' });
+        signCard.append(
+          hIcon('span', { class: 'card-title' }, 'star', 'ตั้งชื่อป้ายหอพักสั่งทำ (สูงสุด 24 ตัวอักษร)', 16),
+          h('p', { class: 'card-desc' }, 'แสดงชื่อหอใหม่บนป้ายหลังคาจริงทันที (ระบบกรองอีโมจิและคำต้องห้ามอัตโนมัติ)')
+        );
+        const inputEl = h('input', {
+          type: 'text',
+          id: 'custom-dorm-name-input',
+          class: 'custom-sign-input',
+          maxlength: '24',
+          placeholder: 'เช่น หอพักสุขใจ ซอย 9',
+          value: state.customDormName || '',
+        });
+        const saveBtn = h('button', {
+          type: 'button',
+          class: 'btn-primary staff-action-btn',
+          'data-act': 'saveCustomDormName',
+        }, 'บันทึกชื่อป้ายหอพัก');
+        signCard.append(inputEl, saveBtn);
+        body.appendChild(signCard);
       }
     } else {
     // Dorm Identity + Soi 9 Market Trend + Current Season Banner

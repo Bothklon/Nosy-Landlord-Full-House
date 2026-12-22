@@ -7,7 +7,7 @@
  * - Triggers Dual-Plate Baked Canvas asynchronously via optional layerBaker (zero hitch, 3-entry LRU cache).
  */
 
-import { getUnlockStatus } from './engine.js';
+import { getUnlockStatus, getCollectionProgress } from './engine.js';
 import { B1_GROUND_GAP } from './theme/dorm-scenes.js';
 import {
   DIM,
@@ -69,7 +69,10 @@ export function computeStructureKey(state, tutorialTarget) {
     .map((p) => p.id)
     .sort()
     .join(',');
-  return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${communalSig}#${activeIds}#${tutorialTarget || ''}`;
+  const pp = state.prestigeProps || {};
+  const legendGold = getCollectionProgress(state)?.bonuses?.legendGoldSign ? 1 : 0;
+  const themeSig = `${state.buildingTheme || 'classic'}:${pp.gateArch ? 1 : 0}${pp.luckyCat ? 1 : 0}${pp.customSign ? 1 : 0}:${state.equippedTitleId || ''}:${state.customDormName || ''}:${legendGold}`;
+  return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${communalSig}#${themeSig}#${activeIds}#${tutorialTarget || ''}`;
 }
 
 export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null } = {}) {

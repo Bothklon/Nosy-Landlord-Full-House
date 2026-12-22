@@ -113,8 +113,54 @@ export function normalizeState(raw) {
       maid: Boolean(raw.staff?.maid),
       tech: Boolean(raw.staff?.tech),
     },
-    mapRating: Math.round(clamp(safeNum(raw.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
+    mapRating: Math.round(clamp(safeNum(raw.mapRating, 4.2), raw.buildingTheme === 'tycoon_mansion' ? 4.0 : 1.0, 5.0) * 100) / 100,
     moleRoomId: typeof raw.moleRoomId === 'string' && raw.moleRoomId ? raw.moleRoomId : null,
+    collection: {
+      tenants: raw.collection?.tenants && typeof raw.collection.tenants === 'object'
+        ? Object.fromEntries(
+          Object.entries(raw.collection.tenants)
+            .filter(([k, v]) => typeof k === 'string' && v && typeof v === 'object')
+            .map(([k, v]) => [k, { unlockedWeek: Math.max(1, Math.floor(safeNum(v.unlockedWeek, 1))) }])
+        )
+        : {},
+      events: raw.collection?.events && typeof raw.collection.events === 'object'
+        ? Object.fromEntries(
+          Object.entries(raw.collection.events)
+            .filter(([k, v]) => typeof k === 'string' && v && typeof v === 'object')
+            .map(([k, v]) => [k, { unlockedWeek: Math.max(1, Math.floor(safeNum(v.unlockedWeek, 1))) }])
+        )
+        : {},
+      titles: raw.collection?.titles && typeof raw.collection.titles === 'object'
+        ? Object.fromEntries(
+          Object.entries(raw.collection.titles)
+            .filter(([k, v]) => typeof k === 'string' && v && typeof v === 'object')
+            .map(([k, v]) => [k, { unlockedWeek: Math.max(1, Math.floor(safeNum(v.unlockedWeek, 1))) }])
+        )
+        : {},
+      relics: raw.collection?.relics && typeof raw.collection.relics === 'object'
+        ? Object.fromEntries(
+          Object.entries(raw.collection.relics)
+            .filter(([k, v]) => typeof k === 'string' && v && typeof v === 'object')
+            .map(([k, v]) => [k, { unlockedWeek: Math.max(1, Math.floor(safeNum(v.unlockedWeek, 1))) }])
+        )
+        : {},
+    },
+    equippedRelics: Array.isArray(raw.equippedRelics)
+      ? Array.from(new Set(raw.equippedRelics.filter((x) => typeof x === 'string' && x))).slice(0, 3)
+      : [],
+    equippedTitleId: typeof raw.equippedTitleId === 'string' && raw.equippedTitleId ? raw.equippedTitleId : null,
+    buildingTheme: ['classic', 'minimal', 'retro90', 'loft', 'mu_gold', 'cyber_soi9', 'tycoon_mansion'].includes(raw.buildingTheme)
+      ? raw.buildingTheme
+      : 'classic',
+    unlockedThemes: Array.isArray(raw.unlockedThemes)
+      ? Array.from(new Set(['classic', ...raw.unlockedThemes.filter((x) => ['classic', 'minimal', 'retro90', 'loft', 'mu_gold', 'cyber_soi9', 'tycoon_mansion'].includes(x))]))
+      : ['classic'],
+    prestigeProps: {
+      gateArch: Boolean(raw.prestigeProps?.gateArch),
+      luckyCat: Boolean(raw.prestigeProps?.luckyCat),
+      customSign: Boolean(raw.prestigeProps?.customSign),
+    },
+    customDormName: typeof raw.customDormName === 'string' ? Array.from(raw.customDormName.trim()).slice(0, 24).join('') : '',
     dormRules: {
       allowPets: Boolean(raw.dormRules?.allowPets),
       quietHours: Boolean(raw.dormRules?.quietHours),

@@ -15,6 +15,125 @@ import {
 
 const P = SHADOWBOX_PALETTE;
 
+export const BUILDING_THEME_PALETTES = Object.freeze({
+  classic: {
+    facade: P.navyDeep,
+    facadeNight: P.navyNight,
+    parapet: '#1D3C52',
+    roofLip: P.coral,
+    roofLipDark: P.coralDark,
+    rim: P.rimFrame,
+    signFrame: P.navyDeep,
+    signBg: P.creamCore,
+    signBorder: P.mustard,
+    signText: P.navyDeep,
+    badgeBg: P.tealMid,
+    badgeRim: P.tealSoft,
+    accentStroke: null,
+    accentSecondary: null,
+  },
+  minimal: {
+    facade: '#5C4D3E',
+    facadeNight: '#3B3127',
+    parapet: '#7A6855',
+    roofLip: '#C8A986',
+    roofLipDark: '#9A7C5B',
+    rim: '#E7DAC6',
+    signFrame: '#5C4D3E',
+    signBg: '#FAF6EE',
+    signBorder: '#C8A986',
+    signText: '#3F3327',
+    badgeBg: '#8A7967',
+    badgeRim: '#D8CBB8',
+    accentStroke: null,
+    accentSecondary: null,
+  },
+  retro90: {
+    facade: '#284757',
+    facadeNight: '#192E3A',
+    parapet: '#396274',
+    roofLip: '#E07A5F',
+    roofLipDark: '#B85339',
+    rim: '#F2CC8F',
+    signFrame: '#284757',
+    signBg: '#FFF4D6',
+    signBorder: '#E07A5F',
+    signText: '#284757',
+    badgeBg: '#D16D4F',
+    badgeRim: '#F2CC8F',
+    accentStroke: null,
+    accentSecondary: null,
+  },
+  loft: {
+    facade: '#3B4249',
+    facadeNight: '#23282E',
+    parapet: '#4D555E',
+    roofLip: '#B55B3C',
+    roofLipDark: '#873E24',
+    rim: '#A3AEB8',
+    signFrame: '#2A3036',
+    signBg: '#E6E2DA',
+    signBorder: '#B55B3C',
+    signText: '#23282E',
+    badgeBg: '#6B4232',
+    badgeRim: '#D48A6A',
+    accentStroke: null,
+    accentSecondary: null,
+  },
+  mu_gold: {
+    facade: '#571D26',
+    facadeNight: '#381117',
+    parapet: '#732631',
+    roofLip: '#D4A017',
+    roofLipDark: '#9B7108',
+    rim: '#F4CE65',
+    signFrame: '#4A161E',
+    signBg: '#FFF5D6',
+    signBorder: '#D4A017',
+    signText: '#4A161E',
+    badgeBg: '#B8860B',
+    badgeRim: '#FCE29B',
+    accentStroke: '#F4CE65',
+    accentSecondary: null,
+  },
+  cyber_soi9: {
+    facade: '#10192D',
+    facadeNight: '#0A1020',
+    parapet: '#17233E',
+    roofLip: '#1E2D4D',
+    roofLipDark: '#0D172B',
+    rim: '#00D9F5',
+    signFrame: '#0C1426',
+    signBg: '#16233D',
+    signBorder: '#00D9F5',
+    signText: '#7CF3FF',
+    badgeBg: '#C7247E',
+    badgeRim: '#FF6EC7',
+    accentStroke: '#00D9F5',
+    accentSecondary: '#FF3EA5',
+  },
+  tycoon_mansion: {
+    facade: '#1C3026',
+    facadeNight: '#111F18',
+    parapet: '#274235',
+    roofLip: '#C99A2E',
+    roofLipDark: '#8E6914',
+    rim: '#EED07A',
+    signFrame: '#16261E',
+    signBg: '#FFFDF5',
+    signBorder: '#C99A2E',
+    signText: '#16261E',
+    badgeBg: '#9E761B',
+    badgeRim: '#F5DF9A',
+    accentStroke: '#EED07A',
+    accentSecondary: null,
+  },
+});
+
+export function getThemePalette(themeId) {
+  return BUILDING_THEME_PALETTES[themeId] || BUILDING_THEME_PALETTES.classic;
+}
+
 /**
  * Applies inline fill/opacity for morning / evening / night onto [data-sb-tod] elements.
  * Ensures Baked Canvas rasterization (which serializes detached SVG without external CSS)
@@ -65,7 +184,9 @@ export function applyShadowboxTod(rootEl, timeOfDay = 'morning') {
     } else if (kind === 'lamp-cone') {
       node.setAttribute('opacity', isNight ? '0.78' : (isEvening ? '0.28' : '0.12'));
     } else if (kind === 'facade-main') {
-      node.setAttribute('fill', isNight ? P.navyNight : P.navyDeep);
+      const dayCol = node.getAttribute('data-day-fill') || P.navyDeep;
+      const nightCol = node.getAttribute('data-night-fill') || P.navyNight;
+      node.setAttribute('fill', isNight ? nightCol : dayCol);
     } else if (kind === 'washer-water') {
       node.setAttribute('fill', isNight ? '#8AE8F5' : P.waterCyan);
     }
@@ -362,12 +483,21 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
  * L5: Shadowbox Roof Overhang, Center Signboard "หอนี้มีเรื่อง · FULL HOUSE",
  * and Rooftop Props distributed dynamically across buildingW (5+ slots).
  */
-export function buildRoofLayer(bX, bTop, buildingW) {
-  const roof = el('g', { class: 'layer-roof' });
+export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
+  const tp = getThemePalette(themeOpts.themeId);
+  const prestigeProps = themeOpts.prestigeProps || {};
+  const isLegendGold = Boolean(themeOpts.isLegendGold);
+  const customDormName = typeof themeOpts.customDormName === 'string' ? themeOpts.customDormName.trim() : '';
+  const signTitleText = (prestigeProps.customSign && customDormName)
+    ? customDormName
+    : 'หอนี้มีเรื่อง · FULL HOUSE';
+  const equippedTitleLabel = typeof themeOpts.equippedTitleLabel === 'string' ? themeOpts.equippedTitleLabel.trim() : '';
+
+  const roof = el('g', { class: 'layer-roof', 'data-building-theme': themeOpts.themeId || 'classic' });
   const baseY = bTop - 16;
 
   // Parapet wall
-  roof.appendChild(paperShape(R(bX, bTop - 22, buildingW, 10), '#1D3C52', { shadow: 1, rim: true, rimColor: P.rimFrame }));
+  roof.appendChild(paperShape(R(bX, bTop - 22, buildingW, 10), tp.parapet, { shadow: 1, rim: true, rimColor: tp.rim }));
 
   // Left rooftop prop: Blue-teal water tank on steel legs
   const tankX = bX + 22;
@@ -430,25 +560,87 @@ export function buildRoofLayer(bX, bTop, buildingW) {
   dishG.appendChild(circle(dishX - 9, baseY - 37, 2.4, P.coral));
   roof.appendChild(dishG);
 
-  // Center Signboard "หอนี้มีเรื่อง · FULL HOUSE"
-  roof.appendChild(l(`M${signX + 30} ${signY + 34}v22M${signX + signW - 30} ${signY + 34}v22`, P.navyDeep, 3.4));
-  roof.appendChild(paperShape(RR(signX, signY, signW, 38, 5), P.navyDeep, { shadow: 3, rim: true, rimColor: P.rimFrame }));
-  roof.appendChild(paperShape(RR(signX + 4, signY + 4, signW - 8, 30, 3), P.creamCore, { shadow: 1 }));
-  roof.appendChild(el('rect', { x: signX + 6, y: signY + 6, width: signW - 12, height: 26, rx: 2, fill: 'none', stroke: P.mustard, 'stroke-width': 1.5 }));
-  roof.appendChild(thaiLabel(signX + signW / 2, signY + 25, 'หอนี้มีเรื่อง · FULL HOUSE', {
-    size: 14,
-    fill: P.navyDeep,
+  // Center Signboard (supports customDormName, golden 100% Legend border & equippedTitleLabel ribbon)
+  const signFrameCol = isLegendGold ? '#8B6508' : tp.signFrame;
+  const signBgCol = isLegendGold ? '#FFF7D6' : tp.signBg;
+  const signBorderCol = isLegendGold ? '#E2A93B' : tp.signBorder;
+  const signTextCol = isLegendGold ? '#4A3000' : tp.signText;
+  roof.appendChild(l(`M${signX + 30} ${signY + 34}v22M${signX + signW - 30} ${signY + 34}v22`, signFrameCol, 3.4));
+  roof.appendChild(paperShape(RR(signX, signY, signW, 38, 5), signFrameCol, { shadow: 3, rim: true, rimColor: tp.rim }));
+  roof.appendChild(paperShape(RR(signX + 4, signY + 4, signW - 8, 30, 3), signBgCol, { shadow: 1 }));
+  roof.appendChild(el('rect', { x: signX + 6, y: signY + 6, width: signW - 12, height: 26, rx: 2, fill: 'none', stroke: signBorderCol, 'stroke-width': isLegendGold ? 2.2 : 1.6 }));
+  if (tp.accentSecondary && !isLegendGold) {
+    roof.appendChild(el('rect', { x: signX + 2, y: signY + 2, width: signW - 4, height: 34, rx: 4, fill: 'none', stroke: tp.accentSecondary, 'stroke-width': 1.2 }));
+  }
+  roof.appendChild(thaiLabel(signX + signW / 2, signY + 25, signTitleText, {
+    size: signTitleText.length > 18 ? 12.5 : 14,
+    fill: signTextCol,
     weight: 800,
   }));
 
-  // Coral Shadowbox roof overhang lip (in front of parapet)
-  roof.appendChild(paperShape(RR(bX - 9, bTop - 16, buildingW + 18, 15, 3), P.coral, {
+  // Equipped Title Plaque mounted below the main signboard
+  if (equippedTitleLabel) {
+    const tW = Math.min(signW - 12, Math.max(126, equippedTitleLabel.length * 8 + 26));
+    const tX = signX + (signW - tW) / 2;
+    const tY = signY + 36;
+    const tG = el('g', { class: 'roof-title-plaque', 'data-title-plaque': '1' });
+    tG.appendChild(paperShape(RR(tX, tY, tW, 18, 4), isLegendGold ? '#B8860B' : tp.badgeBg, {
+      shadow: 2,
+      rim: true,
+      rimColor: isLegendGold ? '#FFF0B3' : tp.badgeRim,
+    }));
+    tG.appendChild(thaiLabel(tX + tW / 2, tY + 13, equippedTitleLabel, {
+      size: 11.5,
+      fill: '#FFFDF7',
+      weight: 800,
+    }));
+    roof.appendChild(tG);
+  }
+
+  // Prestige Prop: Giant Lucky Cat (แมวกวักยักษ์) next to the signboard on the roof
+  if (prestigeProps.luckyCat) {
+    const catX = signX + signW + 24;
+    const catY = baseY;
+    const catG = el('g', { class: 'prestige-lucky-cat', 'data-prop': 'luckyCat' });
+    // Red cushion pedestal
+    catG.appendChild(paperShape(RR(catX - 18, catY - 7, 36, 7, 3), '#C43844', { shadow: 1 }));
+    // Cream-white plump body
+    catG.appendChild(paperShape(RR(catX - 14, catY - 34, 28, 28, 12), '#FFFDF7', { shadow: 2, rim: true, rimColor: '#E8DFC8' }));
+    // Ears
+    catG.appendChild(paperShape(`M${catX - 11} ${catY - 31}L${catX - 14} ${catY - 41}L${catX - 4} ${catY - 34}Z`, '#FFFDF7', { shadow: 1 }));
+    catG.appendChild(paperShape(`M${catX + 11} ${catY - 31}L${catX + 14} ${catY - 41}L${catX + 4} ${catY - 34}Z`, '#FFFDF7', { shadow: 1 }));
+    catG.appendChild(f(`M${catX - 10} ${catY - 32}L${catX - 12} ${catY - 38}L${catX - 6} ${catY - 34}Z`, '#F29DA5'));
+    catG.appendChild(f(`M${catX + 10} ${catY - 32}L${catX + 12} ${catY - 38}L${catX + 6} ${catY - 34}Z`, '#F29DA5'));
+    // Raised beckoning paw
+    catG.appendChild(paperShape(RR(catX + 10, catY - 38, 8, 16, 4), '#FFFDF7', { shadow: 1 }));
+    // Red collar + gold bell + golden koban coin
+    catG.appendChild(paperShape(RR(catX - 12, catY - 21, 24, 4, 2), '#D95C66', { shadow: 0 }));
+    catG.appendChild(circle(catX, catY - 18, 3.2, '#F2C14E'));
+    catG.appendChild(paperShape(RR(catX - 6, catY - 15, 12, 8, 3), '#F2C14E', { shadow: 1 }));
+    // Happy curved eyes & whiskers
+    catG.appendChild(l(`M${catX - 7} ${catY - 27}q2.5-2.5 5 0M${catX + 2} ${catY - 27}q2.5-2.5 5 0`, '#14233C', 1.4));
+    catG.appendChild(circle(catX, catY - 24, 1.4, '#D95C66'));
+    roof.appendChild(catG);
+  }
+
+  // Roof overhang lip (themed)
+  roof.appendChild(paperShape(RR(bX - 9, bTop - 16, buildingW + 18, 15, 3), tp.roofLip, {
     shadow: 3,
     thickness: 2.4,
-    thickColor: P.coralDark,
+    thickColor: tp.roofLipDark,
     rim: true,
-    rimOpacity: 0.55,
+    rimColor: tp.accentStroke || P.paperWhite,
+    rimOpacity: tp.accentStroke ? 0.9 : 0.55,
   }));
+  if (tp.accentSecondary) {
+    roof.appendChild(el('rect', {
+      x: bX - 8,
+      y: bTop - 4,
+      width: buildingW + 16,
+      height: 2.2,
+      fill: tp.accentSecondary,
+    }));
+  }
 
   return roof;
 }
@@ -457,8 +649,26 @@ export function buildRoofLayer(bX, bTop, buildingW) {
  * L5: Outer building edge props anchored dynamically to bX and bX + buildingW
  * (No floating corner foliage blobs; Soi 9 sign has a steel pole planted into the sidewalk!)
  */
-export function buildOuterEdgeProps(bX, bRight, streetY) {
+export function buildOuterEdgeProps(bX, bRight, streetY, themeOpts = {}) {
+  const tp = getThemePalette(themeOpts.themeId);
+  const prestigeProps = themeOpts.prestigeProps || {};
   const g = el('g', { class: 'layer-edge-props' });
+
+  // Prestige Prop: Soi 9 Entrance Gate Arch (ซุ้มประตูซอย 9) at left of F1 entrance
+  if (prestigeProps.gateArch) {
+    const gx = bX - 42;
+    const gW = 46;
+    const gTop = streetY - 94;
+    const archG = el('g', { class: 'prestige-gate-arch', 'data-prop': 'gateArch' });
+    // Left & right pillars
+    archG.appendChild(paperShape(RR(gx, gTop + 14, 7, 82, 2), tp.roofLipDark, { shadow: 2, rim: true, rimColor: tp.rim }));
+    archG.appendChild(paperShape(RR(gx + gW - 7, gTop + 14, 7, 82, 2), tp.roofLipDark, { shadow: 2, rim: true, rimColor: tp.rim }));
+    // Top stepped arch beam
+    archG.appendChild(paperShape(RR(gx - 5, gTop + 6, gW + 10, 12, 3), tp.roofLip, { shadow: 2, rim: true, rimColor: tp.accentStroke || P.mustard }));
+    archG.appendChild(paperShape(RR(gx + 2, gTop, gW - 4, 8, 2), P.mustard, { shadow: 1 }));
+    archG.appendChild(thaiLabel(gx + gW / 2, gTop + 15.5, 'ซุ้มซอย 9', { size: 9.5, fill: '#FFFDF7', weight: 800 }));
+    g.appendChild(archG);
+  }
 
   // Left: Thai Soi 9 sign on steel pole tucked close to left wall (never clipped on left edge)
   const soiX = bX - 14;
@@ -491,7 +701,8 @@ export function buildOuterEdgeProps(bX, bRight, streetY) {
  * L5: Deep Navy Perforated Shadowbox Facade Frame (evenodd holes for every cavity)
  * + Floor Badges F1..Fn mounted on the left navy pillar (clear of stairwalker's head!)
  */
-export function buildShadowboxFacadeL5(bX, bTop, buildingW, buildingH, floors, rooms, floorTopY, slotLeftX, DIM) {
+export function buildShadowboxFacadeL5(bX, bTop, buildingW, buildingH, floors, rooms, floorTopY, slotLeftX, DIM, themeOpts = {}) {
+  const tp = getThemePalette(themeOpts.themeId);
   const g = el('g', { class: 'layer-l5-facade' });
   const cavityH = DIM.floor - 8;
   const holes = [];
@@ -521,12 +732,29 @@ export function buildShadowboxFacadeL5(bX, bTop, buildingW, buildingH, floors, r
   }
 
   const outer = R(bX - 5, bTop - 4, buildingW + 10, buildingH + 8);
-  const facade = cutoutFrame(outer, holes, P.navyDeep, {
-    mainAttrs: { 'data-sb-tod': 'facade-main' },
+  const facade = cutoutFrame(outer, holes, tp.facade, {
+    mainAttrs: {
+      'data-sb-tod': 'facade-main',
+      'data-day-fill': tp.facade,
+      'data-night-fill': tp.facadeNight,
+    },
   });
   g.appendChild(facade);
 
-  // Subtle teal/rim trim lines along floor slabs
+  // Crisp vivid SVG border for cyber_soi9 / mu_gold / tycoon_mansion (ZERO <filter> / blur!)
+  if (tp.accentStroke) {
+    g.appendChild(el('rect', {
+      x: bX - 4,
+      y: bTop - 3,
+      width: buildingW + 8,
+      height: buildingH + 6,
+      fill: 'none',
+      stroke: tp.accentStroke,
+      'stroke-width': 2,
+    }));
+  }
+
+  // Subtle rim trim lines along floor slabs
   for (const fl of floors || []) {
     const fy = floorTopY({ floors }, fl.floor);
     g.appendChild(el('rect', {
@@ -534,23 +762,22 @@ export function buildShadowboxFacadeL5(bX, bTop, buildingW, buildingH, floors, r
       y: fy + DIM.floor - 6,
       width: buildingW + 6,
       height: 2,
-      fill: P.rimFrame,
-      opacity: 0.6,
+      fill: tp.rim,
+      opacity: tp.accentStroke ? 0.9 : 0.6,
     }));
   }
 
-  // Floor Badges F1..Fn mounted on the LEFT navy pillar (x = bX - 18..bX + 6, y = fy + 4..fy + 22)
-  // Completely outside the stairwell walking lane so actor heads NEVER overlap F1..Fn!
+  // Floor Badges F1..Fn mounted on the LEFT pillar (clear of stairwalker's head!)
   for (const fl of floors || []) {
     const fy = floorTopY({ floors }, fl.floor);
     const badgeX = bX - 18;
     const badgeY = fy + 4;
     const badgeG = el('g', { class: 'floor-badge-l5', 'data-floor-badge-l5': `F${fl.floor}` });
-    badgeG.appendChild(paperShape(RR(badgeX, badgeY, 24, 18, 3), P.tealMid, {
+    badgeG.appendChild(paperShape(RR(badgeX, badgeY, 24, 18, 3), tp.badgeBg, {
       shadow: 2,
       rim: true,
-      rimColor: P.tealSoft,
-      rimOpacity: 0.65,
+      rimColor: tp.badgeRim,
+      rimOpacity: 0.75,
     }));
     badgeG.appendChild(thaiLabel(badgeX + 12, badgeY + 13.5, `F${fl.floor}`, {
       size: 12,

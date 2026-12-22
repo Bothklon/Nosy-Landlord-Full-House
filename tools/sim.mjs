@@ -33,6 +33,12 @@ import {
   resolveMajorEvent,
   hireStaff,
   manageMapReview,
+  getCollectionProgress,
+  getBuildingThemesCatalog,
+  getPrestigePropsCatalog,
+  buyOrSelectTheme,
+  buyPrestigeProp,
+  equipRelic,
   acceptTenantQuest,
   hostBigEvent,
   getMilestonesStatus,
@@ -75,6 +81,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let staffHired = 0;
   let molesCaught = 0;
   let mapRatingSum = 0;
+  let themesBought = 0;
+  let propsBought = 0;
+  let collectionPctSum = 0;
 
   function hasFamilyCycle(stateObj, famResult) {
     const persons = stateObj.persons || {};
@@ -166,6 +175,33 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
       if ((s.mapRating || 4.2) < 3.8 && s.cash >= 6000 && botRng.chance(0.25)) {
         const mrRes = manageMapReview(s, botRng.chance(0.6) ? 'apologize' : 'boost');
         if (mrRes.ok) s = mrRes.state;
+      }
+
+      // v0.3.0: Equip unlocked relics into ตู้โชว์นิติ when slots are open
+      const colProgNow = getCollectionProgress(s);
+      if ((s.equippedRelics || []).length < colProgNow.maxRelicSlots) {
+        const unlockedRelicIds = Object.keys(s.collection?.relics || {})
+          .filter((rid) => !(s.equippedRelics || []).includes(rid));
+        if (unlockedRelicIds.length > 0) {
+          const eqRes = equipRelic(s, unlockedRelicIds[0]);
+          if (eqRes.ok) s = eqRes.state;
+        }
+      }
+
+      // v0.3.0: Buy Prestige Props & Building Themes when cash is healthy
+      if (s.cash >= 65000 && botRng.chance(0.2)) {
+        const nextProp = getPrestigePropsCatalog().find((pr) => !s.prestigeProps?.[pr.id] && s.cash >= pr.cost + 15000);
+        if (nextProp) {
+          const pRes = buyPrestigeProp(s, nextProp.id);
+          if (pRes.ok) s = pRes.state;
+        }
+      }
+      if (s.cash >= 100000 && botRng.chance(0.18)) {
+        const nextTheme = getBuildingThemesCatalog().find((th) => th.cost > 0 && !(s.unlockedThemes || []).includes(th.id) && s.cash >= th.cost + 20000);
+        if (nextTheme) {
+          const tRes = buyOrSelectTheme(s, nextTheme.id);
+          if (tRes.ok) s = tRes.state;
+        }
       }
 
       // Reply to pending rent_defer, quest, mole clues, and interactive juristic chats
@@ -406,11 +442,15 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     staffHired += s.stats.staffHired || 0;
     molesCaught += s.stats.molesCaught || 0;
     mapRatingSum += (s.mapRating ?? 4.2);
+    themesBought += s.stats.themesBought || 0;
+    propsBought += s.stats.propsBought || 0;
+    collectionPctSum += getCollectionProgress(s).pct;
     maxHeatSum += peakHeat;
   }
 
   const monthsPerRun = Math.max(1, weeksPerRun / 4);
   const avgMapRating = Number((mapRatingSum / runs).toFixed(2));
+  const avgCollectionPct = Number((collectionPctSum / runs).toFixed(2));
   console.log(`\n=== ${label} (${runs} runs × ${weeksPerRun} weeks / ${Math.round(weeksPerRun / 4)} in-game years) ===`);
   console.log(`NaN Rate:        ${((nanRuns / runs) * 100).toFixed(2)}% (${nanRuns}/${runs})`);
   console.log(`Softlock Rate:   ${((softlockRuns / runs) * 100).toFixed(2)}% (${softlockRuns}/${runs})`);
@@ -422,8 +462,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   console.log(`Elevators/Trees: elevatorsBuilt=${elevatorsBuilt} | communalBuilt=${communalBuilt}${weeksPerRun >= 240 ? ` | familyTrees=${totalFamilyTrees} | familyCycles=${familyCycleRuns}` : ''}`);
   console.log(`v0.2.8 Events:   zoneDramaCount=${zoneDramaCount} | legacyDramaCount=${legacyDramaCount} | chatInvestigateCount=${chatInvestigateCount}`);
   console.log(`v0.2.9 Systems:  majorEventsTriggered=${majorEventsTriggered} | staffHired=${staffHired} | molesCaught=${molesCaught} | avgMapRating=${avgMapRating.toFixed(2)}`);
+  console.log(`v0.3.0 Systems:  themesBought=${themesBought} | propsBought=${propsBought} | avgCollectionPct=${avgCollectionPct.toFixed(2)}%`);
 
-  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount, majorEventsTriggered, staffHired, molesCaught, avgMapRating };
+  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount, majorEventsTriggered, staffHired, molesCaught, avgMapRating, themesBought, propsBought, avgCollectionPct };
 }
 
 const s60 = runSuite('Standard Suite (60 Weeks)', 500, 60, 10000);

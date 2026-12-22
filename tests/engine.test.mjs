@@ -45,6 +45,18 @@ import {
   hireStaff,
   fireStaff,
   manageMapReview,
+  getLegendCatalog,
+  getCollectionProgress,
+  unlockCollectionItem,
+  equipRelic,
+  unequipRelic,
+  equipTitle,
+  getBuildingThemesCatalog,
+  getPrestigePropsCatalog,
+  buyOrSelectTheme,
+  buyPrestigeProp,
+  setCustomDormName,
+  sanitizeCustomDormName,
   resolveDepositDrama,
   resolveBuildingEvent,
   resolveAnnualAward,
@@ -150,7 +162,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.9');
+  assert.equal(GAME_VERSION, '0.3.0');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3251,4 +3263,177 @@ test('v0.2.9: Major multi-week events (all 4), building staff payroll/auto-quit,
   assert.deepEqual(norm28.staff, { guard: false, maid: false, tech: false });
   assert.equal(norm28.mapRating, 5.0);
   assert.equal(norm28.moleRoomId, null);
+});
+
+test('v0.3.0: Legend Book (54 items), Relic Loadout, 7 Building Themes, 3 Prestige Props, Re-bake key & v0.2.9 save normalization', () => {
+  // 1. LEGEND_CATALOG has 54 items (16 + 12 + 12 + 14), getCollectionProgress, 25/50/75/100% bonuses, equipRelic/equipTitle
+  const cat = getLegendCatalog();
+  assert.equal(cat.tenants.length, 16);
+  assert.equal(cat.events.length, 12);
+  assert.equal(cat.titles.length, 12);
+  assert.equal(cat.relics.length, 14);
+  assert.equal(cat.tenants.length + cat.events.length + cat.titles.length + cat.relics.length, 54);
+
+  let s = createInitialState(30001);
+  s.cash = 2000000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const a1 = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = a1.state;
+
+  const hr0 = s.hrRngState;
+  const rng0 = s.rngState;
+  const p0 = getCollectionProgress(s);
+  assert.equal(p0.totalCount, 54);
+  assert.equal(p0.maxRelicSlots, 2);
+  assert.equal(p0.bonuses.staffHireDiscountPct, 0);
+
+  // Unlock 14 items -> >= 25% (14/54 = 25%) -> staff hire discount 15%
+  const allPairs = [
+    ...cat.tenants.map((it) => ['tenants', it.id]),
+    ...cat.events.map((it) => ['events', it.id]),
+    ...cat.titles.map((it) => ['titles', it.id]),
+    ...cat.relics.map((it) => ['relics', it.id]),
+  ];
+  for (let i = 0; i < 14; i += 1) {
+    unlockCollectionItem(s, allPairs[i][0], allPairs[i][1]);
+  }
+  const p25 = getCollectionProgress(s);
+  assert.ok(p25.pct >= 25);
+  assert.equal(p25.bonuses.staffHireDiscountPct, 0.15);
+  const hGuard = hireStaff(s, 'guard');
+  assert.equal(hGuard.ok, true);
+  assert.equal(hGuard.paidCost, Math.round(6000 * 0.85), '25% milestone must discount staff hire cost by 15%');
+
+  // Unlock relics and test equipRelic / unequipRelic (max 2 slots before 50%, 3 slots at >= 50%)
+  unlockCollectionItem(s, 'relics', 'rel_brass_key');
+  unlockCollectionItem(s, 'relics', 'rel_old_calc');
+  unlockCollectionItem(s, 'relics', 'rel_first_amulet');
+  let eq1 = equipRelic(s, 'rel_brass_key');
+  assert.equal(eq1.ok, true);
+  assert.equal(equipRelic(eq1.state, 'rel_brass_key').error, 'ALREADY_EQUIPPED');
+  let eq2 = equipRelic(eq1.state, 'rel_old_calc');
+  assert.equal(eq2.ok, true);
+  assert.equal(equipRelic(eq2.state, 'rel_first_amulet').error, 'RELIC_SLOTS_FULL');
+  assert.equal(eq2.state.hrRngState, hr0, 'equipRelic must NOT consume hrRngState');
+  assert.equal(eq2.state.rngState, rng0, 'equipRelic must NOT consume rngState');
+
+  // Unlock up to 27 items -> 50% -> maxRelicSlots = 3
+  const s50 = structuredClone(eq2.state);
+  for (let i = 0; i < 27; i += 1) {
+    unlockCollectionItem(s50, allPairs[i][0], allPairs[i][1]);
+  }
+  const p50 = getCollectionProgress(s50);
+  assert.ok(p50.pct >= 50);
+  assert.equal(p50.maxRelicSlots, 3);
+  const eq3 = equipRelic(s50, 'rel_first_amulet');
+  assert.equal(eq3.ok, true);
+  assert.equal(eq3.state.equippedRelics.length, 3);
+  const unEq = unequipRelic(eq3.state, 'rel_old_calc');
+  assert.equal(unEq.ok, true);
+  assert.equal(unEq.state.equippedRelics.length, 2);
+
+  // Unlock up to 41 items -> >= 75% -> +5% rent
+  const rentBefore75 = getRoomRent(s50, r1.roomId);
+  const s75 = structuredClone(s50);
+  for (let i = 0; i < 41; i += 1) {
+    unlockCollectionItem(s75, allPairs[i][0], allPairs[i][1]);
+  }
+  const p75 = getCollectionProgress(s75);
+  assert.ok(p75.pct >= 75);
+  assert.equal(p75.bonuses.buildingRentBonusPct, 0.05);
+  assert.ok(getRoomRent(s75, r1.roomId) > rentBefore75, '75% milestone must add +5% rent');
+
+  // Unlock all 54 items -> 100% -> legendGoldSign = true
+  const s100 = structuredClone(s75);
+  for (const [catK, id] of allPairs) {
+    unlockCollectionItem(s100, catK, id);
+  }
+  const p100 = getCollectionProgress(s100);
+  assert.equal(p100.unlockedCount, 54);
+  assert.equal(p100.pct, 100);
+  assert.equal(p100.bonuses.legendGoldSign, true);
+
+  // equipTitle
+  const tEq = equipTitle(s100, 'title_soi9_legend');
+  assert.equal(tEq.ok, true);
+  assert.equal(tEq.state.equippedTitleId, 'title_soi9_legend');
+  assert.equal(tEq.state.hrRngState, hr0);
+  assert.equal(tEq.state.rngState, rng0);
+
+  // 2. buyOrSelectTheme across all 7 themes, buyPrestigeProp across all 3 props, setCustomDormName sanitization
+  const themes = getBuildingThemesCatalog();
+  const props = getPrestigePropsCatalog();
+  assert.equal(themes.length, 7);
+  assert.equal(props.length, 3);
+
+  let sTh = createInitialState(30002);
+  sTh.cash = 3000000;
+  const thHr0 = sTh.hrRngState;
+  const thRng0 = sTh.rngState;
+  for (const th of themes) {
+    const res = buyOrSelectTheme(sTh, th.id);
+    assert.equal(res.ok, true, `Theme ${th.id} must be buyable/selectable`);
+    sTh = res.state;
+    assert.equal(sTh.buildingTheme, th.id);
+  }
+  assert.equal(sTh.unlockedThemes.length, 7);
+  assert.equal(sTh.hrRngState, thHr0, 'buyOrSelectTheme must NOT consume hrRngState');
+  assert.equal(sTh.rngState, thRng0, 'buyOrSelectTheme must NOT consume rngState');
+
+  // Cannot set custom dorm name before buying customSign
+  assert.equal(setCustomDormName(sTh, 'หอซอย 9').error, 'PROP_NOT_OWNED');
+  for (const pr of props) {
+    const res = buyPrestigeProp(sTh, pr.id);
+    assert.equal(res.ok, true, `Prop ${pr.id} must be buyable`);
+    sTh = res.state;
+    assert.equal(sTh.prestigeProps[pr.id], true);
+  }
+  const dirtyInput = '🔥หอสุขใจ Heat Risk ซองเทา ครับ ค่ะ โยม 🎉✨ 12345678901234567890';
+  const nameRes = setCustomDormName(sTh, dirtyInput);
+  assert.equal(nameRes.ok, true);
+  assert.ok(!/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(nameRes.name), 'Emojis must be stripped');
+  assert.ok(!/Heat|Risk|ซองเทา|ครับ|ค่ะ|โยม/i.test(nameRes.name), 'Forbidden words must be stripped');
+  assert.ok(Array.from(nameRes.name).length <= 24, 'Custom dorm name must be capped at 24 chars');
+  assert.equal(nameRes.state.hrRngState, thHr0);
+  assert.equal(nameRes.state.rngState, thRng0);
+
+  // 3. computeStructureKey changes when theme / prestigeProps / customDormName / equippedTitleId change
+  let sKey = createInitialState(30003);
+  sKey.cash = 2000000;
+  const kBase = computeStructureKey(sKey, null);
+  const sKeyTheme = buyOrSelectTheme(sKey, 'cyber_soi9').state;
+  const kTheme = computeStructureKey(sKeyTheme, null);
+  assert.notEqual(kTheme, kBase, 'computeStructureKey must change when buildingTheme changes');
+
+  const sKeyProp = buyPrestigeProp(sKeyTheme, 'gateArch').state;
+  const kProp = computeStructureKey(sKeyProp, null);
+  assert.notEqual(kProp, kTheme, 'computeStructureKey must change when prestigeProps changes');
+
+  const sKeySign = setCustomDormName(buyPrestigeProp(sKeyProp, 'customSign').state, 'หอไซเบอร์ซอย 9').state;
+  const kSign = computeStructureKey(sKeySign, null);
+  assert.notEqual(kSign, kProp, 'computeStructureKey must change when customDormName changes');
+
+  unlockCollectionItem(sKeySign, 'titles', 'title_hitech_soi9');
+  const sKeyTitle = equipTitle(sKeySign, 'title_hitech_soi9').state;
+  const kTitle = computeStructureKey(sKeyTitle, null);
+  assert.notEqual(kTitle, kSign, 'computeStructureKey must change when equippedTitleId changes');
+
+  // 4. Old v0.2.9 save normalizes cleanly with zero NaN
+  const oldV029 = {
+    v: 1,
+    gameVersion: '0.2.9',
+    week: 32,
+    cash: 95000,
+    mapRating: 4.4,
+    staff: { guard: true, maid: false, tech: true },
+  };
+  const norm29 = normalizeState(oldV029);
+  assert.equal(hasAnyNaN(norm29), false);
+  assert.equal(norm29.buildingTheme, 'classic');
+  assert.deepEqual(norm29.unlockedThemes, ['classic']);
+  assert.deepEqual(norm29.prestigeProps, { gateArch: false, luckyCat: false, customSign: false });
+  assert.equal(norm29.customDormName, '');
+  assert.deepEqual(norm29.equippedRelics, []);
+  assert.equal(norm29.equippedTitleId, null);
+  assert.deepEqual(norm29.collection, { tenants: {}, events: {}, titles: {}, relics: {} });
 });

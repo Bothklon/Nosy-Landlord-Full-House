@@ -36,6 +36,12 @@ import {
   hireStaff,
   fireStaff,
   manageMapReview,
+  equipRelic,
+  unequipRelic,
+  equipTitle,
+  buyOrSelectTheme,
+  buyPrestigeProp,
+  setCustomDormName,
   acceptTenantQuest,
   declineTenantQuest,
   hostBigEvent,
@@ -400,8 +406,67 @@ function handleAction(target) {
     return;
   }
   if (act === 'openMilestones') {
-    uiState.modal = { kind: 'milestones', tab: target.dataset.tab || 'missions' };
+    uiState.modal = { kind: 'milestones', tab: target.dataset.tab || 'legend', subTab: uiState.modal?.subTab || 'tenants' };
     renderAll();
+    return;
+  }
+  if (act === 'openLegendSubTab') {
+    uiState.modal = { kind: 'milestones', tab: 'legend', subTab: target.dataset.subTab || 'tenants' };
+    renderAll();
+    return;
+  }
+  if (act === 'equipRelic') {
+    const res = equipRelic(state, target.dataset.relicId);
+    if (!res.ok) {
+      if (res.error === 'RELIC_SLOTS_FULL') return showToast('ตู้โชว์นิติเต็มแล้ว ถอดชิ้นเดิมก่อนนะ');
+      return showToast('ไม่สามารถใส่ของตกค้างชิ้นนี้ได้');
+    }
+    audioSfx.play('coin', { force: true });
+    commit(res.state, `ติดตั้ง "${res.relic?.name || 'ของตกค้าง'}" ลงตู้โชว์นิติแล้ว`);
+    return;
+  }
+  if (act === 'unequipRelic') {
+    const res = unequipRelic(state, target.dataset.relicId);
+    if (!res.ok) return showToast('ไม่พบของตกค้างในตู้โชว์');
+    audioSfx.play('click', { force: true });
+    commit(res.state, 'ถอดของตกค้างออกจากตู้โชว์นิติแล้ว');
+    return;
+  }
+  if (act === 'equipTitle') {
+    const tId = target.dataset.titleId || null;
+    const res = equipTitle(state, tId);
+    if (!res.ok) return showToast('ยังไม่ปลดล็อกฉายานี้');
+    audioSfx.play('coin', { force: true });
+    commit(res.state, res.title ? `ติดป้ายฉายา "${res.title.name}" หน้าตึกแล้ว!` : 'ถอดป้ายฉายาหน้าตึกแล้ว');
+    return;
+  }
+  if (act === 'buyOrSelectTheme') {
+    const res = buyOrSelectTheme(state, target.dataset.themeId);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอรีโนเวตธีมนี้');
+      return showToast('ไม่สามารถสลับธีมตึกได้');
+    }
+    audioSfx.play('build', { force: true });
+    commit(res.state, res.purchased ? `รีโนเวตตึกเป็นธีม "${res.theme?.name}" เรียบร้อย!` : `สลับใช้ธีม "${res.theme?.name}" แล้ว`);
+    return;
+  }
+  if (act === 'buyPrestigeProp') {
+    const res = buyPrestigeProp(state, target.dataset.propId);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอติดตั้งของแต่งชิ้นนี้');
+      return showToast('ติดตั้งของแต่งชิ้นนี้ไปแล้ว');
+    }
+    audioSfx.play('unlock', { force: true });
+    commit(res.state, `ติดตั้ง "${res.prop?.name}" หน้าตึกเรียบร้อย!`);
+    return;
+  }
+  if (act === 'saveCustomDormName') {
+    const inp = document.getElementById('custom-dorm-name-input');
+    const rawName = inp ? inp.value : '';
+    const res = setCustomDormName(state, rawName);
+    if (!res.ok) return showToast('ต้องซื้อป้ายชื่อหอสั่งทำก่อนนะ');
+    audioSfx.play('coin', { force: true });
+    commit(res.state, res.name ? `อัปเดตป้ายชื่อหอเป็น "${res.name}" แล้ว` : 'คืนค่าชื่อป้ายหอเดิมแล้ว');
     return;
   }
   if (act === 'claimMilestone') {

@@ -2002,15 +2002,175 @@ dialog#sheet[open] #toast.show {
 
 .building-tab-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
 .building-tab-bar button {
   min-height: 44px;
   font-size: 14px;
+  padding: 6px 6px;
+  line-height: 1.2;
+}
+
+/* v0.3.0: Legend Book (54 Items), Relic Loadout & Building Themes */
+.legend-top-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.legend-top-tabs button {
+  min-height: 44px;
+  font-size: 14px;
   padding: 6px 4px;
   line-height: 1.2;
+}
+
+.legend-progress-card {
+  background: #FFFBF0;
+  border: 2px solid #D4A017;
+}
+
+.legend-progress-track {
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  background: #EADFC8;
+  overflow: hidden;
+  border: 1px solid #C8B48A;
+  margin: 4px 0 6px;
+}
+
+.legend-progress-fill {
+  height: 100%;
+  background: #2A727E;
+  border-radius: 999px;
+}
+
+.legend-bonus-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.legend-bonus-chip {
+  font-size: 14px;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #F1E9D8;
+  color: #6B5D4D;
+  border: 1px solid #D4C5A9;
+  line-height: 1.25;
+}
+
+.legend-bonus-chip.is-unlocked {
+  background: #DFF3EC;
+  color: #165245;
+  border-color: #2A727E;
+}
+
+.relic-case-card {
+  background: #F4F9F8;
+  border: 1.5px solid #2A727E;
+}
+
+.relic-slots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.relic-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #FFFDF7;
+  border: 1.5px dashed #B9C8C4;
+}
+
+.relic-slot-row.is-filled {
+  border-style: solid;
+  border-color: #2A727E;
+}
+
+.relic-slot-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.relic-slot-btn {
+  min-height: 44px;
+  min-width: 84px;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.legend-subtab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.legend-subtab-bar button {
+  min-height: 44px;
+  font-size: 14px;
+  padding: 6px 8px;
+}
+
+.legend-card-locked {
+  background: #EAE4D7;
+  border-color: #BFB49D;
+  opacity: 0.92;
+}
+
+.legend-locked-title {
+  color: #4D463E;
+}
+
+.theme-card.is-active {
+  border: 2px solid #2A727E;
+  background: #F3FAF8;
+}
+
+.theme-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.theme-swatch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.theme-swatch-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(20, 35, 60, 0.35);
+}
+
+.custom-sign-input {
+  width: 100%;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 700;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 2px solid var(--navy);
+  background: #FFFDF7;
+  color: var(--ink);
+  box-sizing: border-box;
 }
 
 .rating-card {

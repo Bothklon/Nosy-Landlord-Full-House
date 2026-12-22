@@ -14,7 +14,7 @@
 import { el, rect, thaiLabel, createShadowboxDefs } from './scene-kit.js';
 import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
-import { isShadySecret, getMoveInPropForPerson, getUnlockStatus } from './engine.js';
+import { isShadySecret, getMoveInPropForPerson, getUnlockStatus, getLegendCatalog, getCollectionProgress } from './engine.js';
 import {
   applyShadowboxTod,
   buildBackdropLayer,
@@ -836,14 +836,25 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
   // L5 Structural Shadowbox Facade Frame (perforated with evenodd cutouts) + Roof + Edge Props
   // Insert facade BEFORE room/F1 L5 overlays so tables/counters/handrails/badges render cleanly on top of the frame edges
-  const facadeL5 = buildShadowboxFacadeL5(bX, bTop, bounds.buildingW, bH, state.floors, state.rooms, floorTopY, slotLeftX, DIM);
+  const equippedTitleObj = state.equippedTitleId
+    ? (getLegendCatalog().titles || []).find((t) => t && t.id === state.equippedTitleId)
+    : null;
+  const colProgress = getCollectionProgress(state);
+  const themeOpts = {
+    themeId: state.buildingTheme || 'classic',
+    prestigeProps: state.prestigeProps || {},
+    customDormName: state.customDormName || '',
+    equippedTitleLabel: equippedTitleObj?.name || '',
+    isLegendGold: Boolean(colProgress?.bonuses?.legendGoldSign),
+  };
+  const facadeL5 = buildShadowboxFacadeL5(bX, bTop, bounds.buildingW, bH, state.floors, state.rooms, floorTopY, slotLeftX, DIM, themeOpts);
   if (layerL5.firstChild && typeof layerL5.insertBefore === 'function') {
     layerL5.insertBefore(facadeL5, layerL5.firstChild);
   } else {
     layerL5.appendChild(facadeL5);
   }
-  layerL5.appendChild(buildRoofLayer(bX, bTop, bounds.buildingW));
-  layerL5.appendChild(buildOuterEdgeProps(bX, bX + bounds.buildingW, streetY));
+  layerL5.appendChild(buildRoofLayer(bX, bTop, bounds.buildingW, themeOpts));
+  layerL5.appendChild(buildOuterEdgeProps(bX, bX + bounds.buildingW, streetY, themeOpts));
 
   // v0.2.7: Slot-based Communal Zones (B1 Underground & R Rooftop)
   if (bounds.hasB1) {

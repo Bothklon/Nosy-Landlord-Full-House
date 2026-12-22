@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.9';
+export const GAME_VERSION = '0.3.0';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 
@@ -428,6 +428,22 @@ export function createInitialState(seed = 20261221) {
     },
     mapRating: 4.2,
     moleRoomId: null,
+    collection: {
+      tenants: {},
+      events: {},
+      titles: {},
+      relics: {},
+    },
+    equippedRelics: [],
+    equippedTitleId: null,
+    buildingTheme: 'classic',
+    unlockedThemes: ['classic'],
+    prestigeProps: {
+      gateArch: false,
+      luckyCat: false,
+      customSign: false,
+    },
+    customDormName: '',
     buildingWidth: baseW,
     dormRules: {
       allowPets: false,
@@ -487,6 +503,8 @@ export function createInitialState(seed = 20261221) {
       majorEventsTriggered: 0,
       staffHired: 0,
       molesCaught: 0,
+      themesBought: 0,
+      propsBought: 0,
     },
   };
 }
@@ -1258,6 +1276,9 @@ export function inspectRoom(state, roomId) {
 
   if (caught) {
     const revealed = revealRoomSecretsAndTraits(next, room, true);
+    for (const rp of revealed) {
+      unlockTenantLegendForPerson(next, rp);
+    }
     const firstSecret = getSecretTraitMeta(revealed[0]?.secretTrait);
     const msg = `จับโป๊ะห้องชั้น ${room.floor} สำเร็จ! พบพฤติกรรม "${firstSecret?.name || 'แอบซ่อน'}"`;
     pushLog(next, msg, 'event');
@@ -1685,9 +1706,13 @@ function ensureApplicantsForVacancy(state) {
     const hasLv3Noodle = f1.amenities.some((aId, i) => aId === 'vending_noodle' && safeNum(f1.amenityLevels?.[i], 1) >= 3);
     if (hasLv3Noodle) baseDesired = Math.min(5, baseDesired + 1);
   }
-  const mapRating = clamp(safeNum(state.mapRating, 4.2), 1.0, 5.0);
+  const mapRating = clamp(safeNum(state.mapRating, 4.2), state.buildingTheme === 'tycoon_mansion' ? 4.0 : 1.0, 5.0);
   if (mapRating >= 4.5) baseDesired = Math.min(5, baseDesired + 1);
   else if (mapRating < 3.0) baseDesired = Math.max(1, baseDesired - 1);
+  if (state.buildingTheme === 'tycoon_mansion') baseDesired = Math.min(5, baseDesired + 1);
+  if (state.prestigeProps?.gateArch && hrRng.chance(0.35)) baseDesired = Math.min(5, baseDesired + 1);
+  const relicBonusesForApp = getEquippedRelicBonuses(state);
+  if (relicBonusesForApp.applicantBonus > 0) baseDesired = Math.min(5, baseDesired + relicBonusesForApp.applicantBonus);
 
   const desired = safeNum(state.ratingPenaltyWeeks, 0) > 0 ? Math.max(1, baseDesired - 2) : baseDesired;
   while (state.applicants.length < desired) {
@@ -1937,6 +1962,8 @@ export function acceptApplicant(state, applicantId, roomId) {
   if (room.furniture?.security === 'sec_cctv') {
     revealRoomSecretsAndTraits(next, room, false);
   }
+  unlockTenantLegendForPerson(next, next.persons[personId]);
+  syncDynamicTitles(next);
   return { ok: true, state: next, personId, householdId: hhId };
 }
 
@@ -2009,7 +2036,13 @@ export function getRoomRent(state, roomId, chemSummary = null) {
     const trendPct = state.marketTrend?.id === 'transit_boom' ? 0.06 : 0;
     const viralPct = safeNum(state.viralWeeks, 0) > 0 ? 0.20 : 0;
     const discountPct = safeNum(state.rentDiscountWeeks, 0) > 0 ? -0.15 : 0;
-    rent *= rentMod * Math.max(0.5, 1 + chemBonusPct + keycardPct + legacyPct + trendPct + viralPct + discountPct);
+    const themeRentPct = state.buildingTheme === 'tycoon_mansion'
+      ? 0.25
+      : (state.buildingTheme === 'loft' ? 0.15 : 0);
+    const colProg = getCollectionProgress(state);
+    const colRentPct = safeNum(colProg.bonuses?.buildingRentBonusPct, 0);
+    const relicRentPct = safeNum(getEquippedRelicBonuses(state).rentPct, 0);
+    rent *= rentMod * Math.max(0.5, 1 + chemBonusPct + keycardPct + legacyPct + trendPct + viralPct + discountPct + themeRentPct + colRentPct + relicRentPct);
   }
   return Math.round(rent);
 }
@@ -2068,6 +2101,7 @@ function vacateHousehold(state, hhId, reason, summaryText, opts = {}) {
   }
 
   const unhappyExit = members.some((p) => safeNum(p.mood, 50) < 35);
+  const happyExit = members.some((p) => safeNum(p.mood, 50) >= 70);
   for (const pid of [...hh.memberIds]) {
     const p = state.persons[pid];
     if (p && p.status === 'active') {
@@ -2075,8 +2109,18 @@ function vacateHousehold(state, hhId, reason, summaryText, opts = {}) {
     }
   }
   if (unhappyExit && reason !== 'passed') {
-    state.mapRating = Math.round(clamp(safeNum(state.mapRating, 4.2) - 0.25, 1.0, 5.0) * 100) / 100;
+    const drop = state.buildingTheme === 'minimal' ? 0.125 : 0.25;
+    state.mapRating = clampMapRating(safeNum(state.mapRating, 4.2) - drop, state);
     pushLog(state, `ลูกบ้านย้ายออกด้วยความไม่พอใจ กดรีวิว 1 ดาวบนแอปแผนที่ (เรตติ้งเหลือ ${state.mapRating.toFixed(2)})`, 'event');
+  }
+  if (happyExit && reason !== 'passed') {
+    const hDrop = chatStableHash(`${state.seed}:${state.week}:happy_exit:${hhId}`);
+    if ((hDrop % 100) < 45) {
+      const dropped = tryUnlockRandomRelic(state, hDrop);
+      if (dropped) {
+        pushLog(state, `ลูกบ้านย้ายออกอย่างประทับใจ ฝากของตกค้าง "${dropped.name}" ไว้ในตู้โชว์นิติ`, 'life');
+      }
+    }
   }
   if (room) {
     if (reason === 'arrested' || reason === 'crisis' || safeNum(room.wearScore, 0) >= 12) {
@@ -3370,7 +3414,7 @@ export function replyJuristicChat(state, chatId, action) {
     next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - CHAT_INVESTIGATE_COST));
     if (!next.stats || typeof next.stats !== 'object') next.stats = {};
     next.stats.chatInvestigateCount = safeNum(next.stats.chatInvestigateCount, 0) + 1;
-    const hasMaid = Boolean(next.staff?.maid);
+    const hasMaid = Boolean(next.staff?.maid) || Boolean(getEquippedRelicBonuses(next).investigateBoost);
     const linkedRooms = [targetRoomId, msg.sourceRoomId, msg.roomId, msg.meta?.moleRoomId].filter(Boolean);
     const caughtMole = Boolean(next.moleRoomId && linkedRooms.includes(next.moleRoomId));
     if (caughtMole) {
@@ -3385,9 +3429,13 @@ export function replyJuristicChat(state, chatId, action) {
         if (m.secretTrait && !m.hiddenRevealed) {
           m.hiddenRevealed = true;
           next.stats.shadyReveals = safeNum(next.stats.shadyReveals, 0) + 1;
+          unlockTenantLegendForPerson(next, m);
         }
       }
       next.stats.molesCaught = safeNum(next.stats.molesCaught, 0) + 1;
+      unlockCollectionItem(next, 'tenants', 't_mole_insider');
+      unlockCollectionItem(next, 'events', 'e_mole_hunt');
+      unlockCollectionItem(next, 'titles', 'title_mole_hunter');
       nextStatus = 'resolved';
       tenantBadge = 'จับหนอนบ่อนไส้ได้แล้ว';
       tenantTone = 'scrutiny';
@@ -3399,10 +3447,12 @@ export function replyJuristicChat(state, chatId, action) {
         if (m.secretTrait && !m.hiddenRevealed) {
           m.hiddenRevealed = true;
           newlyRevealed += 1;
+          unlockTenantLegendForPerson(next, m);
         }
       }
       if (newlyRevealed > 0) {
         next.stats.shadyReveals = safeNum(next.stats.shadyReveals, 0) + newlyRevealed;
+        unlockCollectionItem(next, 'tenants', 't_private_detective');
       }
       const heatDrop = hasMaid ? 3 : 2;
       next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 3, 0, 100);
@@ -3572,8 +3622,9 @@ const DEFAULT_MAJOR_EVENTS = [
   },
 ];
 
-function clampMapRating(val) {
-  return Math.round(clamp(safeNum(val, 4.2), 1.0, 5.0) * 100) / 100;
+function clampMapRating(val, state = null) {
+  const minRating = state?.buildingTheme === 'tycoon_mansion' ? 4.0 : 1.0;
+  return Math.round(clamp(safeNum(val, 4.2), minRating, 5.0) * 100) / 100;
 }
 
 export function getStaffCatalog() {
@@ -3591,14 +3642,16 @@ export function hireStaff(state, role) {
     next.staff = { guard: false, maid: false, tech: false };
   }
   if (next.staff[role]) return { ok: false, error: 'ALREADY_HIRED', state };
-  const cost = Math.max(0, Math.round(safeNum(meta.hireCost, 0)));
+  const colProg = getCollectionProgress(next);
+  const discountPct = safeNum(colProg.bonuses?.staffHireDiscountPct, 0);
+  const cost = Math.max(0, Math.round(safeNum(meta.hireCost, 0) * (1 - discountPct)));
   if (safeNum(next.cash, 0) < cost) return { ok: false, error: 'INSUFFICIENT_CASH', state };
   next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - cost));
   next.staff[role] = true;
   if (!next.stats || typeof next.stats !== 'object') next.stats = {};
   next.stats.staffHired = safeNum(next.stats.staffHired, 0) + 1;
   pushLog(next, `จ้างพนักงานหอ: ${meta.name} (ค่าแรกเข้า ${cost.toLocaleString()} บาท · เงินเดือน ${meta.weeklySalary}/สัปดาห์)`, 'info');
-  return { ok: true, state: next, role, staff: meta };
+  return { ok: true, state: next, role, staff: meta, paidCost: cost };
 }
 
 export function fireStaff(state, role) {
@@ -3760,6 +3813,24 @@ export function resolveMajorEvent(state, choiceId) {
   }
 
   next.majorEventCooldown = 8;
+  // v0.3.0: Unlock Legend Book events & titles on major events
+  const majorEventLegendMap = {
+    flood_soi9: 'e_flood_soi9',
+    youtuber_raid: 'e_youtuber_raid',
+    rooftop_festival: 'e_rooftop_festival',
+    rival_dorm: 'e_rival_dorm',
+  };
+  if (majorEventLegendMap[ev.id]) {
+    unlockCollectionItem(next, 'events', majorEventLegendMap[ev.id]);
+  }
+  if (ev.id === 'flood_soi9' && choiceId === 'pump') {
+    unlockCollectionItem(next, 'titles', 'title_flood_survivor');
+  }
+  if (ev.id === 'youtuber_raid' && choiceId === 'welcome' && safeNum(next.viralWeeks, 0) > 0) {
+    unlockCollectionItem(next, 'titles', 'title_viral_hot');
+    unlockCollectionItem(next, 'titles', 'title_live_queen');
+  }
+  syncDynamicTitles(next);
   if (safeNum(next.majorEvent.stage, 1) >= safeNum(next.majorEvent.maxStages, 2)) {
     next.majorEvent = null;
   } else {
@@ -3772,6 +3843,335 @@ export function resolveMajorEvent(state, choiceId) {
   }
   pushLog(next, `เหตุการณ์ใหญ่ (${ev.title}): ${summary}`, 'event');
   return { ok: true, state: next, eventId: ev.id, choiceId, summary };
+}
+
+// =========================================================================
+// v0.3.0: Soi 9 Legend Book (54 Items), Relic Loadout, 7 Building Themes & 3 Prestige Props
+// =========================================================================
+
+const FORBIDDEN_DORM_NAME_PATTERNS = [
+  /\bheat\b/gi,
+  /\brisk\b/gi,
+  /\bclean\b/gi,
+  /\bdirty\b/gi,
+  /\bswap\b/gi,
+  /\bbuff\b/gi,
+  /\bdebuff\b/gi,
+  /\bcooldown\b/gi,
+  /\bsynergy\b/gi,
+  /what['’]?s\s+new/gi,
+  /ซองเทา/g,
+  /ครับ/g,
+  /ค่ะ/g,
+  /คะ/g,
+  /โยม/g,
+];
+
+export function sanitizeCustomDormName(rawName) {
+  let str = String(rawName || '');
+  // Strip all emoji codepoints, variation selectors, ZWJ, and surrogate emoji
+  str = str.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0E}\u{FE0F}\u{200D}\u{20E3}]/gu, '');
+  for (const pat of FORBIDDEN_DORM_NAME_PATTERNS) {
+    str = str.replace(pat, '');
+  }
+  str = str.replace(/\s+/g, ' ').trim();
+  return Array.from(str).slice(0, 24).join('');
+}
+
+export function getLegendCatalog() {
+  const cat = activeData.catalog?.LEGEND_CATALOG;
+  if (cat && Array.isArray(cat.tenants) && Array.isArray(cat.events) && Array.isArray(cat.titles) && Array.isArray(cat.relics)) {
+    return cat;
+  }
+  return { tenants: [], events: [], titles: [], relics: [] };
+}
+
+export function getBuildingThemesCatalog() {
+  return Array.isArray(activeData.catalog?.BUILDING_THEMES) ? activeData.catalog.BUILDING_THEMES : [];
+}
+
+export function getPrestigePropsCatalog() {
+  return Array.isArray(activeData.catalog?.PRESTIGE_PROPS) ? activeData.catalog.PRESTIGE_PROPS : [];
+}
+
+function ensureCollectionObj(state) {
+  if (!state.collection || typeof state.collection !== 'object') {
+    state.collection = { tenants: {}, events: {}, titles: {}, relics: {} };
+  }
+  for (const k of ['tenants', 'events', 'titles', 'relics']) {
+    if (!state.collection[k] || typeof state.collection[k] !== 'object') {
+      state.collection[k] = {};
+    }
+  }
+  return state.collection;
+}
+
+export function unlockCollectionItem(state, category, itemId) {
+  if (!state || !['tenants', 'events', 'titles', 'relics'].includes(category) || !itemId) return false;
+  const catalog = getLegendCatalog();
+  const list = catalog[category] || [];
+  if (!list.some((it) => it && it.id === itemId)) return false;
+  const col = ensureCollectionObj(state);
+  if (col[category][itemId]) return false;
+  col[category][itemId] = { unlockedWeek: Math.max(1, Math.floor(safeNum(state.week, 1))) };
+  // Auto-unlock golden 'ตำนานซอย 9' when all other 53 items are unlocked
+  if (itemId !== 'title_soi9_legend' && !col.titles.title_soi9_legend) {
+    const totalNow = ['tenants', 'events', 'titles', 'relics']
+      .reduce((acc, k) => acc + Object.keys(col[k] || {}).length, 0);
+    const totalCat = ['tenants', 'events', 'titles', 'relics']
+      .reduce((acc, k) => acc + (catalog[k]?.length || 0), 0);
+    if (totalCat > 0 && totalNow >= totalCat - 1) {
+      col.titles.title_soi9_legend = { unlockedWeek: Math.max(1, Math.floor(safeNum(state.week, 1))) };
+    }
+  }
+  return true;
+}
+
+function unlockTenantLegendForPerson(state, person) {
+  if (!state || !person) return;
+  const jobMap = {
+    office_clerk: 't_morning_clerk',
+    delivery_rider: 't_soi9_rider',
+    freelance_dev: 't_night_student',
+    live_seller: 't_live_seller_3am',
+    fortune_teller: 't_true_mystic',
+    barista: 't_freelance_photo',
+    street_chef: 't_midnight_hotpot',
+    night_guard: 't_neighbor_dj',
+  };
+  if (person.jobId && jobMap[person.jobId]) {
+    unlockCollectionItem(state, 'tenants', jobMap[person.jobId]);
+  }
+  if (person.vipId || safeNum(person.vipRentBonus, 0) > 0) {
+    unlockCollectionItem(state, 'tenants', 't_disguised_tycoon');
+  }
+  const traits = Array.isArray(person.traits) ? person.traits : [];
+  if (traits.includes('stubborn') || traits.includes('gossip')) {
+    unlockCollectionItem(state, 'tenants', 't_faded_influencer');
+  }
+  if (traits.includes('noisy')) {
+    unlockCollectionItem(state, 'tenants', 't_neighbor_dj');
+  }
+  if (traits.includes('mystic') || person.jobId === 'fortune_teller') {
+    unlockCollectionItem(state, 'tenants', 't_amulet_guru');
+  }
+  if (person.hiddenRevealed && person.secretTrait) {
+    if (person.secretTrait === 'mule_account') unlockCollectionItem(state, 'tenants', 't_mule_owner');
+    if (person.secretTrait === 'secret_gamble' || person.secretTrait === 'powder_dealer') {
+      unlockCollectionItem(state, 'tenants', 't_loan_shark');
+    }
+    unlockCollectionItem(state, 'tenants', 't_private_detective');
+  }
+}
+
+function tryUnlockRandomRelic(state, seedNum = 0) {
+  const catalog = getLegendCatalog();
+  const relics = catalog.relics || [];
+  if (relics.length === 0) return null;
+  const col = ensureCollectionObj(state);
+  const locked = relics.filter((r) => r && !col.relics[r.id]);
+  if (locked.length === 0) return null;
+  const idx = Math.abs(Math.floor(safeNum(seedNum, 0))) % locked.length;
+  const picked = locked[idx];
+  if (unlockCollectionItem(state, 'relics', picked.id)) {
+    return picked;
+  }
+  return null;
+}
+
+function syncDynamicTitles(state) {
+  if (!state) return;
+  const hasShrine = Array.isArray(state.communal?.R) && state.communal.R.some((it) => it && it.id === 'shrine');
+  if (hasShrine || state.buildingTheme === 'mu_gold') {
+    unlockCollectionItem(state, 'titles', 'title_national_mystic');
+  }
+  if (safeNum(state.cash, 0) >= 1000000 || safeNum(state.stats?.totalRentCollected, 0) >= 200000) {
+    unlockCollectionItem(state, 'titles', 'title_millionaire');
+  }
+  if (safeNum(state.mapRating, 4.2) >= 4.8) {
+    unlockCollectionItem(state, 'titles', 'title_five_star');
+  }
+  if (safeNum(state.stats?.molesCaught, 0) >= 1) {
+    unlockCollectionItem(state, 'titles', 'title_mole_hunter');
+  }
+  if (safeNum(state.stats?.births, 0) >= 4) {
+    unlockCollectionItem(state, 'titles', 'title_4gen_dynasty');
+  }
+  if (safeNum(state.stats?.marriages, 0) >= 1) {
+    unlockCollectionItem(state, 'tenants', 't_moving_couple');
+  }
+  if (safeNum(state.stats?.births, 0) >= 2) {
+    unlockCollectionItem(state, 'events', 'e_family_3gen');
+  }
+  if (safeNum(state.stats?.chatInvestigateCount, 0) >= 3) {
+    unlockCollectionItem(state, 'titles', 'title_master_mediator');
+  }
+  const hasB1 = Array.isArray(state.communal?.B1) && state.communal.B1.length > 0;
+  const hasR = Array.isArray(state.communal?.R) && state.communal.R.length > 0;
+  const f1 = getFloorObj(state, 1);
+  const hasF1 = Boolean(f1 && Array.isArray(f1.amenities) && f1.amenities.some(Boolean));
+  if (hasB1 && hasF1 && hasR) {
+    unlockCollectionItem(state, 'titles', 'title_communal_king');
+  }
+  const hasElevator = (state.floors || []).some((fl) => fl && fl.hasElevator);
+  if (hasElevator || state.buildingTheme === 'cyber_soi9') {
+    unlockCollectionItem(state, 'titles', 'title_hitech_soi9');
+  }
+  if (safeNum(state.viralWeeks, 0) > 0) {
+    unlockCollectionItem(state, 'titles', 'title_live_queen');
+  }
+}
+
+export function getCollectionProgress(state) {
+  const catalog = getLegendCatalog();
+  const col = state?.collection || {};
+  let totalCount = 0;
+  let unlockedCount = 0;
+  for (const catKey of ['tenants', 'events', 'titles', 'relics']) {
+    const items = Array.isArray(catalog[catKey]) ? catalog[catKey] : [];
+    totalCount += items.length;
+    const bag = col[catKey] && typeof col[catKey] === 'object' ? col[catKey] : {};
+    for (const it of items) {
+      if (it && bag[it.id]) unlockedCount += 1;
+    }
+  }
+  const safeTotal = Math.max(1, totalCount || 54);
+  const pct = Math.min(100, Math.floor((unlockedCount / safeTotal) * 100));
+  const maxRelicSlots = pct >= 50 ? 3 : 2;
+  const bonuses = {
+    staffHireDiscountPct: pct >= 25 ? 0.15 : 0,
+    extraRelicSlot: pct >= 50,
+    buildingRentBonusPct: pct >= 75 ? 0.05 : 0,
+    legendGoldSign: pct >= 100,
+  };
+  return { unlockedCount, totalCount: totalCount || 54, pct, maxRelicSlots, bonuses };
+}
+
+export function getEquippedRelicBonuses(state) {
+  const catalog = getLegendCatalog();
+  const relics = catalog.relics || [];
+  const equipped = Array.isArray(state?.equippedRelics) ? state.equippedRelics : [];
+  const out = {
+    rentPct: 0,
+    upkeepPct: 0,
+    investigateBoost: false,
+    pageRiskReduce: 0,
+    heatReduce: 0,
+    weeklyCash: 0,
+    weeklyMood: 0,
+    applicantBonus: 0,
+  };
+  for (const rid of equipped) {
+    const meta = relics.find((r) => r && r.id === rid);
+    if (!meta || !meta.effect) continue;
+    const eff = meta.effect;
+    if (eff.rentPct) out.rentPct += safeNum(eff.rentPct, 0);
+    if (eff.upkeepPct) out.upkeepPct += safeNum(eff.upkeepPct, 0);
+    if (eff.investigateBoost) out.investigateBoost = true;
+    if (eff.pageRiskReduce) out.pageRiskReduce += safeNum(eff.pageRiskReduce, 0);
+    if (eff.heatReduce) out.heatReduce += safeNum(eff.heatReduce, 0);
+    if (eff.weeklyCash) out.weeklyCash += safeNum(eff.weeklyCash, 0);
+    if (eff.weeklyMood) out.weeklyMood += safeNum(eff.weeklyMood, 0);
+    if (eff.applicantBonus) out.applicantBonus += safeNum(eff.applicantBonus, 0);
+  }
+  return out;
+}
+
+export function equipRelic(state, relicId) {
+  const catalog = getLegendCatalog();
+  const meta = (catalog.relics || []).find((r) => r && r.id === relicId);
+  if (!meta) return { ok: false, error: 'UNKNOWN_RELIC', state };
+  if (!state?.collection?.relics?.[relicId]) return { ok: false, error: 'RELIC_LOCKED', state };
+  const equipped = Array.isArray(state.equippedRelics) ? state.equippedRelics : [];
+  if (equipped.includes(relicId)) return { ok: false, error: 'ALREADY_EQUIPPED', state };
+  const prog = getCollectionProgress(state);
+  if (equipped.length >= prog.maxRelicSlots) return { ok: false, error: 'RELIC_SLOTS_FULL', state };
+  const next = cloneState(state);
+  next.equippedRelics = [...equipped, relicId];
+  pushLog(next, `ตั้งโชว์ของตกค้าง "${meta.name}" ในตู้โชว์นิติ (${meta.effectText})`, 'info');
+  return { ok: true, state: next, relic: meta };
+}
+
+export function unequipRelic(state, relicId) {
+  const equipped = Array.isArray(state?.equippedRelics) ? state.equippedRelics : [];
+  if (!equipped.includes(relicId)) return { ok: false, error: 'NOT_EQUIPPED', state };
+  const next = cloneState(state);
+  next.equippedRelics = equipped.filter((id) => id !== relicId);
+  return { ok: true, state: next, relicId };
+}
+
+export function equipTitle(state, titleId) {
+  if (titleId === null || titleId === '') {
+    const next = cloneState(state);
+    next.equippedTitleId = null;
+    return { ok: true, state: next, title: null };
+  }
+  const catalog = getLegendCatalog();
+  const meta = (catalog.titles || []).find((t) => t && t.id === titleId);
+  if (!meta) return { ok: false, error: 'UNKNOWN_TITLE', state };
+  const unlocked = Boolean(state?.collection?.titles?.[titleId])
+    || (titleId === 'title_soi9_legend' && getCollectionProgress(state).bonuses.legendGoldSign);
+  if (!unlocked) return { ok: false, error: 'TITLE_LOCKED', state };
+  const next = cloneState(state);
+  next.equippedTitleId = titleId;
+  pushLog(next, `ติดป้ายฉายาหน้าตึก: "${meta.name}"`, 'info');
+  return { ok: true, state: next, title: meta };
+}
+
+export function buyOrSelectTheme(state, themeId) {
+  const themes = getBuildingThemesCatalog();
+  const meta = themes.find((t) => t && t.id === themeId);
+  if (!meta) return { ok: false, error: 'UNKNOWN_THEME', state };
+  const next = cloneState(state);
+  if (!Array.isArray(next.unlockedThemes)) next.unlockedThemes = ['classic'];
+  const alreadyUnlocked = next.unlockedThemes.includes(themeId);
+  if (!alreadyUnlocked) {
+    const cost = Math.max(0, Math.round(safeNum(meta.cost, 0)));
+    if (safeNum(next.cash, 0) < cost) return { ok: false, error: 'INSUFFICIENT_CASH', state };
+    next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - cost));
+    next.unlockedThemes = Array.from(new Set([...next.unlockedThemes, themeId]));
+    if (!next.stats || typeof next.stats !== 'object') next.stats = {};
+    next.stats.themesBought = safeNum(next.stats.themesBought, 0) + 1;
+    pushLog(next, `รีโนเวตตึกเป็นธีม "${meta.name}" (-${cost.toLocaleString()} บาท)`, 'info');
+  } else {
+    pushLog(next, `สลับธีมตึกเป็น "${meta.name}"`, 'info');
+  }
+  next.buildingTheme = themeId;
+  if (themeId === 'tycoon_mansion') {
+    next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2), next);
+  }
+  syncDynamicTitles(next);
+  return { ok: true, state: next, theme: meta, purchased: !alreadyUnlocked };
+}
+
+export function buyPrestigeProp(state, propId) {
+  const props = getPrestigePropsCatalog();
+  const meta = props.find((p) => p && p.id === propId);
+  if (!meta) return { ok: false, error: 'UNKNOWN_PROP', state };
+  const next = cloneState(state);
+  if (!next.prestigeProps || typeof next.prestigeProps !== 'object') {
+    next.prestigeProps = { gateArch: false, luckyCat: false, customSign: false };
+  }
+  if (next.prestigeProps[propId]) return { ok: false, error: 'ALREADY_OWNED', state };
+  const cost = Math.max(0, Math.round(safeNum(meta.cost, 0)));
+  if (safeNum(next.cash, 0) < cost) return { ok: false, error: 'INSUFFICIENT_CASH', state };
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - cost));
+  next.prestigeProps[propId] = true;
+  if (!next.stats || typeof next.stats !== 'object') next.stats = {};
+  next.stats.propsBought = safeNum(next.stats.propsBought, 0) + 1;
+  pushLog(next, `ติดตั้งของแต่งหน้าตึก "${meta.name}" (-${cost.toLocaleString()} บาท)`, 'info');
+  return { ok: true, state: next, prop: meta };
+}
+
+export function setCustomDormName(state, name) {
+  if (!state?.prestigeProps?.customSign) {
+    return { ok: false, error: 'PROP_NOT_OWNED', state };
+  }
+  const cleanName = sanitizeCustomDormName(name);
+  const next = cloneState(state);
+  next.customDormName = cleanName;
+  pushLog(next, cleanName ? `อัปเดตป้ายชื่อหอสั่งทำเป็น "${cleanName}"` : 'คืนค่าป้ายชื่อหอเป็นชื่อเริ่มต้น', 'info');
+  return { ok: true, state: next, name: cleanName };
 }
 
 /**
@@ -4060,6 +4460,7 @@ export function resolveAnnualAward(state) {
   if (!next.pendingEvent || next.pendingEvent.type !== 'annual_award') {
     return { ok: false, error: 'NO_ANNUAL_AWARD', state };
   }
+  unlockCollectionItem(next, 'events', 'e_annual_award');
   next.pendingEvent = null;
   return { ok: true, state: next };
 }
@@ -4098,12 +4499,19 @@ export function computeMonthlyUpkeep(state) {
     + extraCols * 180;
   const season = getSeasonInfo(state.week);
   const seasonSurcharge = season.id === 'summer' ? Math.round((floorUpkeep + roomUpkeep) * 0.12) : 0;
+  const themeUpkeepMult = state.buildingTheme === 'minimal'
+    ? 1.15
+    : (state.buildingTheme === 'cyber_soi9' ? 0.80 : 1.0);
+  const relicUpkeepPct = clamp(safeNum(getEquippedRelicBonuses(state).upkeepPct, 0), -0.45, 0.5);
+  const adjFloorUpkeep = Math.max(0, Math.round(floorUpkeep * themeUpkeepMult));
+  const rawTotal = adjFloorUpkeep + roomUpkeep + repairCost + seasonSurcharge;
+  const total = Math.max(0, Math.round(rawTotal * (1 + relicUpkeepPct)));
   return {
-    floorUpkeep,
+    floorUpkeep: adjFloorUpkeep,
     roomUpkeep,
     repairCost,
     seasonSurcharge,
-    total: floorUpkeep + roomUpkeep + repairCost + seasonSurcharge,
+    total,
   };
 }
 
@@ -4272,8 +4680,39 @@ export function tickWeek(state) {
       const inc = safeNum(meta.weeklyIncome, 0);
       f1Income += inc;
       f1Mood += safeNum(meta.moodBonus, 0);
-      f1PageReduce += safeNum(meta.pageRiskReduce, 0);
+      let prRed = safeNum(meta.pageRiskReduce, 0);
+      if (it.id === 'shrine' && next.buildingTheme === 'mu_gold') {
+        prRed *= 2;
+      }
+      f1PageReduce += prRed;
       communalHeatReduce += safeNum(meta.heatReduce, 0);
+    }
+  }
+  // v0.3.0: Equipped Relics + Theme + Lucky Cat weekly bonuses
+  const relicBonuses = getEquippedRelicBonuses(next);
+  if (relicBonuses.weeklyCash > 0) f1Income += relicBonuses.weeklyCash;
+  if (relicBonuses.pageRiskReduce > 0) f1PageReduce += relicBonuses.pageRiskReduce;
+  if (relicBonuses.heatReduce > 0) communalHeatReduce += relicBonuses.heatReduce;
+  if (next.prestigeProps?.luckyCat && next.week % 4 === 0) {
+    next.cash = Math.round(safeNum(next.cash, 0) + 500);
+    pushLog(next, 'แมวกวักยักษ์หน้าหอเรียกทรัพย์ โบนัส +500 บาท', 'info');
+  }
+  if (next.buildingTheme === 'minimal') {
+    for (const p of Object.values(next.persons || {})) {
+      if (p && p.status === 'active') p.mood = clamp(safeNum(p.mood, 50) + 3, 0, 100);
+    }
+  }
+  if (relicBonuses.weeklyMood > 0) {
+    for (const p of Object.values(next.persons || {})) {
+      if (p && p.status === 'active') p.mood = clamp(safeNum(p.mood, 50) + relicBonuses.weeklyMood, 0, 100);
+    }
+  }
+  // v0.3.0: B1 storage weekly chance to discover a locked relic
+  const hasB1Storage = Array.isArray(next.communal?.B1) && next.communal.B1.some((it) => it && it.id === 'storage');
+  if (hasB1Storage && rand.chance(0.12)) {
+    const foundRelic = tryUnlockRandomRelic(next, rand.int(0, 999));
+    if (foundRelic) {
+      pushLog(next, `ห้องเก็บของ B1 พบของตกค้าง "${foundRelic.name}" เก็บเข้าสมุดตำนานซอย 9 แล้ว`, 'life');
     }
   }
   if (f1Income > 0) {
@@ -4744,9 +5183,10 @@ export function tickWeek(state) {
     }
   }
 
-  // Alumni Visit in Juristic Chat (~8% chance/week when living alumni exist)
+  // Alumni Visit in Juristic Chat (~8% chance/week when living alumni exist; 2x with retro90 theme)
   const livingAlumni = (next.alumni || []).filter((a) => a.reason !== 'passed');
-  if (livingAlumni.length > 0 && rand.chance(0.08)) {
+  const alumniVisitChance = next.buildingTheme === 'retro90' ? 0.16 : 0.08;
+  if (livingAlumni.length > 0 && rand.chance(alumniVisitChance)) {
     const al = rand.pick(livingAlumni);
     const giftCash = rand.int(4, 9) * 100;
     next.cash = Math.round(next.cash + giftCash);
@@ -4807,6 +5247,7 @@ export function tickWeek(state) {
         ];
 
     const eligibleZoneEvents = zoneDefs.filter((zd) => {
+      if (zd.id === 'zone_f1_malfunction' && next.buildingTheme === 'cyber_soi9') return false;
       const reqs = Array.isArray(zd.requires) ? zd.requires : [];
       if (zd.zoneId === 'B1') return b1Items.some((it) => it && reqs.includes(it.id));
       if (zd.zoneId === 'F1') return f1Am.some((aId) => aId && reqs.includes(aId));
@@ -4866,6 +5307,14 @@ export function tickWeek(state) {
         });
         next.zoneDramaCooldown = 3;
         next.stats.zoneDramaCount = safeNum(next.stats.zoneDramaCount, 0) + 1;
+        const zoneEventLegendMap = {
+          zone_b1_revving: 'e_zone_b1_revving',
+          zone_f1_malfunction: 'e_zone_f1_malfunction',
+          zone_r_clash: 'e_zone_r_clash',
+        };
+        if (zoneEventLegendMap[chosen.id]) {
+          unlockCollectionItem(next, 'events', zoneEventLegendMap[chosen.id]);
+        }
         pushLog(next, `เหตุเฉพาะโซน ${chosen.zoneId}: ลูกบ้านแจ้งเรื่องเข้ามาในแชทนิติ`, 'event');
       }
     }
@@ -4913,13 +5362,16 @@ export function tickWeek(state) {
         const lMems = getRoomActiveMembers(next, lRm);
         const lHead = lMems[0] || null;
         const hasShrineOnR = Array.isArray(next.communal?.R) && next.communal.R.some((it) => it && it.id === 'shrine');
-        const moodDrop = hasShrineOnR ? -1 : -3;
+        const isMuGold = next.buildingTheme === 'mu_gold';
+        const moodDrop = isMuGold ? 2 : (hasShrineOnR ? -1 : -3);
         for (const m of lMems) {
           m.mood = clamp(safeNum(m.mood, 50) + moodDrop, 0, 100);
         }
-        const lText = hasShrineOnR
-          ? 'เจอของเก่าตกค้างในห้องจนใจหวิวๆ แต่ดีที่หอมีศาลเจ้าบนดาดฟ้าให้ขึ้นไปไหว้ เลยพออุ่นใจขึ้นบ้าง'
-          : 'เพิ่งย้ายเข้าห้องนี้แต่เจอของเก่าซุกหลังตู้ แถมกลางดึกได้ยินเสียงก๊อกแก๊กแปลกๆ นอนไม่ค่อยหลับเลย';
+        const lText = isMuGold
+          ? 'เจอของเก่าตกค้างในห้องแต่บรรยากาศสายมูทองคำช่วยเสริมสิริมงคล กลับรู้สึกอบอุ่นใจและอารมณ์ดีขึ้น (+2)'
+          : (hasShrineOnR
+            ? 'เจอของเก่าตกค้างในห้องจนใจหวิวๆ แต่ดีที่หอมีศาลเจ้าบนดาดฟ้าให้ขึ้นไปไหว้ เลยพออุ่นใจขึ้นบ้าง'
+            : 'เพิ่งย้ายเข้าห้องนี้แต่เจอของเก่าซุกหลังตู้ แถมกลางดึกได้ยินเสียงก๊อกแก๊กแปลกๆ นอนไม่ค่อยหลับเลย');
         pushChat(next, {
           kind: 'legacy_drama',
           senderName: lHead
@@ -4937,6 +5389,14 @@ export function tickWeek(state) {
         });
         next.legacyEventCooldown = 4;
         next.stats.legacyDramaCount = safeNum(next.stats.legacyDramaCount, 0) + 1;
+        unlockCollectionItem(next, 'events', 'e_room_history');
+        const relicChance = next.buildingTheme === 'retro90' ? 0.75 : 0.45;
+        if (rand.chance(relicChance)) {
+          const foundRel = tryUnlockRandomRelic(next, rand.int(0, 999));
+          if (foundRel) {
+            pushLog(next, `เก็บของตกค้างจากประวัติห้อง "${foundRel.name}" เข้าสมุดตำนานซอย 9 แล้ว`, 'life');
+          }
+        }
         pushLog(next, `ความทรงจำห้อง ${formatRoomTag(lRm)}: ลูกบ้านทักแชทนิติเรื่องของเก่าตกค้าง`, 'life');
       } else if (chosenLegacy.type === 'cross_gen' && chosenLegacy.pair) {
         const { roomA, personA, roomB } = chosenLegacy.pair;
@@ -4958,6 +5418,7 @@ export function tickWeek(state) {
         });
         next.legacyEventCooldown = 4;
         next.stats.legacyDramaCount = safeNum(next.stats.legacyDramaCount, 0) + 1;
+        unlockCollectionItem(next, 'events', 'e_cross_gen');
         pushLog(next, `ดราม่าข้ามรุ่น: ครอบครัวของ ${personA.name} ทักแชทนิติเรื่องฝากกุญแจข้ามห้อง`, 'life');
       }
     }
@@ -5038,6 +5499,18 @@ export function tickWeek(state) {
 
   // 3. Romance & births
   tryBuildingRomanceAndBirths(next, hrRng, lifeNotices);
+
+  // v0.3.0: Loft theme slight noise complaint chance + dynamic title sync
+  if (next.buildingTheme === 'loft' && occupiedRoomsNow.length > 0 && rand.chance(0.12)) {
+    const noisyRm = rand.pick(occupiedRoomsNow);
+    for (const m of getRoomActiveMembers(next, noisyRm)) {
+      m.mood = clamp(safeNum(m.mood, 50) - 1, 0, 100);
+    }
+  }
+  if (next.buildingTheme === 'tycoon_mansion') {
+    next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2), next);
+  }
+  syncDynamicTitles(next);
 
   // 4. Monthly Rent Collection (every 4 weeks) + Progressive Upkeep + Early Move-Out
   let monthlyReport = null;
