@@ -25,6 +25,7 @@ import {
   buyFurniture,
   buyRoomUpgrade,
   buyFloorKeycard,
+  buyFloorElevator,
   evaluateBuildingChemistry,
   evaluateMoveRequest,
   executeRoomMove,
@@ -40,6 +41,7 @@ import {
   getF1AmenityTier,
   computeDormIdentity,
   pickContextualThaiName,
+  buildFamilyTrees,
   evictHousehold,
   getMilestonesStatus,
   claimMilestone,
@@ -133,7 +135,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.5.1');
+  assert.equal(GAME_VERSION, '0.2.6');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -2411,4 +2413,102 @@ test('v0.2.5.1: Zero-Emoji Discipline, Title Screen, Group-Chat Juristic Feed & 
   // Surname inheritance for children
   const childPick = pickContextualThaiName(s, 0.3, 0.4, { forcedTone: 'everyday', inheritSurname: 'วงศ์ไพศาล' });
   assert.ok(childPick.name.endsWith(' วงศ์ไพศาล'), 'Child name must inherit parent surname');
+});
+
+test('v0.2.6: Elevator network (hasElevator + Re-bake + route/mood/outage), v0.2.5.1 save migration, Family Tree, funny name cap & Zero-Emoji', () => {
+  // 1. Zero-Emoji scan across all v0.2.6 files including audio-sfx.js & save.js
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u23E9-\u23FA\u25B6\u2605]/u;
+  const filesToScan = [
+    'index.html',
+    'src/ui.js',
+    'src/ui-icons.js',
+    'src/audio-sfx.js',
+    'src/save.js',
+    'src/engine.js',
+    'src/theme/dorm-scenes.js',
+    'data/whatsNew.json',
+  ];
+  for (const rel of filesToScan) {
+    const content = readFileSync(resolve(rootDir, rel), 'utf8');
+    const match = content.match(emojiRe);
+    assert.equal(match, null, `Zero-Emoji Violation in ${rel}: found "${match?.[0]}"`);
+  }
+
+  // 2. buyFloorElevator + computeStructureKey Re-bake + elevator_ride route
+  let s = createInitialState(2601);
+  s.cash = 100000;
+  s = buildStairs(s, 2).state;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  const keyBefore = computeStructureKey(s, null);
+  const elRes = buyFloorElevator(s, 3);
+  assert.equal(elRes.ok, true);
+  assert.equal(elRes.state.floors.find((f) => f.floor === 3).hasElevator, true);
+  assert.equal(buyFloorElevator(elRes.state, 3).error, 'ALREADY_INSTALLED');
+  assert.equal(buyFloorElevator(elRes.state, 1).error, 'INVALID_FLOOR');
+  const keyAfter = computeStructureKey(elRes.state, null);
+  assert.notEqual(keyAfter, keyBefore, 'Installing floor elevator must change computeStructureKey to trigger Baked Canvas Re-bake');
+
+  // Elevator route emits fast elevator_ride segment on F3 -> F2
+  const fromF3 = { x: slotLeftX(1) + 40, y: floorTopY(elRes.state, 3) + DIM.floor - 10, floor: 3, zone: 'room' };
+  const toStreet = computeStreetStandingPosition(elRes.state, 'p_elev', 0, 1);
+  const elevRoute = computeStairGlideRoute(elRes.state, fromF3, { x: toStreet.x, y: toStreet.y, floor: 0, zone: 'street' });
+  assert.ok(elevRoute.some((wp) => wp.kind === 'elevator_ride' && wp.speedMul > 2), 'Route from elevator floor must use fast elevator_ride');
+
+  // Outage mitigation with elevator
+  let sOut = elRes.state;
+  const rm3 = buildRoom(sOut, 3, 0, 1); sOut = rm3.state;
+  const acc3 = acceptApplicant(sOut, sOut.applicants[0].id, rm3.roomId); sOut = acc3.state;
+  sOut.persons[acc3.personId].mood = 80;
+  sOut.pageRisk = 20;
+  sOut.pendingEvent = {
+    type: 'building_event',
+    eventId: 'soi_outage',
+    title: 'ไฟดับ/น้ำไม่ไหลทั้งซอย!',
+    text: 'ทดสอบ',
+    choices: [{ label: 'รอซ่อม', cash: 0, mood: -10, pageRisk: 10 }],
+  };
+  const outRes = resolveBuildingEvent(sOut, 0);
+  assert.equal(outRes.ok, true);
+  assert.equal(outRes.state.persons[acc3.personId].mood, 74, 'Elevator must mitigate outage mood loss by 40% (-10 -> -6)');
+  assert.equal(outRes.state.pageRisk, 26, 'Elevator must mitigate outage pageRisk gain by 40% (+10 -> +6)');
+
+  // 3. Old v0.2.5.1 save migration -> zero NaN, hasElevator defaults cleanly
+  const v0251Save = {
+    v: 1,
+    gameVersion: '0.2.5.1',
+    week: 18,
+    cash: 32000,
+    floors: [
+      { floor: 1, kind: 'hub', hasStairs: true, slots: 5, amenities: ['coin_laundry', null, null, null, null] },
+      { floor: 2, kind: 'residential', hasStairs: true, slots: 5 },
+    ],
+    rooms: { rm_1: { id: 'rm_1', floor: 2, slot: 0, width: 1, level: 1 } },
+  };
+  const migrated = normalizeState(v0251Save);
+  assert.equal(hasAnyNaN(migrated), false);
+  assert.equal(migrated.floors[0].hasElevator, false);
+  assert.equal(migrated.floors[1].hasElevator, false);
+
+  // 4. Family Tree builder (multi-generation lineage: parents -> child -> grandchild)
+  const sFam = createInitialState(2602);
+  sFam.persons = {
+    p_dad: { id: 'p_dad', name: 'ต้น สุขใจ', age: 62, status: 'passed', partnerId: 'p_mom', parentIds: [] },
+    p_mom: { id: 'p_mom', name: 'มิ้นท์ สุขใจ', age: 60, status: 'active', partnerId: 'p_dad', parentIds: [], householdId: 'hh_1' },
+    p_kid: { id: 'p_kid', name: 'เก่ง สุขใจ', age: 28, status: 'active', partnerId: 'p_wife', parentIds: ['p_dad', 'p_mom'], householdId: 'hh_2' },
+    p_wife: { id: 'p_wife', name: 'ฝ้าย ใจดี', age: 27, status: 'active', partnerId: 'p_kid', parentIds: [], householdId: 'hh_2' },
+    p_grand: { id: 'p_grand', name: 'ออม สุขใจ', age: 4, status: 'active', partnerId: null, parentIds: ['p_kid', 'p_wife'], householdId: 'hh_2' },
+  };
+  const fam = buildFamilyTrees(sFam);
+  assert.equal(fam.trees.length, 1);
+  assert.equal(fam.trees[0].generationCount, 3, 'Must group into 3 generations (parents -> child+partner -> grandchild)');
+  assert.equal(fam.trees[0].size, 5);
+  assert.equal(fam.trees[0].surname, 'สุขใจ');
+
+  // 5. Funny name length cap <= 18 chars across seeds
+  const sName = createInitialState(2603);
+  for (let i = 0; i < 40; i += 1) {
+    const pick = pickContextualThaiName(sName, (i * 0.073) % 1, (i * 0.137) % 1, { forcedTone: 'funny' });
+    assert.ok(pick.name.length <= 18, `Funny name "${pick.name}" exceeded 18-char cap (${pick.name.length})`);
+  }
 });

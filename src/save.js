@@ -122,7 +122,7 @@ export function normalizeState(raw) {
       ? raw.annualAwards.filter((a) => a && typeof a === 'object').slice(0, 20).map((a) => ({
         year: Math.max(1, Math.floor(safeNum(a.year, 1))),
         id: String(a.id || 'people_choice'),
-        icon: String(a.icon || '🏆'),
+        icon: String(a.icon || 'trophy'),
         title: String(a.title || 'หอขวัญใจชาวซอย'),
         summary: String(a.summary || ''),
         bonus: Math.max(0, Math.round(safeNum(a.bonus, 2000))),
@@ -157,7 +157,7 @@ export function normalizeState(raw) {
         floor: floorNum,
         kind,
         hasStairs: floorNum === 1 ? true : Boolean(f?.hasStairs),
-        hasElevator: Boolean(f?.hasElevator),
+        hasElevator: floorNum === 1 ? false : Boolean(f?.hasElevator),
         hasKeycard: floorNum === 1 ? false : Boolean(f?.hasKeycard),
         slots: detectedWidth,
       };

@@ -352,6 +352,9 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
   }
   fx.appendChild(buntG);
 
+  // 5. Live SVG Juice & Room Highlight container (never invalidates Baked Canvas @2x)
+  fx.appendChild(el('g', { id: 'fx-juice-layer', 'pointer-events': 'none' }));
+
   return fx;
 }
 
@@ -726,6 +729,69 @@ export function drawStairHandrailL5(parent, sx, fy, floorH) {
     opacity: 0.85,
   }));
   parent.appendChild(railG);
+}
+
+/**
+ * L2-L3 Bakeable Upgrade: Lineless Papercraft Elevator Shaft & Sliding Doors on F2..Fn
+ * Drawn inside stairwell core left side with floor status indicator light (zero black stroke, zero <filter>).
+ */
+export function drawFloorElevatorL2(parent, sx, fy, coreW, floorH, floorNum) {
+  const shaftH = floorH - 8;
+  const ex = sx + 6;
+  const ey = fy + 28;
+  const ew = 28;
+  const eh = Math.max(46, shaftH - 28);
+  const eg = el('g', {
+    class: 'l2-floor-elevator',
+    'data-upgrade': 'floor_elevator',
+    'data-floor': floorNum,
+  });
+
+  // Recessed outer elevator frame (warm deep navy papercut)
+  eg.appendChild(paperShape(RR(ex - 2, ey - 10, ew + 4, eh + 10, 3), P.navyDeep, {
+    shadow: 2,
+    rim: true,
+    rimColor: P.rimFrame,
+    rimOpacity: 0.7,
+  }));
+
+  // Floor indicator transom above doors + glowing status LED
+  eg.appendChild(el('rect', {
+    x: ex + 2,
+    y: ey - 7,
+    width: ew - 4,
+    height: 6,
+    rx: 1.5,
+    fill: '#14233C',
+  }));
+  eg.appendChild(circle(ex + 7, ey - 4, 1.7, '#3EF08B'));
+  eg.appendChild(el('rect', {
+    x: ex + 11,
+    y: ey - 5.2,
+    width: 11,
+    height: 2.4,
+    rx: 1,
+    fill: '#F2C14E',
+    opacity: 0.92,
+  }));
+
+  // Metallic cut-paper double sliding doors (left & right leaf)
+  const leafW = (ew - 3) / 2;
+  eg.appendChild(paperShape(RR(ex + 1, ey + 1, leafW, eh - 2, 1.2), '#A8BCC8', { shadow: 0, rim: true, rimColor: '#DCE8EF', rimOpacity: 0.7 }));
+  eg.appendChild(paperShape(RR(ex + 2 + leafW, ey + 1, leafW, eh - 2, 1.2), '#9AB0BE', { shadow: 0, rim: true, rimColor: '#D4E2EA', rimOpacity: 0.6 }));
+
+  // Subtle metallic highlight sheen & center seam (no black outline)
+  eg.appendChild(el('rect', { x: ex + 3, y: ey + 6, width: 3.5, height: eh - 14, rx: 1, fill: '#E8F2F7', opacity: 0.45 }));
+  eg.appendChild(el('rect', { x: ex + 1 + leafW, y: ey + 1, width: 1.2, height: eh - 2, fill: '#4A6378', opacity: 0.7 }));
+
+  // Wall call-button panel right next to elevator frame
+  const bx = ex + ew + 3.5;
+  const by = ey + Math.round(eh * 0.46);
+  eg.appendChild(paperShape(RR(bx, by, 5, 11, 1.4), P.creamCore, { shadow: 1, rim: false }));
+  eg.appendChild(circle(bx + 2.5, by + 3.6, 1.2, '#3EF08B'));
+  eg.appendChild(circle(bx + 2.5, by + 7.6, 1.2, P.coral));
+
+  parent.appendChild(eg);
 }
 
 /**

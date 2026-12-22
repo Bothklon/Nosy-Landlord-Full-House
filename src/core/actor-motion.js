@@ -120,6 +120,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     if (dom.flip && !a.hidden) {
       const isWalking = a.waypoints.length > 0
         && a.waypoints[0].kind !== 'corridor_warp'
+        && a.waypoints[0].kind !== 'elevator_ride'
         && a.waypoints[0].kind !== 'wait'
         && a.waypoints[0].kind !== 'hide_off_map'
         && !a.corridorPhase;
@@ -539,7 +540,8 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
 
       // Active route waypoints
       if (a.waypoints.length > 0) {
-        let remaining = baseSpeed * speedScale * (a.speedMul || 1) * dtSec;
+        const wpBoost = Number.isFinite(a.waypoints[0]?.speedMul) ? a.waypoints[0].speedMul : 1;
+        let remaining = baseSpeed * speedScale * (a.speedMul || 1) * wpBoost * dtSec;
         let stepped = false;
 
         while (remaining > 0 && a.waypoints.length > 0) {

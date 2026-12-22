@@ -186,6 +186,29 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M16.5 8.5 C18.2 10.2 18.2 13.8 16.5 15.5 M19 6.5 C21.6 9.4 21.6 14.6 19 17.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round' })
     );
   },
+  elevator: (g) => {
+    g.append(
+      sEl('rect', { x: 4, y: 3.5, width: 16, height: 17, rx: 2, fill: '#1D3C52', stroke: '#14233C', 'stroke-width': 1.4 }),
+      sEl('rect', { x: 6.5, y: 7, width: 5, height: 11.5, rx: 0.8, fill: '#B8CAD6' }),
+      sEl('rect', { x: 12.5, y: 7, width: 5, height: 11.5, rx: 0.8, fill: '#A2B8C6' }),
+      sEl('circle', { cx: 12, cy: 5.2, r: 1.2, fill: '#3EF08B' })
+    );
+  },
+  tree: (g) => {
+    g.append(
+      sEl('circle', { cx: 12, cy: 5.5, r: 2.5, fill: '#2A727E' }),
+      sEl('circle', { cx: 6.5, cy: 17.5, r: 2.5, fill: '#D95C66' }),
+      sEl('circle', { cx: 17.5, cy: 17.5, r: 2.5, fill: '#E2A93B' }),
+      sEl('path', { d: 'M12 8 V12.5 M6.5 15 V12.5 H17.5 V15', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+    );
+  },
+  coin: (g) => {
+    g.append(
+      sEl('circle', { cx: 12, cy: 12, r: 8.5, fill: '#F2C14E', stroke: '#9B6E14', 'stroke-width': 1.5 }),
+      sEl('circle', { cx: 12, cy: 12, r: 5.5, fill: 'none', stroke: '#FFF8DF', 'stroke-width': 1.2 }),
+      sEl('path', { d: 'M12 7.5 V16.5 M9.5 10 H14.2 M9.5 14 H14.2', stroke: '#9B6E14', 'stroke-width': 1.5, 'stroke-linecap': 'round' })
+    );
+  },
 };
 
 export function createUiIcon(name, size = 16, extraClass = '') {

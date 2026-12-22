@@ -45,7 +45,7 @@ function getRoomClueText(state, roomObj) {
 
 export function computeStructureKey(state, tutorialTarget) {
   const floorSig = (state.floors || [])
-    .map((f) => `${f.floor}:${f.slots || 0}:${f.hasStairs ? 1 : 0}:${f.hasKeycard ? 1 : 0}:${(f.amenities || []).join(',')}:${(f.amenityLevels || []).join(',')}`)
+    .map((f) => `${f.floor}:${f.slots || 0}:${f.hasStairs ? 1 : 0}:${f.hasElevator ? 1 : 0}:${f.hasKeycard ? 1 : 0}:${(f.amenities || []).join(',')}:${(f.amenityLevels || []).join(',')}`)
     .join('|');
   const roomSig = Object.values(state.rooms || {})
     .map((r) => {

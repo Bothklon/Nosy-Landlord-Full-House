@@ -19,6 +19,7 @@ import {
   buyFurniture,
   buyRoomUpgrade,
   buyFloorKeycard,
+  buyFloorElevator,
   inspectRoom,
   decideShadyResident,
   cancelShadyDeal,
@@ -63,11 +64,14 @@ import {
   DIM,
   getWorldBounds,
   getOutputAnchor,
+  floorTopY,
+  getStairwellCenterX,
   clampCamera,
   zoomAroundPoint,
   createDormMotionAdapter,
   ensureShadowboxDefs,
 } from './art.js';
+import { createAudioSfx } from './audio-sfx.js';
 import { createActorMotion } from './core/actor-motion.js';
 import { createLayerBaker } from './core/layer-baker.js';
 import { createRedrawController } from './redraw.js';
@@ -78,6 +82,8 @@ import {
   renderDock,
   renderStageBubbles,
   spawnFloatBadge,
+  spawnSceneJuiceFx,
+  highlightRoomInWorld,
   renderTutorialCard,
   renderTitleScreen,
   renderSheet,
@@ -100,6 +106,7 @@ const appEl = document.getElementById('app');
 let state = null;
 const timeCtrl = createTimeController({ speed: 1 });
 const visRng = createVisualRng(Date.now());
+const audioSfx = createAudioSfx({ muted: false });
 ensureShadowboxDefs(sceneEl);
 const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
 const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), { visRng });
@@ -108,6 +115,15 @@ if (typeof window !== 'undefined') {
   window.__nlfhBake = Object.freeze({
     getStats: () => layerBaker.getStats(),
     waitForBake: () => redrawCtrl.waitForBake(),
+  });
+  window.__nlfhAudio = Object.freeze({
+    isMuted: () => audioSfx.isMuted(),
+    setMuted: (m) => audioSfx.setMuted(m),
+    play: (name, opts) => audioSfx.play(name, opts),
+  });
+  window.__nlfhJuice = Object.freeze({
+    spawn: (opts) => spawnSceneJuiceFx(worldEl, opts),
+    highlightRoom: (roomId, dur) => state && highlightRoomInWorld(worldEl, state, roomId, dur),
   });
   window.__nlfhMotion = Object.freeze({
     getAll: () => actorMotion.getAllActorSnapshots(),
@@ -307,12 +323,21 @@ function handleAction(target) {
     return;
   }
   if (act === 'toggleSound') {
+    audioSfx.unlock();
     uiState.soundMuted = !uiState.soundMuted;
+    audioSfx.setMuted(uiState.soundMuted);
     const meta = loadMeta();
     meta.soundMuted = uiState.soundMuted;
     saveMeta(meta);
+    if (!uiState.soundMuted) audioSfx.play('coin', { force: true });
     showToast(uiState.soundMuted ? 'ปิดเสียงเอฟเฟกต์แล้ว' : 'เปิดเสียงเอฟเฟกต์แล้ว');
     renderAll();
+    return;
+  }
+  if (act === 'testSound') {
+    audioSfx.unlock();
+    audioSfx.play('build', { force: true });
+    showToast('ทดสอบเสียงหอพักเรียบร้อย');
     return;
   }
   if (act === 'closeModal') {
@@ -413,7 +438,23 @@ function handleAction(target) {
   if (act === 'confirmBuyKeycard') {
     const res = buyFloorKeycard(state, Number(target.dataset.floor));
     if (!res.ok) return showToast(res.error === 'INSUFFICIENT_CASH' ? 'เงินหอไม่พอติดคีย์การ์ด' : 'ชั้นนี้ติดคีย์การ์ดแล้ว');
+    audioSfx.play('build', { force: true });
     commit(res.state, `ติดตั้งคีย์การ์ดชั้น ${target.dataset.floor} เรียบร้อย!`);
+    return;
+  }
+  if (act === 'confirmBuyElevator') {
+    const floorNum = Number(target.dataset.floor);
+    const res = buyFloorElevator(state, floorNum);
+    if (!res.ok) return showToast(res.error === 'INSUFFICIENT_CASH' ? 'เงินหอไม่พอติดตั้งลิฟต์' : 'ชั้นนี้ติดตั้งลิฟต์แล้ว');
+    audioSfx.play('build', { force: true });
+    commit(res.state, `ติดตั้งลิฟต์เชื่อมชั้น F${floorNum} เรียบร้อย!`);
+    spawnSceneJuiceFx(worldEl, {
+      x: getStairwellCenterX(),
+      y: floorTopY(res.state, floorNum) + 28,
+      text: `ลิฟต์ F${floorNum}`,
+      icon: 'elevator',
+      kind: 'build',
+    });
     return;
   }
   if (act === 'openInterview') {
@@ -508,8 +549,31 @@ function handleAction(target) {
     return;
   }
   if (act === 'openRoom') {
+    const fromModal = Boolean(uiState.modal && uiState.modal.kind !== 'room');
     const nextTab = target.dataset.tab || (uiState.modal?.kind === 'room' && uiState.modal.roomId === target.dataset.roomId ? uiState.modal.tab : 'occupants');
     uiState.modal = { kind: 'room', roomId: target.dataset.roomId, tab: nextTab || 'occupants' };
+    if (fromModal && target.dataset.roomId) {
+      highlightRoomInWorld(worldEl, state, target.dataset.roomId, 2600);
+    }
+    renderAll();
+    return;
+  }
+  if (act === 'jumpToRoom') {
+    const roomId = target.dataset.roomId;
+    if (roomId && state.rooms?.[roomId]) {
+      uiState.modal = { kind: 'room', roomId, tab: 'occupants' };
+      highlightRoomInWorld(worldEl, state, roomId, 2600);
+      renderAll();
+    }
+    return;
+  }
+  if (act === 'switchAlumniTab') {
+    uiState.modal = { kind: 'alumni', tab: target.dataset.tab || 'registry' };
+    renderAll();
+    return;
+  }
+  if (act === 'inspectFamilyMember') {
+    uiState.modal = { kind: 'alumni', tab: 'family', selectedPersonId: target.dataset.personId || null };
     renderAll();
     return;
   }
@@ -643,6 +707,8 @@ function handleAction(target) {
   if (act === 'inspectRoom') {
     const res = inspectRoom(state, target.dataset.roomId);
     if (!res.ok) return showToast('สัปดาห์นี้เคาะตรวจห้องนี้ไปแล้ว');
+    audioSfx.play('knock', { force: true });
+    if (target.dataset.roomId) highlightRoomInWorld(worldEl, res.state, target.dataset.roomId, 2200);
     commit(res.state, res.found ? 'จับโป๊ะได้แล้ว! เลือกจัดการในหน้าห้องได้เลย' : 'เคาะตรวจแล้ว ยังไม่พบหลักฐานผิดปกติ');
     return;
   }
@@ -753,11 +819,16 @@ function handleAction(target) {
   }
 }
 
-// Delegated click handler (suppress accidental click right after a drag)
+// Delegated click handler (unlock Web Audio on first user gesture, play light tap SFX)
 document.addEventListener('click', (e) => {
+  audioSfx.unlock();
   if (performance.now() < suppressClickUntil && e.target.closest('#stage')) return;
   const target = e.target.closest('[data-act]');
   if (!target) return;
+  const actName = target.dataset.act;
+  if (!['toggleSound', 'testSound', 'inspectRoom', 'confirmBuyElevator', 'confirmBuyKeycard'].includes(actName)) {
+    audioSfx.play('tap');
+  }
   handleAction(target);
 });
 
@@ -896,32 +967,42 @@ function loop(ts) {
     }
 
     if (ticks > 0) {
+      const prevUnread = (Array.isArray(state.chats) ? state.chats : []).filter((m) => !m.read).length;
       const res = tickWeek(state);
       state = res.state;
       saveLocal(state);
+      const nextUnread = (Array.isArray(state.chats) ? state.chats : []).filter((m) => !m.read).length;
+      if (nextUnread > prevUnread) {
+        audioSfx.play('chat', { speed: snap.speed });
+      }
+      if (res.report.pendingEvent && ['police_raid', 'page_expose'].includes(res.report.pendingEvent.type)) {
+        audioSfx.play('alert', { speed: snap.speed, force: true });
+      }
       if (Array.isArray(res.report.lifeNotices) && res.report.lifeNotices.length > 0) {
         uiState.lifeQueue.push(...res.report.lifeNotices);
         if (!uiState.lifeNotice) uiState.lifeNotice = uiState.lifeQueue.shift();
       }
       if (res.report.monthlyReport) {
         uiState.monthlyReport = res.report.monthlyReport;
+        audioSfx.play('coin', { speed: snap.speed });
       }
       const outEntries = Object.entries(res.report.roomOutputs || {});
       if (outEntries.length > 0) {
-        const stageRect = stageEl.getBoundingClientRect();
+        audioSfx.play('coin', { speed: snap.speed });
         outEntries.forEach(([key, out], idx) => {
           const anchor = getOutputAnchor(state, key);
-          let sx = null;
-          let sy = null;
-          if (anchor && stageRect.width > 0 && stageRect.height > 0) {
-            sx = Math.max(42, Math.min(stageRect.width - 42, cam.x + anchor.x * cam.k));
-            sy = Math.max(24, Math.min(stageRect.height - 28, cam.y + anchor.y * cam.k));
+          if (anchor) {
+            const jKind = out.kind === 'dirty' ? 'bribe' : (out.kind === 'warn' ? 'warn' : 'money');
+            const jIcon = out.kind === 'warn' ? 'warn' : 'coin';
+            spawnSceneJuiceFx(worldEl, {
+              x: anchor.x,
+              y: anchor.y,
+              text: out.label,
+              icon: jIcon,
+              kind: jKind,
+              delayMs: idx * 140,
+            });
           }
-          spawnFloatBadge(floatsEl, out.label, out.kind, {
-            x: sx,
-            y: sy,
-            delayMs: idx * 140,
-          });
         });
       }
       renderAll();
@@ -959,6 +1040,7 @@ async function boot() {
 
   const meta = loadMeta();
   uiState.soundMuted = Boolean(meta.soundMuted);
+  audioSfx.setMuted(uiState.soundMuted);
   if (meta.lastSeenVersion && meta.lastSeenVersion !== GAME_VERSION) {
     uiState.showTitle = true;
   }

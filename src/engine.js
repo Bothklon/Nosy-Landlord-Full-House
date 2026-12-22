@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.5.1';
+export const GAME_VERSION = '0.2.6';
 export const SAVE_VERSION = 1;
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
@@ -894,6 +894,28 @@ export function buyFloorKeycard(state, floorNum) {
 }
 
 /**
+ * Buy permanent floor elevator (6,500) on F2+: faster floor travel, softens heavy_footsteps,
+ * boosts senior & high-floor mood, and mitigates soi_outage penalties.
+ */
+export function buyFloorElevator(state, floorNum) {
+  const next = cloneState(state);
+  const fl = getFloorObj(next, floorNum);
+  if (!fl || fl.kind !== 'residential' || fl.floor < 2) return { ok: false, error: 'INVALID_FLOOR', state };
+  if (fl.hasElevator) return { ok: false, error: 'ALREADY_INSTALLED', state };
+
+  const catalogList = activeData.catalog.FLOOR_UPGRADES || DEFAULT_DATA.catalog.FLOOR_UPGRADES;
+  const item = catalogList.find((u) => u.id === 'floor_elevator') || { id: 'floor_elevator', name: 'ลิฟต์เชื่อมชั้น', cost: 6500 };
+
+  const pay = spendCash(next, item.cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+
+  fl.hasElevator = true;
+  pushLog(next, `ติดตั้ง ${item.name} ชั้น ${floorNum} แล้ว (เดินข้ามชั้นไวขึ้น · อารมณ์ชั้นสูงดีขึ้น)`, 'build');
+  checkAndCompleteQuests(next);
+  return { ok: true, state: next, item };
+}
+
+/**
  * Player action: Knock & inspect room (1x per week per room) to uncover hidden traits/secrets.
  */
 export function inspectRoom(state, roomId) {
@@ -1140,14 +1162,27 @@ export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null,
     return { name: `${firstList[fStart]} ${cleanSur}`, tone: poolKey || 'everyday', first: firstList[fStart], last: cleanSur };
   }
 
+  const maxFunnyLen = 18;
+  const withinCap = (cand) => (poolKey !== 'funny' || cand.length <= maxFunnyLen);
+
   const maxTries = Math.min(firstList.length * lastList.length, 48);
   for (let t = 0; t < maxTries; t += 1) {
     const f = firstList[(fStart + t) % firstList.length];
     const l = lastList[(lStart + Math.floor(t / 2)) % lastList.length];
     const candidate = `${f} ${l}`;
-    if (!used.has(candidate)) {
+    if (!used.has(candidate) && withinCap(candidate)) {
       return { name: candidate, tone: poolKey || 'everyday', first: f, last: l };
     }
+  }
+  if (poolKey === 'funny') {
+    const shortFirst = [...firstList].sort((a, b) => a.length - b.length)[0];
+    const shortLast = [...lastList].sort((a, b) => a.length - b.length)[0];
+    return {
+      name: `${shortFirst} ${shortLast}`,
+      tone: 'funny',
+      first: shortFirst,
+      last: shortLast,
+    };
   }
   return {
     name: `${firstList[fStart]} ${lastList[lStart]}`,
@@ -2446,18 +2481,21 @@ export function evaluateBuildingChemistry(state) {
         }
       }
 
-      // 6. heavy_footsteps (Up-Down: >=3 people OR child OR noisy above quiet) — 100% blocked by sound_floor on top OR bottom
+      // 6. heavy_footsteps (Up-Down: >=3 people OR child OR noisy above quiet) — 100% blocked by sound_floor on top OR bottom; softened 50% by floor elevator
       const checkFootsteps = (top, topMem, bot, botMem) => {
         if (!isVerticalPair(top, bot)) return;
         if (top.upgrades?.sound_floor || bot.upgrades?.sound_floor) return;
         const heavyTop = topMem.length >= 3 || roomHasChild(topMem) || roomHasTrait(topMem, 'noisy');
         if (heavyTop && roomHasTrait(botMem, 'quiet')) {
+          const elevDamp = getFloorObj(state, top.floor)?.hasElevator ? 0.5 : 1;
           discoveredSet.add('heavy_footsteps');
           activeEffects.push({ id: 'heavy_footsteps', rooms: [bot.id, top.id] });
-          ensureMod(bot.id).moodDelta -= 3;
-          ensureMod(bot.id).pageRiskDelta += 0.4 * sealFactor(top);
+          ensureMod(bot.id).moodDelta -= 3 * elevDamp;
+          ensureMod(bot.id).pageRiskDelta += 0.4 * sealFactor(top) * elevDamp;
           const rev = roomHasTrait(topMem, 'noisy') ? ['noisy'] : [];
-          complaints.push({ chemId: 'heavy_footsteps', reporterRoomId: bot.id, sourceRoomId: top.id, revealTraits: rev });
+          if (elevDamp === 1 || roomHasTrait(topMem, 'noisy')) {
+            complaints.push({ chemId: 'heavy_footsteps', reporterRoomId: bot.id, sourceRoomId: top.id, revealTraits: rev });
+          }
         }
       };
       checkFootsteps(a, memA, b, memB);
@@ -2991,13 +3029,18 @@ export function resolveBuildingEvent(state, choiceIndex) {
   } else if (safeNum(choice.cash, 0) > 0) {
     next.cash = Math.round(next.cash + choice.cash);
   }
+  const hasAnyElevator = (next.floors || []).some((f) => f.hasElevator);
+  const outageMitigation = (ev.eventId === 'soi_outage' && hasAnyElevator) ? 0.6 : 1;
+
   if (safeNum(choice.mood, 0) !== 0) {
+    const adjMood = choice.mood < 0 ? Math.round(choice.mood * outageMitigation) : choice.mood;
     for (const p of Object.values(next.persons || {})) {
-      if (p.status === 'active') p.mood = clamp(p.mood + choice.mood, 0, 100);
+      if (p.status === 'active') p.mood = clamp(p.mood + adjMood, 0, 100);
     }
   }
   if (safeNum(choice.pageRisk, 0) !== 0) {
-    next.pageRisk = clamp(next.pageRisk + choice.pageRisk, 0, 100);
+    const adjRisk = choice.pageRisk > 0 ? Math.round(choice.pageRisk * outageMitigation) : choice.pageRisk;
+    next.pageRisk = clamp(next.pageRisk + adjRisk, 0, 100);
   }
   if (choice.bonusApplicant) {
     const hrRng = createHrRng(next.hrRngState);
@@ -3435,11 +3478,15 @@ export function tickWeek(state) {
     let moodDelta = f1Mood > 0 ? 1 : 0;
 
     if (room) {
-      // Seasonal room effects: summer heat without cooling, cool mood boost, room.legacy aura
+      // Seasonal room effects: summer heat without cooling, cool mood boost, room.legacy aura, floor elevator comfort
       if (season.id === 'summer' && !room.furniture?.cooling) moodDelta -= 1.5;
       if (season.id === 'cool') moodDelta += 1.5;
       if (room.legacy === 'blessed') moodDelta += 1;
       if (room.legacy === 'haunted') moodDelta -= 2;
+      if (getFloorObj(next, room.floor)?.hasElevator) {
+        if (room.floor >= 3) moodDelta += 1;
+        if (p.age >= 55) moodDelta += 1.2;
+      }
 
       if (room.furniture?.security === 'sec_cctv' && p.secretTrait && !p.hiddenRevealed) {
         p.hiddenRevealed = true;
@@ -3953,4 +4000,192 @@ export function tickWeek(state) {
       pendingEvent: next.pendingEvent,
     },
   };
+}
+
+/**
+ * Builds structured multi-generation family trees from state.persons + state.alumni
+ * for the Dorm Book "ผังตระกูล" view (Zero-Emoji, decoupled from room IDs).
+ */
+export function buildFamilyTrees(state) {
+  const persons = state?.persons || {};
+  const rooms = state?.rooms || {};
+  const alumniByPerson = new Map();
+  for (const al of state?.alumni || []) {
+    if (al?.personId && !alumniByPerson.has(al.personId)) {
+      alumniByPerson.set(al.personId, al);
+    }
+  }
+
+  const roomByHh = new Map();
+  for (const r of Object.values(rooms)) {
+    if (r?.householdId) roomByHh.set(r.householdId, r);
+  }
+
+  const allIds = Object.keys(persons);
+  if (allIds.length === 0) return { trees: [], totalLinked: 0 };
+
+  // Build undirected adjacency graph for family components (partnerId + parentIds)
+  const adj = new Map();
+  const childrenMap = new Map();
+  const ensureAdj = (id) => {
+    if (!adj.has(id)) adj.set(id, new Set());
+    return adj.get(id);
+  };
+  for (const pid of allIds) {
+    ensureAdj(pid);
+    const p = persons[pid];
+    if (!p) continue;
+    if (p.partnerId && persons[p.partnerId]) {
+      ensureAdj(pid).add(p.partnerId);
+      ensureAdj(p.partnerId).add(pid);
+    }
+    for (const parId of p.parentIds || []) {
+      if (!persons[parId]) continue;
+      ensureAdj(pid).add(parId);
+      ensureAdj(parId).add(pid);
+      if (!childrenMap.has(parId)) childrenMap.set(parId, new Set());
+      childrenMap.get(parId).add(pid);
+    }
+  }
+
+  const visited = new Set();
+  const trees = [];
+
+  for (const seedId of allIds) {
+    if (visited.has(seedId)) continue;
+    const comp = [];
+    const queue = [seedId];
+    visited.add(seedId);
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      comp.push(cur);
+      for (const nb of adj.get(cur) || []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          queue.push(nb);
+        }
+      }
+    }
+
+    // Only include components with at least 2 connected people (couples or parent-child)
+    if (comp.length < 2) continue;
+    const compSet = new Set(comp);
+
+    // Assign generation indices: founders with no parents in comp = 0, children = max(parentGen) + 1
+    const genMap = new Map();
+    const roots = comp.filter((id) => {
+      const pars = (persons[id]?.parentIds || []).filter((x) => compSet.has(x));
+      return pars.length === 0;
+    });
+    for (const rId of roots) genMap.set(rId, 0);
+
+    let changed = true;
+    let guard = 0;
+    while (changed && guard < 16) {
+      changed = false;
+      guard += 1;
+      for (const id of comp) {
+        const p = persons[id];
+        const pars = (p?.parentIds || []).filter((x) => compSet.has(x));
+        if (pars.length > 0) {
+          const maxPar = pars.reduce((m, pid) => Math.max(m, genMap.has(pid) ? genMap.get(pid) : 0), 0);
+          const nextGen = maxPar + 1;
+          if (genMap.get(id) !== nextGen) {
+            genMap.set(id, nextGen);
+            changed = true;
+          }
+        } else if (!genMap.has(id)) {
+          genMap.set(id, 0);
+          changed = true;
+        }
+        // Align partner to the same generation when one has parents and the other married in
+        if (p?.partnerId && compSet.has(p.partnerId)) {
+          const gA = genMap.get(id) ?? 0;
+          const gB = genMap.get(p.partnerId) ?? 0;
+          const aligned = Math.max(gA, gB);
+          if (genMap.get(id) !== aligned) {
+            genMap.set(id, aligned);
+            changed = true;
+          }
+          if (genMap.get(p.partnerId) !== aligned) {
+            genMap.set(p.partnerId, aligned);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    const statusLabelFor = (p, room, al) => {
+      if (p.status === 'active' && room) return `ห้อง F${room.floor} ช.${room.slot + 1}`;
+      if (p.status === 'waiting_room') return 'รอแยกห้อง';
+      if (p.status === 'passed' || al?.reason === 'passed') return 'ล่วงลับ';
+      if (p.status === 'moved_out' || al) return 'ย้ายออก';
+      return 'อยู่ในหอ';
+    };
+
+    const members = comp.map((id) => {
+      const p = persons[id];
+      const room = p.householdId ? roomByHh.get(p.householdId) || null : null;
+      const al = alumniByPerson.get(id) || null;
+      const childIds = Array.from(childrenMap.get(id) || []).filter((c) => compSet.has(c));
+      return {
+        id,
+        name: p.name || 'ลูกบ้าน',
+        age: Math.floor(safeNum(p.age, al?.ageAtExit ?? 20)),
+        status: p.status || (al?.reason === 'passed' ? 'passed' : 'moved_out'),
+        statusLabel: statusLabelFor(p, room, al),
+        roomId: room?.id || null,
+        floor: room?.floor || al?.lastFloor || null,
+        look: p.look || null,
+        partnerId: (p.partnerId && compSet.has(p.partnerId)) ? p.partnerId : null,
+        parentIds: (p.parentIds || []).filter((x) => compSet.has(x)),
+        childIds,
+        generation: genMap.get(id) ?? 0,
+        alumniSummary: al?.summary || null,
+      };
+    });
+
+    const maxGen = members.reduce((m, x) => Math.max(m, x.generation), 0);
+    const generations = [];
+    for (let g = 0; g <= maxGen; g += 1) {
+      const row = members
+        .filter((m) => m.generation === g)
+        .sort((a, b) => (a.id < b.id ? -1 : 1));
+      if (row.length > 0) generations.push(row);
+    }
+
+    // Extract edges (deduplicated partner links + parent->child links)
+    const edges = [];
+    const seenPartner = new Set();
+    for (const m of members) {
+      if (m.partnerId) {
+        const key = [m.id, m.partnerId].sort().join(':');
+        if (!seenPartner.has(key)) {
+          seenPartner.add(key);
+          edges.push({ type: 'partner', fromId: m.id, toId: m.partnerId });
+        }
+      }
+      if (m.parentIds.length > 0) {
+        edges.push({ type: 'child', fromIds: m.parentIds, toId: m.id });
+      }
+    }
+
+    const founder = generations[0]?.[0] || members[0];
+    const parts = String(founder?.name || '').trim().split(/\s+/);
+    const surname = parts.length > 1 ? parts[parts.length - 1] : (parts[0] || 'หอซอย 9');
+
+    trees.push({
+      id: `fam_${founder.id}`,
+      surname,
+      size: members.length,
+      generationCount: generations.length,
+      generations,
+      edges,
+      members,
+    });
+  }
+
+  trees.sort((a, b) => (b.generationCount - a.generationCount) || (b.size - a.size));
+  const totalLinked = trees.reduce((sum, t) => sum + t.size, 0);
+  return { trees, totalLinked };
 }

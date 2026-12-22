@@ -660,22 +660,24 @@ html[data-tutorial-pos="top"] #stage-bubbles {
 
 .dock-unread-badge {
   position: absolute;
-  top: -5px;
+  top: -6px;
   right: -4px;
-  min-width: 20px;
-  height: 20px;
+  min-width: 21px;
+  height: 21px;
   padding: 0 5px;
-  border-radius: 10px;
-  background: var(--brick);
-  color: #fff;
+  border-radius: 11px;
+  background: #D72638;
+  color: #FFFDF7;
   font-size: 12px;
   font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   line-height: 1;
-  border: 2px solid var(--navy);
+  border: 2px solid #FFFDF7;
+  box-shadow: 0 2px 0 rgba(20, 35, 60, 0.52);
   white-space: nowrap;
+  z-index: 2;
 }
 
 #dock button:active:not(:disabled) {
@@ -722,6 +724,158 @@ html[data-tutorial-pos="top"] #stage-bubbles {
 
 .svg-spotlight-ring {
   animation: svgSpotlightDash 1.1s linear infinite;
+}
+
+/* v0.2.6 Live SVG Juice Floats & Room Highlight inside #layer-live-fx (pauses on #stage.is-paused) */
+@keyframes svgJuiceRise {
+  0% { opacity: 0.95; transform: translateY(6px) scale(0.94); }
+  16% { opacity: 1; transform: translateY(-4px) scale(1.03); }
+  78% { opacity: 1; transform: translateY(-28px) scale(1); }
+  100% { opacity: 0; transform: translateY(-44px) scale(0.96); }
+}
+
+.svg-juice-anim {
+  animation: svgJuiceRise 1450ms ease-out both;
+}
+
+@keyframes roomHighlightPulse {
+  0%, 100% { stroke-dashoffset: 0; opacity: 0.95; }
+  50% { stroke-dashoffset: -15; opacity: 0.55; }
+}
+
+.svg-room-highlight {
+  animation: roomHighlightPulse 0.9s linear infinite;
+}
+
+#stage.is-paused .svg-juice-anim,
+#stage.is-paused .svg-room-highlight,
+#stage.is-paused .float-badge {
+  animation-play-state: paused !important;
+}
+
+/* Tactile press-bounce feedback (transform only, zero blur/backdrop-filter) */
+button {
+  transition: transform 110ms ease-out;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(2px) scale(0.98);
+}
+
+/* Applicant row overflow guard */
+.card-item .card-row > div:not(.bust-frame) {
+  min-width: 0;
+  flex: 1;
+}
+
+/* v0.2.6 Family Tree View inside ทะเบียนหอ */
+.family-tree-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.family-detail-card {
+  border-color: var(--sage);
+  background: #F4FBF9;
+}
+
+.family-branch-svg {
+  display: block;
+  width: 100%;
+  height: 24px;
+  overflow: visible;
+}
+
+.family-gen-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.family-gen-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.2px;
+}
+
+.family-gen-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.family-node-btn {
+  flex: 1 1 calc(50% - 6px);
+  min-width: 140px;
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 2px solid var(--navy-line);
+  background: var(--card);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  box-shadow: 0 2px 0 rgba(20, 35, 60, 0.2);
+}
+
+.family-node-btn.status-active {
+  border-color: var(--sage);
+}
+
+.family-node-btn.status-waiting {
+  border-color: var(--mustard);
+  background: #FFFBF0;
+}
+
+.family-node-btn.status-out {
+  border-color: #9DA9B6;
+  background: #F4F5F7;
+}
+
+.family-node-btn.status-passed {
+  border-color: #8A817C;
+  background: #F2EFEA;
+  opacity: 0.88;
+}
+
+.family-node-btn.selected {
+  border-color: var(--brick);
+  box-shadow: 0 0 0 2px rgba(217, 92, 102, 0.28), 0 2px 0 rgba(20, 35, 60, 0.25);
+}
+
+.bust-frame.bust-xs {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+}
+
+.family-node-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.family-node-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.family-node-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Bottom Sheet Dialog — Warm Cream reading surface framed in Shadowbox Navy + Coral */

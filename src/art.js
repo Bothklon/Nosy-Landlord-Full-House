@@ -25,6 +25,7 @@ import {
   buildShadowboxFacadeL5,
   buildStairwell,
   drawStairHandrailL5,
+  drawFloorElevatorL2,
   drawFloorKeycardL5,
   drawUnbuiltRoomSlot,
   drawVacantRoomScene,
@@ -98,6 +99,16 @@ export function slotLeftX(slotIndex) {
 
 export function getStairwellCenterX() {
   return DIM.padX + DIM.stairW / 2;
+}
+
+export function getRoomWorldRect(state, roomId) {
+  const room = state?.rooms?.[roomId];
+  if (!room) return null;
+  const rx = slotLeftX(room.slot);
+  const ry = floorTopY(state, room.floor);
+  const rw = (room.width || 1) * DIM.slotW;
+  const rh = DIM.floorH - 8;
+  return { x: rx, y: ry, w: rw, h: rh, cx: rx + rw / 2, cy: ry + rh / 2 };
 }
 
 export function getOutputAnchor(state, outputKey) {
@@ -402,18 +413,45 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
   }
 
   const targetBuildingFloor = toFloor === 0 ? 1 : toFloor;
+  const elevX = DIM.padX + 20;
+  const floorHasElevator = (fNum) => Boolean((state.floors || []).find((fl) => fl.floor === fNum)?.hasElevator);
+
   if (curFloor > targetBuildingFloor) {
     while (curFloor > targetBuildingFloor) {
-      push(stairRightX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
       const nextFloor = curFloor - 1;
-      push(stairLeftX, floorBaseY(state, nextFloor), 'stair_diag', nextFloor, 'stairwell');
+      if (floorHasElevator(curFloor)) {
+        push(elevX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
+        pts.push({
+          x: elevX,
+          y: floorBaseY(state, nextFloor),
+          kind: 'elevator_ride',
+          floor: nextFloor,
+          zone: 'stairwell',
+          speedMul: 2.4,
+        });
+      } else {
+        push(stairRightX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
+        push(stairLeftX, floorBaseY(state, nextFloor), 'stair_diag', nextFloor, 'stairwell');
+      }
       curFloor = nextFloor;
     }
   } else if (curFloor < targetBuildingFloor) {
     while (curFloor < targetBuildingFloor) {
-      push(stairLeftX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
       const nextFloor = curFloor + 1;
-      push(stairRightX, floorBaseY(state, nextFloor), 'stair_diag', nextFloor, 'stairwell');
+      if (floorHasElevator(nextFloor)) {
+        push(elevX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
+        pts.push({
+          x: elevX,
+          y: floorBaseY(state, nextFloor),
+          kind: 'elevator_ride',
+          floor: nextFloor,
+          zone: 'stairwell',
+          speedMul: 2.4,
+        });
+      } else {
+        push(stairLeftX, floorBaseY(state, curFloor), 'landing', curFloor, 'stairwell');
+        push(stairRightX, floorBaseY(state, nextFloor), 'stair_diag', nextFloor, 'stairwell');
+      }
       curFloor = nextFloor;
     }
   }
@@ -623,8 +661,11 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     const fy = floorTopY(state, fl.floor);
     const cavityH = DIM.floorH - 8;
 
-    // Stairwell L2-L3
+    // Stairwell L2-L3 (+ Elevator shaft/doors when installed on F2..Fn)
     buildStairwell(layerL2L3, bX, fy, DIM.stairW, DIM.floorH, fl.floor, Boolean(fl.hasStairs));
+    if (fl.hasElevator && fl.floor > 1) {
+      drawFloorElevatorL2(layerL2L3, bX, fy, DIM.stairW, DIM.floorH, fl.floor);
+    }
 
     // Stairwell L5 handrail occluder (F2..Fn when stairs exist) + Floor Keycard scanner
     if (fl.hasStairs && fl.floor > 1) {

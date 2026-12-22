@@ -25,7 +25,9 @@ import {
   getMarketTrendInfo,
   getF1AmenityTier,
   computeDormIdentity,
+  buildFamilyTrees,
 } from './engine.js';
+import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
 import { createUiIcon } from './ui-icons.js';
 
@@ -363,6 +365,121 @@ export function spawnFloatBadge(containerEl, label, kind = 'clean', { x = null, 
   const rm = () => { if (!done) { done = true; b.remove(); } };
   b.addEventListener('animationend', rm, { once: true });
   setTimeout(rm, Math.max(1500, Math.round(delayMs) + 1500));
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svgNode(tag, attrs = {}, text = null) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== null && v !== undefined) n.setAttribute(k, String(v));
+  }
+  if (text !== null && text !== undefined) n.textContent = String(text);
+  return n;
+}
+
+/**
+ * Spawns a crisp floating SVG pill + icon directly inside #fx-juice-layer (within #layer-live-fx).
+ * Never wipes <g id="world"> or touches Baked Canvas @2x, and pauses automatically via #stage.is-paused!
+ */
+export function spawnSceneJuiceFx(worldEl, { x, y, text, icon = 'coin', kind = 'money', delayMs = 0 } = {}) {
+  if (!worldEl || !text || typeof worldEl.querySelector !== 'function') return null;
+  const layer = worldEl.querySelector('#fx-juice-layer');
+  if (!layer) return null;
+
+  const palette = {
+    money: { fill: '#FFFDF7', stroke: '#2A727E', text: '#1D545E' },
+    bribe: { fill: '#F8EFFB', stroke: '#6E3B7B', text: '#52295D' },
+    moodUp: { fill: '#FFFDF7', stroke: '#D95C66', text: '#9B2E38' },
+    moodDown: { fill: '#FFF3F1', stroke: '#C84444', text: '#962222' },
+    warn: { fill: '#FFF5E8', stroke: '#C27416', text: '#8C4D06' },
+    build: { fill: '#EEF7F8', stroke: '#2A727E', text: '#1D3C52' },
+  };
+  const pal = palette[kind] || palette.money;
+  const labelStr = String(text);
+  const pillW = Math.max(66, Math.min(164, 30 + labelStr.length * 7.2));
+  const pillH = 24;
+
+  const wrap = svgNode('g', {
+    class: `svg-juice-float juice-${kind}`,
+    transform: `translate(${Math.round(x)} ${Math.round(y)})`,
+    'pointer-events': 'none',
+  });
+  const anim = svgNode('g', {
+    class: 'svg-juice-anim',
+    style: delayMs > 0 ? `animation-delay:${Math.round(delayMs)}ms` : '',
+  });
+  // Cut-paper drop shadow (solid offset rect, zero <filter>/blur)
+  anim.appendChild(svgNode('rect', {
+    x: -pillW / 2 + 1.5,
+    y: -pillH / 2 + 2.5,
+    width: pillW,
+    height: pillH,
+    rx: 7,
+    fill: '#14233C',
+    opacity: 0.24,
+  }));
+  anim.appendChild(svgNode('rect', {
+    x: -pillW / 2,
+    y: -pillH / 2,
+    width: pillW,
+    height: pillH,
+    rx: 7,
+    fill: pal.fill,
+    stroke: pal.stroke,
+    'stroke-width': 2,
+  }));
+  const iconSvg = createUiIcon(icon, 14);
+  iconSvg.setAttribute('x', String(-pillW / 2 + 6));
+  iconSvg.setAttribute('y', String(-7));
+  anim.appendChild(iconSvg);
+  anim.appendChild(svgNode('text', {
+    x: -pillW / 2 + 24,
+    y: 4.5,
+    fill: pal.text,
+    'font-size': 12.5,
+    'font-weight': 800,
+    'text-anchor': 'start',
+  }, labelStr));
+  wrap.appendChild(anim);
+  layer.appendChild(wrap);
+
+  let removed = false;
+  const cleanup = () => { if (!removed) { removed = true; wrap.remove(); } };
+  anim.addEventListener('animationend', cleanup, { once: true });
+  return wrap;
+}
+
+/**
+ * Highlights a specific room in #fx-juice-layer without touching <g id="world"> or Baked Canvas @2x.
+ */
+export function highlightRoomInWorld(worldEl, state, roomId, durationMs = 2600) {
+  if (!worldEl || !roomId || typeof worldEl.querySelector !== 'function') return null;
+  const layer = worldEl.querySelector('#fx-juice-layer');
+  const rectInfo = getRoomWorldRect(state, roomId);
+  if (!layer || !rectInfo) return null;
+
+  const old = layer.querySelectorAll('.svg-room-highlight');
+  for (const n of old) n.remove();
+
+  const hl = svgNode('rect', {
+    class: 'svg-room-highlight',
+    x: rectInfo.x + 1.5,
+    y: rectInfo.y + 1.5,
+    width: rectInfo.w - 3,
+    height: rectInfo.h - 3,
+    rx: 6,
+    fill: 'none',
+    stroke: '#F2C14E',
+    'stroke-width': 4,
+    'stroke-dasharray': '10 5',
+    'pointer-events': 'none',
+    'data-highlight-room': roomId,
+  });
+  layer.appendChild(hl);
+  if (durationMs > 0) {
+    setTimeout(() => { hl.remove(); }, durationMs);
+  }
+  return hl;
 }
 
 export function renderTutorialCard(cardEl, uiState) {
@@ -1757,7 +1874,38 @@ export function renderSheet(sheetEl, state, uiState) {
       keycardCard.appendChild(kRow);
     }
 
-    body.append(idCard, bigCard, floorCard, sideCard, keycardCard, rulesCard);
+    // Floor Elevator Network (F2..Fn)
+    const elevCard = h('div', { class: 'card-item' });
+    const elevMeta = (data.catalog.FLOOR_UPGRADES || []).find((u) => u.id === 'floor_elevator')
+      || { cost: 6500, desc: 'เดินข้ามชั้นไวขึ้น · ลดเสียงตีนหนักบางส่วน · เพิ่มอารมณ์ชั้นสูงและผู้สูงอายุ · บรรเทาเหตุไฟดับ/น้ำไม่ไหล' };
+    elevCard.append(
+      hIcon('span', { class: 'card-title' }, 'elevator', `ลิฟต์เชื่อมชั้น (${elevMeta.cost.toLocaleString()} บาท/ชั้น)`, 17),
+      h('p', { class: 'card-desc' }, elevMeta.desc)
+    );
+    for (const fl of (state.floors || []).filter((f) => f.kind === 'residential')) {
+      const eRow = h('div', { class: 'rule-row' });
+      eRow.append(
+        h('span', { class: 'card-title' }, `ชั้น F${fl.floor}`),
+        fl.hasElevator
+          ? hIcon('button', {
+            type: 'button',
+            class: 'btn-ghost rule-toggle-btn',
+            'data-act': 'confirmBuyElevator',
+            'data-floor': fl.floor,
+            disabled: true,
+          }, 'check', 'ติดแล้ว', 14)
+          : h('button', {
+            type: 'button',
+            class: 'btn-primary rule-toggle-btn',
+            'data-act': 'confirmBuyElevator',
+            'data-floor': fl.floor,
+            disabled: false,
+          }, `ติด ${elevMeta.cost.toLocaleString()}`)
+      );
+      elevCard.appendChild(eRow);
+    }
+
+    body.append(idCard, bigCard, floorCard, sideCard, elevCard, keycardCard, rulesCard);
   } else if (activeKind === 'applicants') {
     const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)
@@ -2002,75 +2150,218 @@ export function renderSheet(sheetEl, state, uiState) {
       body.appendChild(decRow);
     }
   } else if (activeKind === 'alumni') {
-    titleEl.textContent = 'ทะเบียนหอ & ศิษย์เก่า';
-    const activePop = Object.values(state.persons || {}).filter((p) => p.status === 'active').length;
-    const normalOut = (state.alumni || []).filter((a) => a.reason === 'move_out').length;
-    const identity = computeDormIdentity(state);
-    const statCard = h('div', { class: 'card-item' });
-    statCard.append(
-      hIcon('span', { class: 'card-title' }, identity.icon, identity.name, 17),
-      h('p', { class: 'card-desc' }, identity.desc),
-      h('p', { class: 'card-desc' }, `อยู่ปัจจุบัน ${activePop} · ย้ายออกปกติ ${normalOut} · ออกก่อนกำหนด ${state.stats.earlyMoveOuts}`),
-      h('p', { class: 'card-desc' }, `ลูกหลานแยกห้อง ${state.stats.age20RentedLocal} · คู่แต่งงาน ${state.stats.marriages} · เกิดใหม่ ${state.stats.births} · ล่วงลับ ${state.stats.passedAway}`)
+    const activeAlumniTab = modal.tab === 'family' ? 'family' : 'registry';
+    titleEl.textContent = activeAlumniTab === 'family' ? 'ทะเบียนหอ · ผังตระกูล' : 'ทะเบียนหอ & ศิษย์เก่า';
+
+    // Sub-tabs: ทำเนียบ & ถ้วยรางวัล | ผังตระกูล
+    const subTabs = h('div', { class: 'chat-subtabs', role: 'tablist', 'aria-label': 'หมวดทะเบียนหอ' });
+    const mkAlumniTab = (tabId, iconKey, label) => hIcon('button', {
+      type: 'button',
+      role: 'tab',
+      class: activeAlumniTab === tabId ? 'chat-tab-btn active' : 'chat-tab-btn',
+      'aria-selected': String(activeAlumniTab === tabId),
+      'data-act': 'switchAlumniTab',
+      'data-tab': tabId,
+    }, iconKey, label, 15);
+    subTabs.append(
+      mkAlumniTab('registry', 'trophy', 'ทำเนียบ & ถ้วยรางวัล'),
+      mkAlumniTab('family', 'tree', 'ผังตระกูล')
     );
-    body.appendChild(statCard);
+    body.appendChild(subTabs);
 
-    // Annual Awards Trophy Case
-    const awards = Array.isArray(state.annualAwards) ? state.annualAwards : [];
-    const trophyCard = h('div', { class: 'card-item' });
-    trophyCard.appendChild(hIcon('span', { class: 'card-title' }, 'trophy', `ตู้ถ้วยรางวัลประจำปี (${awards.length} ถ้วย)`, 17));
-    if (awards.length === 0) {
-      trophyCard.appendChild(h('p', { class: 'card-desc' }, 'บริหารหอครบทุก 48 สัปดาห์ (1 ปี) เพื่อรับถ้วยรางวัลหอพักประจำปี'));
+    if (activeAlumniTab === 'family') {
+      const { trees, totalLinked } = buildFamilyTrees(state);
+
+      // Selected member detail card (when player taps a person node in the tree)
+      if (modal.selectedPersonId && state.persons?.[modal.selectedPersonId]) {
+        const sp = state.persons[modal.selectedPersonId];
+        const spRoom = findPersonRoom(state, sp.id);
+        const spAl = (state.alumni || []).find((a) => a.personId === sp.id) || null;
+        const detCard = h('div', { class: 'card-item family-detail-card' });
+        const dRow = h('div', { class: 'card-row' });
+        const dBust = h('div', { class: 'bust-frame bust-sm' });
+        dBust.appendChild(createBustSvg(sp.look || null, sp.status === 'passed' ? 'sleepy' : 'main', sp.age < 15));
+        const dInfo = h('div', {});
+        const statusStr = sp.status === 'active' && spRoom
+          ? `พักอยู่ห้อง F${spRoom.floor} ช่อง ${spRoom.slot + 1}`
+          : (sp.status === 'waiting_room' ? 'รอห้องว่างแยกครอบครัว'
+            : (sp.status === 'passed' ? 'ล่วงลับไปแล้ว' : 'ย้ายออกจากหอแล้ว'));
+        dInfo.append(
+          h('div', { class: 'card-title' }, `${sp.name} (${sp.age} ปี)`),
+          h('p', { class: 'card-desc' }, `สถานะ: ${statusStr}`)
+        );
+        if (sp.partnerId && state.persons?.[sp.partnerId]) {
+          dInfo.appendChild(h('p', { class: 'card-desc' }, `คู่สมรส: ${state.persons[sp.partnerId].name}`));
+        }
+        const parNames = (sp.parentIds || []).map((id) => state.persons?.[id]?.name).filter(Boolean);
+        if (parNames.length > 0) {
+          dInfo.appendChild(h('p', { class: 'card-desc' }, `พ่อแม่: ${parNames.join(' · ')}`));
+        }
+        if (spAl?.summary) {
+          dInfo.appendChild(h('p', { class: 'card-desc' }, `บันทึก: ${spAl.summary}`));
+        }
+        dRow.append(dBust, dInfo);
+        detCard.appendChild(dRow);
+        if (spRoom) {
+          detCard.appendChild(h('button', {
+            type: 'button',
+            class: 'btn-primary',
+            'data-act': 'jumpToRoom',
+            'data-room-id': spRoom.id,
+          }, `ไปดูห้อง F${spRoom.floor} ช่อง ${spRoom.slot + 1}`));
+        }
+        body.appendChild(detCard);
+      }
+
+      const introCard = h('div', { class: 'card-item' });
+      introCard.append(
+        hIcon('span', { class: 'card-title' }, 'tree', `ผังตระกูลหอพัก (${trees.length} ตระกูล · ${totalLinked} คน)`, 17),
+        h('p', { class: 'card-desc' }, 'แตะที่ชื่อลูกบ้านในผังเพื่อดูประวัติห้อง สถานะปัจจุบัน หรือเส้นทางแยกครอบครัว')
+      );
+      body.appendChild(introCard);
+
+      if (trees.length === 0) {
+        const emptyCard = h('div', { class: 'card-item' });
+        emptyCard.append(
+          h('span', { class: 'card-title' }, 'ยังไม่มีสายสัมพันธ์คู่สมรสหรือลูกหลาน'),
+          h('p', { class: 'card-desc' }, 'เมื่อลูกบ้านในหอจีบกัน แต่งงานย้ายรวมห้อง และมีลูก ผังตระกูลจะถูกบันทึกขึ้นที่นี่อัตโนมัติ')
+        );
+        body.appendChild(emptyCard);
+      } else {
+        for (const tree of trees) {
+          const tCard = h('div', { class: 'card-item family-tree-card' });
+          const tTop = h('div', { class: 'card-top' });
+          tTop.append(
+            hIcon('span', { class: 'card-title' }, 'house', `ตระกูล ${tree.surname}`, 16),
+            h('span', { class: 'tag' }, `${tree.generationCount} รุ่น · ${tree.size} คน`)
+          );
+          tCard.appendChild(tTop);
+
+          const genLabels = ['รุ่นบุกเบิก', 'รุ่นลูก', 'รุ่นหลาน', 'รุ่นเหลน'];
+          tree.generations.forEach((genRow, genIdx) => {
+            if (genIdx > 0) {
+              // Crisp SVG orthogonal branch connector between generations (Zero-Emoji)
+              const connSvg = svgNode('svg', {
+                class: 'family-branch-svg',
+                viewBox: '0 0 240 24',
+                width: '100%',
+                height: '24',
+                'aria-hidden': 'true',
+              });
+              connSvg.appendChild(svgNode('path', {
+                d: genRow.length > 1
+                  ? 'M120 0 V12 M56 12 H184 M56 12 V24 M184 12 V24 M120 12 V24'
+                  : 'M120 0 V24',
+                fill: 'none',
+                stroke: '#2A727E',
+                'stroke-width': 2.2,
+                'stroke-linecap': 'round',
+                'stroke-linejoin': 'round',
+              }));
+              connSvg.appendChild(svgNode('circle', { cx: 120, cy: 12, r: 3, fill: '#D95C66' }));
+              tCard.appendChild(connSvg);
+            }
+
+            const genWrap = h('div', { class: 'family-gen-wrap' });
+            genWrap.appendChild(h('span', { class: 'family-gen-label' }, genLabels[genIdx] || `รุ่นที่ ${genIdx + 1}`));
+            const rowEl = h('div', { class: 'family-gen-row' });
+            for (const m of genRow) {
+              const isSel = modal.selectedPersonId === m.id;
+              const statusCls = m.status === 'active' ? 'status-active'
+                : (m.status === 'passed' ? 'status-passed'
+                  : (m.status === 'waiting_room' ? 'status-waiting' : 'status-out'));
+              const nodeBtn = h('button', {
+                type: 'button',
+                class: `family-node-btn ${statusCls}${isSel ? ' selected' : ''}`,
+                'data-act': 'inspectFamilyMember',
+                'data-person-id': m.id,
+              });
+              const bust = h('div', { class: 'bust-frame bust-xs' });
+              bust.appendChild(createBustSvg(m.look, m.status === 'passed' ? 'sleepy' : 'main', m.age < 15));
+              const meta = h('div', { class: 'family-node-meta' });
+              meta.append(
+                h('span', { class: 'family-node-name' }, m.name),
+                h('span', { class: 'family-node-sub' }, `${m.age} ปี · ${m.statusLabel}`)
+              );
+              nodeBtn.append(bust, meta);
+              rowEl.appendChild(nodeBtn);
+            }
+            genWrap.appendChild(rowEl);
+            tCard.appendChild(genWrap);
+          });
+          body.appendChild(tCard);
+        }
+      }
     } else {
-      for (const aw of awards) {
-        const awRow = h('div', { class: 'award-row' });
-        const awInfo = h('div', {});
-        awInfo.append(
-          h('div', { class: 'card-title' }, `ปีที่ ${aw.year}: ${aw.title}`),
-          h('p', { class: 'card-desc' }, aw.summary || '')
-        );
-        const iconWrap = h('span', { class: 'award-icon' });
-        const iconKey = ['star', 'flame', 'trophy', 'shield'].includes(aw.icon) ? aw.icon : 'trophy';
-        iconWrap.appendChild(createUiIcon(iconKey, 20));
-        awRow.append(iconWrap, awInfo);
-        trophyCard.appendChild(awRow);
-      }
-    }
-    body.appendChild(trophyCard);
+      const activePop = Object.values(state.persons || {}).filter((p) => p.status === 'active').length;
+      const normalOut = (state.alumni || []).filter((a) => a.reason === 'move_out').length;
+      const identity = computeDormIdentity(state);
+      const statCard = h('div', { class: 'card-item' });
+      statCard.append(
+        hIcon('span', { class: 'card-title' }, identity.icon, identity.name, 17),
+        h('p', { class: 'card-desc' }, identity.desc),
+        h('p', { class: 'card-desc' }, `อยู่ปัจจุบัน ${activePop} · ย้ายออกปกติ ${normalOut} · ออกก่อนกำหนด ${state.stats.earlyMoveOuts}`),
+        h('p', { class: 'card-desc' }, `ลูกหลานแยกห้อง ${state.stats.age20RentedLocal} · คู่แต่งงาน ${state.stats.marriages} · เกิดใหม่ ${state.stats.births} · ล่วงลับ ${state.stats.passedAway}`)
+      );
+      body.appendChild(statCard);
 
-    if (state.alumni.length > 0) {
-      const aCard = h('div', { class: 'card-item' });
-      aCard.appendChild(h('span', { class: 'card-title' }, `ทำเนียบศิษย์เก่า (${Math.min(50, state.alumni.length)}/${state.alumni.length})`));
-      for (const al of state.alumni.slice(0, 50)) {
-        const pRef = state.persons?.[al.personId];
-        const aRow = h('div', { class: 'card-row alumni-row' });
-        const bust = h('div', { class: 'bust-frame bust-sm' });
-        bust.appendChild(createBustSvg(pRef?.look || null, al.reason === 'passed' ? 'sleepy' : 'main', false));
-        const info = h('div', {});
-        info.append(
-          h('div', { class: 'card-title' }, `${al.name} (${al.ageAtExit} ปี · ชั้น ${al.lastFloor})`),
-          h('p', { class: 'card-desc' }, al.summary)
-        );
-        aRow.append(bust, info);
-        aCard.appendChild(aRow);
+      // Annual Awards Trophy Case
+      const awards = Array.isArray(state.annualAwards) ? state.annualAwards : [];
+      const trophyCard = h('div', { class: 'card-item' });
+      trophyCard.appendChild(hIcon('span', { class: 'card-title' }, 'trophy', `ตู้ถ้วยรางวัลประจำปี (${awards.length} ถ้วย)`, 17));
+      if (awards.length === 0) {
+        trophyCard.appendChild(h('p', { class: 'card-desc' }, 'บริหารหอครบทุก 48 สัปดาห์ (1 ปี) เพื่อรับถ้วยรางวัลหอพักประจำปี'));
+      } else {
+        for (const aw of awards) {
+          const awRow = h('div', { class: 'award-row' });
+          const awInfo = h('div', {});
+          awInfo.append(
+            h('div', { class: 'card-title' }, `ปีที่ ${aw.year}: ${aw.title}`),
+            h('p', { class: 'card-desc' }, aw.summary || '')
+          );
+          const iconWrap = h('span', { class: 'award-icon' });
+          const iconKey = ['star', 'flame', 'trophy', 'shield'].includes(aw.icon) ? aw.icon : 'trophy';
+          iconWrap.appendChild(createUiIcon(iconKey, 20));
+          awRow.append(iconWrap, awInfo);
+          trophyCard.appendChild(awRow);
+        }
       }
-      body.appendChild(aCard);
-    }
+      body.appendChild(trophyCard);
 
-    const logCard = h('div', { class: 'card-item' });
-    logCard.appendChild(h('span', { class: 'card-title' }, 'บันทึกล่าสุด'));
-    for (const lg of (state.logs || []).slice(0, 15)) {
-      logCard.appendChild(h('p', { class: 'card-desc' }, `[ส.${lg.week}] ${lg.text}`));
+      if (state.alumni.length > 0) {
+        const aCard = h('div', { class: 'card-item' });
+        aCard.appendChild(h('span', { class: 'card-title' }, `ทำเนียบศิษย์เก่า (${Math.min(50, state.alumni.length)}/${state.alumni.length})`));
+        for (const al of state.alumni.slice(0, 50)) {
+          const pRef = state.persons?.[al.personId];
+          const aRow = h('div', { class: 'card-row alumni-row' });
+          const bust = h('div', { class: 'bust-frame bust-sm' });
+          bust.appendChild(createBustSvg(pRef?.look || null, al.reason === 'passed' ? 'sleepy' : 'main', false));
+          const info = h('div', {});
+          info.append(
+            h('div', { class: 'card-title' }, `${al.name} (${al.ageAtExit} ปี · ชั้น ${al.lastFloor})`),
+            h('p', { class: 'card-desc' }, al.summary)
+          );
+          aRow.append(bust, info);
+          aCard.appendChild(aRow);
+        }
+        body.appendChild(aCard);
+      }
+
+      const logCard = h('div', { class: 'card-item' });
+      logCard.appendChild(h('span', { class: 'card-title' }, 'บันทึกล่าสุด'));
+      for (const lg of (state.logs || []).slice(0, 15)) {
+        logCard.appendChild(h('p', { class: 'card-desc' }, `[ส.${lg.week}] ${lg.text}`));
+      }
+      body.appendChild(logCard);
     }
-    body.appendChild(logCard);
   } else if (activeKind === 'settings') {
     titleEl.textContent = `ตั้งค่า & เสียง (v${GAME_VERSION})`;
     const soundCard = h('div', { class: 'card-item' });
     const sRow = h('div', { class: 'rule-row' });
     const sInfo = h('div', {});
     sInfo.append(
-      hIcon('div', { class: 'card-title' }, 'sound', 'เสียงเอฟเฟกต์ในหอพัก', 16),
-      h('p', { class: 'card-desc' }, uiState.soundMuted ? 'ปิดเสียงอยู่ (กดเพื่อเปิด)' : 'เปิดเสียงอยู่ (พร้อมรับชุดเสียงหอพัก)')
+      hIcon('div', { class: 'card-title' }, 'sound', 'เสียงเอฟเฟกต์ Web Audio SFX', 16),
+      h('p', { class: 'card-desc' }, uiState.soundMuted ? 'ปิดเสียงอยู่ (กดเปิดเพื่อฟังเสียงแตะปุ่ม รับเงิน แชท และงานช่าง)' : 'เปิดเสียงอยู่ (รองรับเสียงแตะปุ่ม เหรียญ แชท เคาะประตู ลิฟต์ และเตือนเพ่งเล็ง)')
     );
     sRow.append(
       sInfo,
@@ -2081,7 +2372,15 @@ export function renderSheet(sheetEl, state, uiState) {
         'aria-pressed': String(!uiState.soundMuted),
       }, uiState.soundMuted ? 'ปิดเสียง' : 'เปิดอยู่')
     );
-    soundCard.appendChild(sRow);
+    soundCard.append(
+      sRow,
+      hIcon('button', {
+        type: 'button',
+        class: 'btn-ghost',
+        'data-act': 'testSound',
+        disabled: Boolean(uiState.soundMuted),
+      }, 'sound', 'ทดสอบเสียงหอพัก', 15)
+    );
 
     const saveCard = h('div', { class: 'card-item' });
     saveCard.append(
