@@ -37,6 +37,7 @@ import {
   resolveRentDeferChat,
   replyJuristicChat,
   CHAT_VOUCHER_COST,
+  CHAT_MAX_REPLY_TURNS,
   resolveDepositDrama,
   resolveBuildingEvent,
   resolveAnnualAward,
@@ -142,7 +143,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.7.1');
+  assert.equal(GAME_VERSION, '0.2.7.2');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -2765,4 +2766,141 @@ test('v0.2.7.1: Interactive Juristic chat reply loop, B1 ground separation key &
   assert.equal(hasAnyNaN(norm), false);
   assert.equal(norm.chats[0].threadStatus, 'pending');
   assert.deepEqual(norm.chats[0].replies, []);
+});
+
+test('v0.2.7.2: Chat replyTurns cap (max 3), quest chat reply, communal B1/R context & communal NaN/negative guards', () => {
+  let s = createInitialState(8899);
+  s.cash = 150000;
+  s.week = 48;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1);
+  s = r2.state;
+  const a1 = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = a1.state;
+  const a2 = acceptApplicant(s, s.applicants[0].id, r2.roomId);
+  s = a2.state;
+
+  // 1. Quest chat with actionState='pending' must NOT be blocked by replyJuristicChat, while rent_defer pending stays blocked
+  s.chats = [
+    {
+      id: 'msg_quest_1',
+      week: s.week,
+      kind: 'quest',
+      senderName: s.persons[a1.personId].name,
+      roomId: r1.roomId,
+      sourceRoomId: r2.roomId,
+      text: 'นิติ ช่วยติดพัดลมเพิ่มให้ห้องหน่อยได้ไหม',
+      read: false,
+      escalated: false,
+      actionState: 'pending',
+      threadStatus: 'pending',
+      replyTurns: 0,
+      replies: [],
+      meta: { personId: a1.personId },
+    },
+    {
+      id: 'msg_defer_1',
+      week: s.week,
+      kind: 'rent_defer',
+      senderName: s.persons[a2.personId].name,
+      roomId: r2.roomId,
+      sourceRoomId: null,
+      text: 'ขอผัดค่าเช่า 1 สัปดาห์นะนิติ',
+      read: false,
+      escalated: false,
+      actionState: 'pending',
+      threadStatus: 'pending',
+      replyTurns: 0,
+      replies: [],
+      meta: { personId: a2.personId },
+    },
+    {
+      id: 'msg_tense_cap',
+      week: s.week,
+      kind: 'complaint',
+      senderName: s.persons[a2.personId].name,
+      roomId: r2.roomId,
+      sourceRoomId: r1.roomId,
+      text: 'เสียงดังมาสามคืนติดแล้วนะนิติ!',
+      read: false,
+      escalated: true,
+      actionState: null,
+      threadStatus: 'pending',
+      replyTurns: 0,
+      replies: [],
+      meta: { personId: a2.personId },
+    },
+  ];
+  s.chatNotices = s.chats;
+
+  // Add shrine on R & storage on B1 to verify communal context bonuses
+  s.communal = {
+    B1: [{ id: 'storage', startSlot: 0, slots: 1, level: 1 }],
+    R: [{ id: 'shrine', startSlot: 0, slots: 1, level: 1 }],
+  };
+  s.pageRisk = 25;
+
+  // Quest reply succeeds and picks original sender (a1)
+  const qRes = replyJuristicChat(s, 'msg_quest_1', 'mediate');
+  assert.equal(qRes.ok, true, 'Pending quest thread must allow Juristic chat reply');
+  assert.equal(qRes.tenantBubble.personId, a1.personId, 'Quest reply must respond as original sender');
+  assert.equal(qRes.state.pageRisk, 23, 'Shrine on R must reduce pageRisk by 2 on mediate');
+  s = qRes.state;
+
+  // Rent defer pending remains blocked by dedicated action guard
+  assert.equal(replyJuristicChat(s, 'msg_defer_1', 'mediate').error, 'USE_DEDICATED_ACTION');
+
+  // 2. Reply turn cap (max 3 turns) prevents infinite tense loops
+  const t1 = replyJuristicChat(s, 'msg_tense_cap', 'mediate');
+  assert.equal(t1.ok, true);
+  assert.equal(t1.replyTurns, 1);
+  assert.equal(t1.threadStatus, 'tense');
+
+  const t2 = replyJuristicChat(t1.state, 'msg_tense_cap', 'mediate');
+  assert.equal(t2.ok, true);
+  assert.equal(t2.replyTurns, 2);
+  assert.equal(t2.threadStatus, 'tense');
+
+  const t3 = replyJuristicChat(t2.state, 'msg_tense_cap', 'mediate');
+  assert.equal(t3.ok, true);
+  assert.equal(t3.replyTurns, CHAT_MAX_REPLY_TURNS);
+  assert.equal(t3.threadStatus, 'resolved', 'Turn 3 must cap & resolve thread to prevent infinite tense loop');
+
+  const t4 = replyJuristicChat(t3.state, 'msg_tense_cap', 'mediate');
+  assert.equal(t4.ok, false);
+
+  // Explicit MAX_REPLY_TURNS guard when thread is forced non-resolved at cap
+  const forcedAtCap = structuredClone(t3.state);
+  forcedAtCap.chats.find((c) => c.id === 'msg_tense_cap').threadStatus = 'tense';
+  assert.equal(replyJuristicChat(forcedAtCap, 'msg_tense_cap', 'mediate').error, 'MAX_REPLY_TURNS');
+
+  // 3. Communal NaN / negative slot & cost guards
+  assert.equal(demolishCommunalAmenity(t3.state, 'B1', NaN).error, 'INVALID_SLOT');
+  assert.equal(demolishCommunalAmenity(t3.state, 'B1', -1).error, 'INVALID_SLOT');
+  const prevCost = data.catalog.B1_AMENITIES[0].cost;
+  try {
+    data.catalog.B1_AMENITIES[0].cost = -500;
+    const sUnlock = structuredClone(t3.state);
+    for (let sl = 2; sl < 4; sl += 1) {
+      const rr = buildRoom(sUnlock, 2, sl, 1);
+      if (rr.ok) Object.assign(sUnlock, rr.state);
+    }
+    assert.equal(buildCommunalAmenity(sUnlock, 'B1', 'parking').error, 'INVALID_COST');
+  } finally {
+    data.catalog.B1_AMENITIES[0].cost = prevCost;
+  }
+
+  // 4. Old v0.2.7.1 save without replyTurns normalizes cleanly with zero NaN
+  const oldV0271 = {
+    v: 1,
+    gameVersion: '0.2.7.1',
+    week: 12,
+    cash: 20000,
+    chats: [{ id: 'msg_old_271', week: 11, kind: 'complaint', text: 'เสียงดัง', replies: [{ senderRole: 'juristic', text: 'รับทราบ' }, { senderRole: 'tenant', text: 'ขอโทษ' }] }],
+  };
+  const norm271 = normalizeState(oldV0271);
+  assert.equal(hasAnyNaN(norm271), false);
+  assert.equal(norm271.chats[0].replyTurns, 1);
 });

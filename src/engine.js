@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.7.1';
+export const GAME_VERSION = '0.2.7.2';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 
@@ -494,6 +494,7 @@ function pushChat(state, opts) {
     escalated: Boolean(opts?.escalated),
     actionState: opts?.actionState || null,
     threadStatus: opts?.threadStatus || defaultStatus,
+    replyTurns: Math.max(0, Math.floor(safeNum(opts?.replyTurns, 0))),
     replies: Array.isArray(opts?.replies) ? opts.replies.slice(0, 6) : [],
     meta: opts?.meta ? { ...opts.meta } : null,
   };
@@ -824,6 +825,11 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
 
   const item = getCommunalItemMeta(z, amenityId);
   if (!item) return { ok: false, error: 'UNKNOWN_AMENITY', state };
+  const rawCost = Number(item.cost);
+  if (!Number.isFinite(rawCost) || rawCost < 0) {
+    return { ok: false, error: 'INVALID_COST', state };
+  }
+  const safeCost = Math.max(0, Math.round(rawCost));
   const needSlots = clamp(Math.floor(safeNum(item.slots, 1)), 1, COMMUNAL_MAX_SLOTS);
 
   if (z === 'F1') {
@@ -875,8 +881,9 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
   }
 
   const next = cloneState(state);
-  const pay = spendCash(next, item.cost);
+  const pay = spendCash(next, safeCost);
   if (!pay.ok) return { ok: false, error: pay.error, state };
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0)));
 
   if (!next.communal || typeof next.communal !== 'object') next.communal = { B1: [], R: [] };
   if (!Array.isArray(next.communal[z])) next.communal[z] = [];
@@ -894,17 +901,23 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
 export function demolishCommunalAmenity(state, zone, startSlot) {
   const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
   if (!z) return { ok: false, error: 'INVALID_ZONE', state };
-  if (z === 'F1') return demolishF1Amenity(state, startSlot);
+  const slotNum = Number(startSlot);
+  if (!Number.isFinite(slotNum) || slotNum < 0) {
+    return { ok: false, error: 'INVALID_SLOT', state };
+  }
+  const cleanSlot = Math.floor(slotNum);
+  if (z === 'F1') return demolishF1Amenity(state, cleanSlot);
 
   const list = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
-  const idx = list.findIndex((it) => it && it.startSlot === startSlot);
+  const idx = list.findIndex((it) => it && it.startSlot === cleanSlot);
   if (idx === -1) return { ok: false, error: 'AMENITY_NOT_FOUND', state };
 
   const next = cloneState(state);
   const removed = next.communal[z].splice(idx, 1)[0];
   const meta = getCommunalItemMeta(z, removed.id);
-  const refund = Math.round(safeNum(meta?.cost, 0) * 0.5);
-  next.cash = Math.round(safeNum(next.cash, 0) + refund);
+  const metaCost = Math.max(0, safeNum(meta?.cost, 0));
+  const refund = Math.max(0, Math.round(metaCost * 0.5));
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) + refund));
   pushLog(next, `รื้อ ${meta?.name || removed.id} ชั้น ${z} (คืนเงิน ${refund.toLocaleString()} บาท)`, 'build');
   return { ok: true, state: next, refund, removedId: removed.id };
 }
@@ -3037,6 +3050,7 @@ export function resolveRentDeferChat(state, chatId, action) {
 }
 
 export const CHAT_VOUCHER_COST = 300;
+export const CHAT_MAX_REPLY_TURNS = 3;
 
 function chatStableHash(str) {
   let h = 2166136261;
@@ -3049,10 +3063,12 @@ function chatStableHash(str) {
 }
 
 /**
- * v0.2.7.1: Interactive Juristic Chat Reply Loop
+ * v0.2.7.2: Interactive Juristic Chat Reply Loop with Turn Cap & Communal Context
  * action = 'mediate' | 'warn' | 'voucher'
- * Appends Juristic reply bubble immediately + deterministic tenant follow-up reply
- * and updates threadStatus ('pending' | 'resolved' | 'tense') without consuming hrRng.
+ * - Separates rent_defer from quest (quest threads remain interactive)
+ * - Caps msg.replyTurns at CHAT_MAX_REPLY_TURNS (3) to prevent infinite tense loops
+ * - Factors in real B1/F1/R communal zones (shrine, storage, parking, cafe/study_lounge)
+ * - Selects responder according to msg.kind without consuming hrRngState/rngState.
  */
 export function replyJuristicChat(state, chatId, action) {
   if (!['mediate', 'warn', 'voucher'].includes(action)) {
@@ -3065,8 +3081,12 @@ export function replyJuristicChat(state, chatId, action) {
   if (msg.threadStatus === 'resolved') {
     return { ok: false, error: 'THREAD_ALREADY_RESOLVED', state };
   }
-  if ((msg.kind === 'rent_defer' || msg.kind === 'quest') && msg.actionState === 'pending') {
+  if (msg.kind === 'rent_defer' && msg.actionState === 'pending') {
     return { ok: false, error: 'USE_DEDICATED_ACTION', state };
+  }
+  const curTurns = Math.max(0, Math.floor(safeNum(msg.replyTurns, 0)));
+  if (curTurns >= CHAT_MAX_REPLY_TURNS) {
+    return { ok: false, error: 'MAX_REPLY_TURNS', state };
   }
   if (action === 'voucher' && safeNum(next.cash, 0) < CHAT_VOUCHER_COST) {
     return { ok: false, error: 'INSUFFICIENT_CASH', state };
@@ -3074,16 +3094,27 @@ export function replyJuristicChat(state, chatId, action) {
 
   if (!Array.isArray(msg.replies)) msg.replies = [];
 
-  // Resolve primary tenant & target room (prefer sourceRoomId for complaints, else roomId)
-  const targetRoomId = (msg.sourceRoomId && next.rooms?.[msg.sourceRoomId]?.householdId)
-    ? msg.sourceRoomId
-    : (msg.roomId && next.rooms?.[msg.roomId]?.householdId ? msg.roomId : null);
+  // Select responder based on msg.kind:
+  // - gossip/praise/alumni_visit/quest: prefer original sender (meta.personId -> roomId -> sourceRoomId)
+  // - complaint/move_threat/reveal/crisis: prefer target room (sourceRoomId -> roomId -> meta.personId)
+  const senderFirstKinds = ['gossip', 'praise', 'alumni_visit', 'quest'];
+  const preferSender = senderFirstKinds.includes(msg.kind);
+
+  const getRoomIfOccupied = (rid) => (rid && next.rooms?.[rid]?.householdId ? rid : null);
+  const targetRoomId = preferSender
+    ? (getRoomIfOccupied(msg.roomId) || getRoomIfOccupied(msg.sourceRoomId))
+    : (getRoomIfOccupied(msg.sourceRoomId) || getRoomIfOccupied(msg.roomId));
   const targetRoom = targetRoomId ? next.rooms[targetRoomId] : null;
   const targetHh = targetRoom?.householdId ? next.households?.[targetRoom.householdId] : null;
   const targetMembers = targetHh
     ? targetHh.memberIds.map((pid) => next.persons?.[pid]).filter((p) => p && p.status === 'active')
     : [];
-  let responder = targetMembers[0] || null;
+
+  let responder = null;
+  if (preferSender && msg.meta?.personId && next.persons?.[msg.meta.personId]?.status === 'active') {
+    responder = next.persons[msg.meta.personId];
+  }
+  if (!responder) responder = targetMembers[0] || null;
   if (!responder && msg.meta?.personId && next.persons?.[msg.meta.personId]) {
     responder = next.persons[msg.meta.personId];
   }
@@ -3095,9 +3126,10 @@ export function replyJuristicChat(state, chatId, action) {
     }
   }
 
-  const callerRoom = (msg.roomId && msg.roomId !== targetRoomId && next.rooms?.[msg.roomId]?.householdId)
-    ? next.rooms[msg.roomId]
-    : null;
+  const otherRoomId = preferSender
+    ? (msg.sourceRoomId && msg.sourceRoomId !== targetRoomId ? getRoomIfOccupied(msg.sourceRoomId) : null)
+    : (msg.roomId && msg.roomId !== targetRoomId ? getRoomIfOccupied(msg.roomId) : null);
+  const callerRoom = otherRoomId ? next.rooms[otherRoomId] : null;
   const callerHh = callerRoom?.householdId ? next.households?.[callerRoom.householdId] : null;
   const callerMembers = callerHh
     ? callerHh.memberIds.map((pid) => next.persons?.[pid]).filter((p) => p && p.status === 'active')
@@ -3106,7 +3138,16 @@ export function replyJuristicChat(state, chatId, action) {
   const responderName = responder
     ? (targetRoom ? `${responder.name} (F${targetRoom.floor}-ช่อง ${targetRoom.slot + 1})` : responder.name)
     : (msg.senderName || 'ลูกบ้านในกลุ่ม');
-  const hVal = chatStableHash(`${next.seed}:${next.week}:${msg.id}:${action}:${responder?.id || ''}:${msg.replies.length}`);
+  const hVal = chatStableHash(`${next.seed}:${next.week}:${msg.id}:${action}:${responder?.id || ''}:${curTurns}`);
+
+  // Real communal context from B1 / F1 / R
+  const b1List = Array.isArray(next.communal?.B1) ? next.communal.B1 : [];
+  const rList = Array.isArray(next.communal?.R) ? next.communal.R : [];
+  const f1Amenities = Array.isArray(getFloorObj(next, 1)?.amenities) ? getFloorObj(next, 1).amenities : [];
+  const hasShrine = rList.some((it) => it && it.id === 'shrine');
+  const hasStorage = b1List.some((it) => it && it.id === 'storage');
+  const hasParking = b1List.some((it) => it && it.id === 'parking');
+  const hasF1Lounge = f1Amenities.includes('cafe') || f1Amenities.includes('study_lounge');
 
   const isShady = Boolean(targetHh?.shadyDealActive || targetMembers.some((p) => p.secretTrait));
   const isAlreadyTense = msg.threadStatus === 'tense' || msg.escalated;
@@ -3169,72 +3210,105 @@ export function replyJuristicChat(state, chatId, action) {
         next.heat = clamp(safeNum(next.heat, 0) + 1, 0, 100);
         effectNote = 'เพ่งเล็ง +1% · เรื่องยังตึงต่อ';
       } else {
-        next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 2, 0, 100);
-        effectNote = 'เพจแฉ +2% · เรื่องยังตึงต่อ';
+        const riskAdd = hasShrine ? 1 : 2;
+        next.pageRisk = clamp(safeNum(next.pageRisk, 0) + riskAdd, 0, 100);
+        effectNote = hasShrine
+          ? 'เพจแฉ +1% (ศาลพระภูมิช่วยผ่อน) · เรื่องยังตึงต่อ'
+          : 'เพจแฉ +2% · เรื่องยังตึงต่อ';
       }
       for (const m of callerMembers) m.mood = clamp(safeNum(m.mood, 50) - 2, 0, 100);
     } else {
-      const acceptLines = [
-        'รับทราบจ้า ขอโทษเพื่อนข้างห้องด้วย เดี๋ยวรีบจัดการให้เรียบร้อยเลย',
-        'โอเคเลยนิติ เดี๋ยวลดเสียงและระวังให้มากขึ้น ขอบคุณที่ช่วยคุยให้นิ่ม ๆ นะ',
-        'เข้าใจแล้ว เดี๋ยวคืนนี้จะเก็บของให้เป็นระเบียบไม่ให้รบกวนใครอีก',
-      ];
+      const acceptLines = hasF1Lounge
+        ? [
+            'รับทราบจ้า เดี๋ยวลงไปคุยกันดี ๆ ที่มุมส่วนกลางชั้น 1 ให้สบายใจเลย',
+            'โอเคเลยนิติ เดี๋ยวลดเสียงและลงไปนั่งพักชั้น 1 แทน ขอบคุณที่ช่วยคุยให้นิ่ม ๆ นะ',
+          ]
+        : [
+            'รับทราบจ้า ขอโทษเพื่อนข้างห้องด้วย เดี๋ยวรีบจัดการให้เรียบร้อยเลย',
+            'โอเคเลยนิติ เดี๋ยวลดเสียงและระวังให้มากขึ้น ขอบคุณที่ช่วยคุยให้นิ่ม ๆ นะ',
+            'เข้าใจแล้ว เดี๋ยวคืนนี้จะเก็บของให้เป็นระเบียบไม่ให้รบกวนใครอีก',
+          ];
       tenantText = acceptLines[(hVal >> 3) % acceptLines.length];
       tenantBadge = 'ยอมรับ';
       tenantTone = 'accept';
       nextStatus = 'resolved';
-      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 3, 0, 100);
-      for (const m of callerMembers) m.mood = clamp(safeNum(m.mood, 50) + 4, 0, 100);
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 1, 0, 100);
-      effectNote = 'อารมณ์ลูกบ้านดีขึ้น · เพจแฉ -1%';
+      const moodAdd = hasF1Lounge ? 4 : 3;
+      const riskDrop = hasShrine ? 2 : 1;
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + moodAdd, 0, 100);
+      for (const m of callerMembers) m.mood = clamp(safeNum(m.mood, 50) + moodAdd + 1, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - riskDrop, 0, 100);
+      const bonusBits = [];
+      if (hasF1Lounge) bonusBits.push('ส่วนกลาง F1 ช่วยผ่อนคลาย');
+      if (hasShrine) bonusBits.push('ศาลพระภูมิลดเพจแฉเพิ่ม');
+      effectNote = `อารมณ์ลูกบ้านดีขึ้น · เพจแฉ -${riskDrop}%${bonusBits.length ? ` (${bonusBits.join(', ')})` : ''}`;
     }
   } else if (action === 'warn') {
     const hiddenShady = targetMembers.find((p) => p.secretTrait && !p.hiddenRevealed);
     if (hiddenShady && (hVal % 2 === 0)) {
       hiddenShady.hiddenRevealed = true;
-      tenantText = 'เฮ้ย นิติจะขึ้นมาตรวจห้องตอนนี้เลยเหรอ... อย่าเพิ่งบอกใครนะ เดี๋ยวคุยกันข้างหลังก็ได้';
+      tenantText = hasStorage
+        ? 'เฮ้ย นิติจะตรวจห้องรวมถึงของที่ฝากห้องเก็บของ B1 ด้วยเหรอ... อย่าเพิ่งบอกใครนะ เดี๋ยวคุยกันข้างหลัง'
+        : 'เฮ้ย นิติจะขึ้นมาตรวจห้องตอนนี้เลยเหรอ... อย่าเพิ่งบอกใครนะ เดี๋ยวคุยกันข้างหลังก็ได้';
       tenantBadge = 'จับพิรุธได้';
       tenantTone = 'scrutiny';
       nextStatus = 'tense';
-      next.heat = clamp(safeNum(next.heat, 0) + 2, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) + (hasParking || hasStorage ? 1 : 2), 0, 100);
       for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) - 6, 0, 100);
-      effectNote = 'เปิดโปงพิรุธลับในห้อง · เพ่งเล็ง +2%';
+      effectNote = (hasParking || hasStorage)
+        ? 'เปิดโปงพิรุธลับในห้อง · เพ่งเล็ง +1% (พื้นที่ B1 ช่วยคุมระเบียบ)'
+        : 'เปิดโปงพิรุธลับในห้อง · เพ่งเล็ง +2%';
     } else if (isShady && !isAlreadyTense) {
       tenantText = 'ออกใบเตือนกันแรงขนาดนี้ เดี๋ยวมีคนส่งเรื่องให้นักข่าวซอย 9 ดูนะว่าหอนี้คุมยังไง';
       tenantBadge = 'ขู่แฉ';
       tenantTone = 'scrutiny';
       nextStatus = 'tense';
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 3, 0, 100);
+      const riskAdd = hasShrine ? 2 : 3;
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + riskAdd, 0, 100);
       next.heat = clamp(safeNum(next.heat, 0) + 1, 0, 100);
       for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) - 5, 0, 100);
-      effectNote = 'เพจแฉ +3% · เพ่งเล็ง +1%';
+      effectNote = hasShrine
+        ? 'เพจแฉ +2% (ศาลพระภูมิช่วยลดแรงปะทะ) · เพ่งเล็ง +1%'
+        : 'เพจแฉ +3% · เพ่งเล็ง +1%';
     } else {
-      const warnAcceptLines = [
-        'รับใบเตือนแล้ว เดี๋ยวรีบแก้ทันที อย่าเพิ่งถึงขั้นปรับหรือเชิญออกเลยนะ',
-        'ยอมรับผิดตามใบเตือน เดี๋ยวเคลียร์ห้องให้เรียบร้อยตามที่นิติแจ้ง',
-      ];
+      const b1OrderNote = hasStorage
+        ? 'รับใบเตือนแล้ว เดี๋ยวขนของส่วนเกินลงห้องเก็บของ B1 ให้เรียบร้อยตามที่นิติแจ้ง'
+        : (hasParking
+          ? 'รับใบเตือนแล้ว เดี๋ยวจัดการรถและของหน้าทางเดินลงลานจอด B1 ให้เป็นระเบียบเลย'
+          : null);
+      const warnAcceptLines = b1OrderNote
+        ? [b1OrderNote, 'ยอมรับผิดตามใบเตือน เดี๋ยวเคลียร์ห้องให้เรียบร้อยตามที่นิติแจ้ง']
+        : [
+            'รับใบเตือนแล้ว เดี๋ยวรีบแก้ทันที อย่าเพิ่งถึงขั้นปรับหรือเชิญออกเลยนะ',
+            'ยอมรับผิดตามใบเตือน เดี๋ยวเคลียร์ห้องให้เรียบร้อยตามที่นิติแจ้ง',
+          ];
       tenantText = warnAcceptLines[(hVal >> 3) % warnAcceptLines.length];
       tenantBadge = 'ยอมจำนน';
       tenantTone = 'accept';
       nextStatus = 'resolved';
-      next.heat = clamp(safeNum(next.heat, 0) - 2, 0, 100);
+      const heatDrop = (hasStorage || hasParking) ? 3 : 2;
+      const moodPenalty = (hasStorage || hasParking) ? 3 : 4;
+      next.heat = clamp(safeNum(next.heat, 0) - heatDrop, 0, 100);
       next.pageRisk = clamp(safeNum(next.pageRisk, 0) + (isAlreadyTense ? 1 : 0), 0, 100);
-      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) - 4, 0, 100);
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) - moodPenalty, 0, 100);
       for (const m of callerMembers) m.mood = clamp(safeNum(m.mood, 50) + 3, 0, 100);
-      effectNote = isAlreadyTense ? 'เคลียร์เธรดเด็ดขาด · เพ่งเล็ง -2%, เพจแฉ +1%' : 'เพ่งเล็ง -2% · ลูกบ้านยอมรับใบเตือน';
+      const b1Tag = (hasStorage || hasParking) ? ' · B1 ช่วยจัดระเบียบ' : '';
+      effectNote = isAlreadyTense
+        ? `เคลียร์เธรดเด็ดขาด · เพ่งเล็ง -${heatDrop}%, เพจแฉ +1%${b1Tag}`
+        : `เพ่งเล็ง -${heatDrop}% · ลูกบ้านยอมรับใบเตือน${b1Tag}`;
     }
   } else if (action === 'voucher') {
-    next.cash = Math.round(safeNum(next.cash, 0) - CHAT_VOUCHER_COST);
+    next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - CHAT_VOUCHER_COST));
+    const shrineExtra = hasShrine ? 1 : 0;
     if (isShady && isAlreadyTense) {
       tenantText = 'ได้สลิปปลอบใจแล้ว รอบนี้ถือว่านิติใจป้ำนะ จะยอมเงียบให้ก่อนแล้วกัน';
       tenantBadge = 'ประชดแต่ยอม';
       tenantTone = 'sarcasm';
       nextStatus = 'resolved';
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - (2 + shrineExtra), 0, 100);
       next.heat = clamp(safeNum(next.heat, 0) + 1, 0, 100);
       for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 5, 0, 100);
       for (const m of callerMembers) m.mood = clamp(safeNum(m.mood, 50) + 6, 0, 100);
-      effectNote = `จ่าย ${CHAT_VOUCHER_COST} บาท · เพจแฉ -2%, เพ่งเล็ง +1%`;
+      effectNote = `จ่าย ${CHAT_VOUCHER_COST} บาท · เพจแฉ -${2 + shrineExtra}%, เพ่งเล็ง +1%${hasShrine ? ' (ศาลพระภูมิช่วยเสริม)' : ''}`;
     } else {
       const voucherLines = [
         'ขอบคุณมากเลยนิติ ใจดีสุด ๆ เรื่องนี้จบกันด้วยดีเลยจ้า',
@@ -3244,11 +3318,17 @@ export function replyJuristicChat(state, chatId, action) {
       tenantBadge = 'ยอมรับ';
       tenantTone = 'accept';
       nextStatus = 'resolved';
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 3, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - (3 + shrineExtra), 0, 100);
       for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 8, 0, 100);
       for (const m of callerMembers) m.mood = clamp(safeNum(m.mood, 50) + 8, 0, 100);
-      effectNote = `จ่าย ${CHAT_VOUCHER_COST} บาท · อารมณ์ +8, เพจแฉ -3%`;
+      effectNote = `จ่าย ${CHAT_VOUCHER_COST} บาท · อารมณ์ +8, เพจแฉ -${3 + shrineExtra}%${hasShrine ? ' (ศาลพระภูมิช่วยเสริม)' : ''}`;
     }
+  }
+
+  const nextTurns = curTurns + 1;
+  if (nextTurns >= CHAT_MAX_REPLY_TURNS && nextStatus !== 'resolved') {
+    nextStatus = 'resolved';
+    effectNote = `${effectNote} · ปิดเธรดครบ ${CHAT_MAX_REPLY_TURNS} รอบ`;
   }
 
   const tenantBubble = {
@@ -3265,6 +3345,7 @@ export function replyJuristicChat(state, chatId, action) {
   };
 
   msg.replies = [...msg.replies, juristicBubble, tenantBubble].slice(-6);
+  msg.replyTurns = nextTurns;
   msg.threadStatus = nextStatus;
   msg.read = true;
   next.chatNotices = next.chats;
@@ -3275,6 +3356,7 @@ export function replyJuristicChat(state, chatId, action) {
     ok: true,
     state: next,
     action,
+    replyTurns: nextTurns,
     threadStatus: nextStatus,
     juristicBubble,
     tenantBubble,

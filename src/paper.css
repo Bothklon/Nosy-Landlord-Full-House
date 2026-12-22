@@ -995,6 +995,28 @@ button:active:not(:disabled) {
   flex-shrink: 0;
 }
 
+.communal-item-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.communal-stat-line {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--teal, #2A727E);
+  line-height: 1.35;
+}
+
+.communal-demolish-btn {
+  min-height: 44px;
+  min-width: 88px;
+  padding: 6px 10px;
+  font-size: 14px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 /* Bottom Sheet Dialog — Warm Cream reading surface framed in Shadowbox Navy + Coral */
 dialog#sheet {
   border: 0;

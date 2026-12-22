@@ -418,6 +418,7 @@ function handleAction(target) {
     if (!res.ok) {
       if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอส่งสลิปปลอบใจ (300 บาท)');
       if (res.error === 'THREAD_ALREADY_RESOLVED') return showToast('เธรดนี้เคลียร์เรียบร้อยแล้ว');
+      if (res.error === 'MAX_REPLY_TURNS') return showToast('โต้ตอบเธรดนี้ครบ 3 รอบแล้ว');
       return showToast('ตอบกลับเธรดนี้ไม่ได้');
     }
     audioSfx.play(replyAct === 'voucher' ? 'coin' : 'click', { force: true });

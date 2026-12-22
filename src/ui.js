@@ -973,11 +973,13 @@ export function renderSheet(sheetEl, state, uiState) {
                   : (primary.kind === 'quest' ? ' quest' : ''))));
           const threadBox = h('div', { class: `chat-thread${extraCls}`, 'data-thread-id': primary.id });
 
+          const replyTurns = Math.max(0, Math.floor(Number(primary.replyTurns) || 0));
           if (threadStatus && statusMetaMap[threadStatus]) {
             const stMeta = statusMetaMap[threadStatus];
             const stBar = h('div', { class: 'chat-thread-bar' });
+            const turnLabel = replyTurns > 0 ? ` · โต้ตอบ ${replyTurns}/3` : '';
             stBar.append(
-              h('span', { class: 'chat-thread-label' }, `เธรดสัปดาห์ที่ ${primary.week}`),
+              h('span', { class: 'chat-thread-label' }, `เธรดสัปดาห์ที่ ${primary.week}${turnLabel}`),
               h('span', { class: `chat-status-pill ${stMeta.cls}`, 'data-thread-status': threadStatus }, stMeta.label)
             );
             threadBox.appendChild(stBar);
@@ -1147,9 +1149,9 @@ export function renderSheet(sheetEl, state, uiState) {
             }
           }
 
-          // v0.2.7.1: Primary Juristic reply commands per thread (when not resolved and not dedicated pending action)
-          const isDedicatedPending = (primary.kind === 'rent_defer' || primary.kind === 'quest') && primary.actionState === 'pending';
-          if (!isDedicatedPending && threadStatus !== 'resolved') {
+          // v0.2.7.2: Primary Juristic reply commands per thread (block only rent_defer pending, cap at 3 turns)
+          const isDedicatedPending = primary.kind === 'rent_defer' && primary.actionState === 'pending';
+          if (!isDedicatedPending && threadStatus !== 'resolved' && replyTurns < 3) {
             const cmdRow = h('div', { class: 'chat-actions chat-juristic-actions' });
             cmdRow.append(
               h('button', {
@@ -1937,24 +1939,37 @@ export function renderSheet(sheetEl, state, uiState) {
       }
       body.appendChild(meterCard);
 
+      const formatCommunalStats = (meta) => {
+        if (!meta) return '';
+        const parts = [];
+        if (meta.weeklyIncome) parts.push(`รายได้ +${Number(meta.weeklyIncome).toLocaleString()}/สัปดาห์`);
+        if (meta.moodBonus) parts.push(`อารมณ์ +${meta.moodBonus}`);
+        if (meta.pageRiskReduce) parts.push(`เพจแฉ -${meta.pageRiskReduce}`);
+        if (meta.heatReduce) parts.push(`เพ่งเล็ง -${meta.heatReduce}`);
+        const upkeep = Number(meta.weeklyUpkeep) || 0;
+        parts.push(upkeep > 0 ? `ค่าบำรุง -${upkeep.toLocaleString()}/สัปดาห์` : 'ค่าบำรุง 0/สัปดาห์');
+        return parts.join(' · ');
+      };
+
       // Installed zones on this communal floor
       if (summary.items.length > 0) {
         const instCard = h('div', { class: 'card-item' });
         instCard.appendChild(h('span', { class: 'card-title' }, `ติดตั้งแล้ว (${summary.items.length} รายการ)`));
         for (const it of summary.items) {
           const meta = getCommunalItemMeta(selZone, it.id);
-          const refund = Math.round((meta?.cost || 0) * 0.5);
+          const refund = Math.max(0, Math.round((Number(meta?.cost) || 0) * 0.5));
           const iRow = h('div', { class: 'rule-row' });
-          const iInfo = h('div', {});
+          const iInfo = h('div', { class: 'communal-item-info' });
           iInfo.append(
             h('div', { class: 'card-title' }, `${meta?.name || it.id} (${it.slots} ช่อง)`),
-            h('p', { class: 'card-desc' }, `ช่องที่ ${it.startSlot + 1}${it.slots > 1 ? `-${it.startSlot + it.slots}` : ''} · ${meta?.desc || ''}`)
+            h('p', { class: 'card-desc' }, `ช่องที่ ${it.startSlot + 1}${it.slots > 1 ? `-${it.startSlot + it.slots}` : ''}`),
+            h('p', { class: 'communal-stat-line' }, formatCommunalStats(meta))
           );
           iRow.append(
             iInfo,
             h('button', {
               type: 'button',
-              class: 'btn-ghost rule-toggle-btn',
+              class: 'btn-ghost rule-toggle-btn communal-demolish-btn',
               'data-act': 'demolishCommunal',
               'data-zone': selZone,
               'data-start-slot': it.startSlot,
@@ -1980,7 +1995,11 @@ export function renderSheet(sheetEl, state, uiState) {
             ? h('span', { class: 'card-cost' }, `${item.cost.toLocaleString()} บาท`)
             : hIcon('span', { class: 'tag tag-locked' }, 'lock', 'ล็อกอยู่', 13)
         );
-        cCard.append(cTop, h('p', { class: 'card-desc' }, item.desc));
+        cCard.append(
+          cTop,
+          h('p', { class: 'card-desc' }, item.desc),
+          h('p', { class: 'communal-stat-line' }, formatCommunalStats(item))
+        );
         if (!ul.unlocked) {
           cCard.appendChild(hIcon('p', { class: 'lock-banner' }, 'lock', ul.reason, 14));
         } else if (!hasSpace) {

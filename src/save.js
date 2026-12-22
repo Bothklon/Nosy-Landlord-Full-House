@@ -383,6 +383,7 @@ export function normalizeState(raw) {
       escalated: Boolean(m?.escalated),
       actionState: typeof m?.actionState === 'string' ? m.actionState : null,
       threadStatus: validStatuses.includes(m?.threadStatus) ? m.threadStatus : defaultStatus,
+      replyTurns: Math.max(0, Math.min(3, Math.floor(safeNum(m?.replyTurns, Math.floor(rawReplies.length / 2))))),
       replies: rawReplies.slice(-6).map((r) => ({
         id: String(r?.id || `rep_${out.seq += 1}`),
         senderRole: r?.senderRole === 'juristic' ? 'juristic' : 'tenant',

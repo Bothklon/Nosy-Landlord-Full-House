@@ -1553,38 +1553,38 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
   });
   const gFront = el('g', { class: 'layer-b1-front' });
 
-  // Ground-cut strata divider between road bottom (streetY + 92) and B1 ceiling (streetY + 108)
+  // Ground-cut strata divider aligned cleanly with F1 building edges (bX .. bX + buildingW)
   const cutY = streetY + 92;
   const cutH = Math.max(12, B1_GROUND_GAP - 92);
   gBack.appendChild(el('rect', {
     class: 'b1-ground-curb',
-    x: bX - 30,
+    x: bX,
     y: cutY,
-    width: buildingW + 60,
+    width: buildingW,
     height: 4,
-    fill: '#60738A',
+    fill: '#758CA6',
   }));
   gBack.appendChild(el('rect', {
     class: 'b1-earth-cut',
-    x: bX - 30,
+    x: bX,
     y: cutY + 4,
-    width: buildingW + 60,
+    width: buildingW,
     height: cutH - 4,
     fill: '#3B2F27',
   }));
   // Subtle papercut strata diagonal ticks & soil highlight along the earth cut
   let strataD = '';
-  for (let sx = bX - 18; sx < bX + buildingW + 20; sx += 26) {
+  for (let sx = bX + 8; sx < bX + buildingW - 12; sx += 26) {
     strataD += `M${sx} ${cutY + cutH - 1}l8 -${Math.max(6, cutH - 6)}`;
   }
-  gBack.appendChild(l(strataD, '#57463A', 1.4));
+  gBack.appendChild(l(strataD, '#5E4B3E', 1.4));
   gBack.appendChild(el('rect', {
-    x: bX - 8,
+    x: bX,
     y: b1Y - 3,
-    width: buildingW + 16,
+    width: buildingW,
     height: 4,
     rx: 1.5,
-    fill: '#475D7A',
+    fill: '#567091',
   }));
 
   // Outer concrete/navy basement shell
@@ -1687,22 +1687,32 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
     gBack.appendChild(itemG);
   }
 
-  // Empty B1 slots (up to 5 slots)
+  // Empty B1 slots (up to 5 slots) — high-contrast mobile 390x844 styling
   for (let s = 0; s < 5; s += 1) {
     if (occupied.has(s)) continue;
     const sx = slotLeftX(s) + 6;
+    const sw = DIM.slotW - 12;
     gBack.appendChild(el('rect', {
+      class: 'b1-empty-slot',
       x: sx,
       y: b1Y + 10,
-      width: DIM.slotW - 12,
+      width: sw,
       height: b1H - 20,
-      rx: 5,
-      fill: '#23354C',
-      stroke: '#5E7C9E',
-      'stroke-width': 1.6,
-      'stroke-dasharray': '6 4',
+      rx: 6,
+      fill: '#2B4361',
+      stroke: '#9CC4EA',
+      'stroke-width': 2,
+      'stroke-dasharray': '7 4',
     }));
-    gBack.appendChild(thaiLabel(sx + (DIM.slotW - 12) / 2, b1Y + 48, `B1 ช่อง ${s + 1} ว่าง`, { size: 12, fill: '#B6CAE0', weight: 700 }));
+    gBack.appendChild(el('rect', {
+      x: sx + 10,
+      y: b1Y + 16,
+      width: sw - 20,
+      height: 4,
+      rx: 2,
+      fill: '#4D7098',
+    }));
+    gBack.appendChild(thaiLabel(sx + sw / 2, b1Y + 51, `B1 ช่อง ${s + 1} ว่าง`, { size: 13, fill: '#F4F8FC', weight: 800 }));
   }
 
   // Click target to open communal B1 manager
