@@ -1605,6 +1605,30 @@ dialog#sheet[open] #toast.show {
   width: 100%;
 }
 
+.audio-channel-card {
+  gap: 10px;
+}
+
+.audio-vol-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+.audio-vol-btn {
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 14px;
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+
+.audio-vol-btn.is-active {
+  border-color: #1B4D56;
+  font-weight: 700;
+}
+
 .install-guide-card {
   gap: 12px;
 }

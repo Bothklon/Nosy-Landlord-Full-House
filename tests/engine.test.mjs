@@ -5,6 +5,19 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadDataInNode } from '../src/data-store.js';
+import { createAudioSfx } from '../src/audio-sfx.js';
+import {
+  AUDIO_PREFS_KEY,
+  BGM_PROGRESSIONS,
+  DEFAULT_AUDIO_PREFS,
+  BASE_BGM_GAIN,
+  BASE_AMBIENT_GAIN,
+  loadAudioPrefs,
+  saveAudioPrefs,
+  resolveBgmMood,
+  resolveAmbientScene,
+  createAudioBgm,
+} from '../src/audio-bgm.js';
 import {
   GAME_VERSION,
   SAVE_VERSION,
@@ -187,7 +200,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.7');
+  assert.equal(GAME_VERSION, '0.3.8');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4485,4 +4498,97 @@ test('v0.3.7: sw.js skips version.json & cross-origin, precaches only existing f
   assert.equal(shouldNotifyVersionChange('0.3.6', '0.3.7'), true);
   assert.equal(shouldNotifyVersionChange('0.3.7', '0.3.7'), false);
   assert.equal(shouldNotifyVersionChange('1.0.0', '0.3.7'), true);
+});
+
+test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, separated prefs, Node safety & zero RNG drift', () => {
+  // 1. Safety & copy gate on audio-bgm.js and audio-sfx.js
+  const emojiRe = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const forbiddenRe = /\b(Heat|Risk|Clean|Dirty|Swap|Buff|Debuff|Cooldown|Synergy|What's New)\b|ซองเทา|ครับ|ค่ะ|คะ|โยม/i;
+  for (const rel of ['src/audio-bgm.js', 'src/audio-sfx.js']) {
+    const txt = readFileSync(resolve(rootDir, rel), 'utf8');
+    assert.equal(/\.innerHTML\b|<filter\b|\bblur\s*\(|backdrop-filter/i.test(txt), false, `${rel} forbidden API`);
+    assert.equal(emojiRe.test(txt), false, `${rel} must have zero emojis`);
+    assert.equal(forbiddenRe.test(txt), false, `${rel} must have zero forbidden words`);
+    assert.equal(/square|sawtooth/i.test(rel === 'src/audio-bgm.js' ? txt : ''), false, 'audio-bgm.js must avoid harsh square/sawtooth waves');
+  }
+
+  // 2. PRECACHE_URLS includes audio-bgm.js and audio-sfx.js
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("'./src/audio-bgm.js'"), 'sw.js PRECACHE_URLS must include ./src/audio-bgm.js');
+  assert.ok(swCode.includes("'./src/audio-sfx.js'"), 'sw.js PRECACHE_URLS must include ./src/audio-sfx.js');
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.8';"));
+
+  // 3. Version sync across 6 spots + shouldNotifyVersionChange
+  assert.equal(GAME_VERSION, '0.3.8');
+  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, '0.3.8');
+  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, '0.3.8');
+  assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, '0.3.8');
+  assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes('?v=0.3.8'));
+  assert.equal(shouldNotifyVersionChange('0.3.7', '0.3.8'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.8', '0.3.8'), false);
+
+  // 4. Mood resolver by season / mutator / majorEvent / attention level
+  const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
+  const rainyMood = resolveBgmMood({ seasonInfo: getSeasonInfo(20), mutator: null });
+  const floodMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1, 'permanent_flood'), mutator: 'permanent_flood' });
+  const hauntedMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: 'haunted_dorm' });
+  const tenseMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), majorEventOpen: true });
+  const highAttnMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), attentionLevel: 72 });
+  assert.equal(summerMood.id, 'cozy');
+  assert.equal(rainyMood.id, 'rainy');
+  assert.ok(rainyMood.filterCutoff < summerMood.filterCutoff, 'rainy mood should lower filter cutoff');
+  assert.equal(floodMood.id, 'rainy');
+  assert.equal(hauntedMood.id, 'haunted');
+  assert.equal(tenseMood.id, 'tense');
+  assert.equal(highAttnMood.id, 'tense');
+  assert.ok(Object.keys(BGM_PROGRESSIONS).length >= 4);
+
+  // 5. Ambient scene resolver
+  const dayAmb = resolveAmbientScene({ seasonInfo: getSeasonInfo(1), timeOfDay: 'morning', mutator: null });
+  const nightAmb = resolveAmbientScene({ seasonInfo: getSeasonInfo(1), timeOfDay: 'night', mutator: null });
+  const rainyAmb = resolveAmbientScene({ seasonInfo: getSeasonInfo(20), timeOfDay: 'evening', mutator: null });
+  const floodAmb = resolveAmbientScene({ seasonInfo: getSeasonInfo(1, 'permanent_flood'), timeOfDay: 'morning', mutator: 'permanent_flood' });
+  assert.ok(dayAmb.layers.breeze > 0 && dayAmb.layers.birds > 0 && dayAmb.layers.rain === 0);
+  assert.ok(nightAmb.layers.crickets > 0 && nightAmb.layers.birds === 0);
+  assert.ok(rainyAmb.layers.rain > 0.7);
+  assert.ok(floodAmb.layers.rain > 0.7);
+
+  // 6. Soft default gain targets
+  assert.ok(BASE_BGM_GAIN >= 0.16 && BASE_BGM_GAIN <= 0.24);
+  assert.ok(BASE_AMBIENT_GAIN >= 0.12 && BASE_AMBIENT_GAIN <= 0.2);
+
+  // 7. Separated localStorage prefs with graceful fallback
+  const memMap = new Map();
+  const mockStore = {
+    getItem: (k) => (memMap.has(k) ? memMap.get(k) : null),
+    setItem: (k, v) => memMap.set(k, String(v)),
+  };
+  assert.deepEqual(loadAudioPrefs(mockStore), DEFAULT_AUDIO_PREFS);
+  assert.equal(saveAudioPrefs({ bgmEnabled: false, ambientEnabled: true, bgmVolume: 'low', ambientVolume: 'high' }, mockStore), true);
+  assert.ok(memMap.has(AUDIO_PREFS_KEY));
+  assert.deepEqual(loadAudioPrefs(mockStore), {
+    bgmEnabled: false,
+    ambientEnabled: true,
+    bgmVolume: 'low',
+    ambientVolume: 'high',
+  });
+
+  // 8. Node/headless safety without window.AudioContext + zero game RNG mutation
+  const state = createInitialState(20261222);
+  const rngBefore = state.rngState;
+  const hrBefore = state.hrRngState;
+  const sfx = createAudioSfx({ muted: false });
+  const bgm = createAudioBgm({ audioSfx: sfx, prefs: DEFAULT_AUDIO_PREFS });
+  assert.equal(bgm.unlock(), false, 'unlock must safely return false when AudioContext is absent');
+  bgm.updateContext({ seasonInfo: getSeasonInfo(state.week, state.mutator), timeOfDay: 'night', mutator: 'haunted_dorm' });
+  bgm.setHidden(true);
+  bgm.setHidden(false);
+  bgm.setBgmEnabled(false);
+  bgm.setAmbientEnabled(false);
+  bgm.setBgmVolume('high');
+  bgm.setAmbientVolume('low');
+  assert.equal(bgm.getState().schedulerRunning, false);
+  bgm.dispose();
+  assert.equal(state.rngState, rngBefore, 'audio subsystem must never mutate rngState');
+  assert.equal(state.hrRngState, hrBefore, 'audio subsystem must never mutate hrRngState');
 });

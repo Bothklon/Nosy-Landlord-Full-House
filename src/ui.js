@@ -3213,6 +3213,65 @@ export function renderSheet(sheetEl, state, uiState) {
       }, 'sound', 'ทดสอบเสียงหอพัก', 15)
     );
 
+    const makeVolRow = (actName, currentLevel, disabledFlag) => {
+      const row = h('div', { class: 'audio-vol-row', role: 'group', 'aria-label': 'ระดับความดัง' });
+      const opts = [
+        { id: 'low', label: 'เบา' },
+        { id: 'medium', label: 'กลาง' },
+        { id: 'high', label: 'ดัง' },
+      ];
+      for (const opt of opts) {
+        const isActive = (currentLevel || 'medium') === opt.id;
+        row.appendChild(h('button', {
+          type: 'button',
+          class: isActive ? 'btn-sage audio-vol-btn is-active' : 'btn-ghost audio-vol-btn',
+          'data-act': actName,
+          'data-vol': opt.id,
+          'aria-pressed': String(isActive),
+          disabled: Boolean(disabledFlag),
+        }, opt.label));
+      }
+      return row;
+    };
+
+    const bgmOn = uiState.bgmEnabled !== false;
+    const bgmCard = h('div', { class: 'card-item audio-channel-card' });
+    const bgmRow = h('div', { class: 'rule-row' });
+    const bgmInfo = h('div', {});
+    bgmInfo.append(
+      hIcon('div', { class: 'card-title' }, 'music', 'เพลงพื้นหลัง (BGM)', 16),
+      h('p', { class: 'card-desc' }, bgmOn ? `Lo-fi ซอย 9 · ${uiState.bgmMoodLabel || 'ซอย 9 ชิล ๆ'} (เริ่มเล่นหลังแตะจอครั้งแรก)` : 'ปิดเพลงพื้นหลังอยู่')
+    );
+    bgmRow.append(
+      bgmInfo,
+      h('button', {
+        type: 'button',
+        class: bgmOn ? 'btn-sage rule-toggle-btn' : 'btn-ghost rule-toggle-btn',
+        'data-act': 'toggleBgm',
+        'aria-pressed': String(bgmOn),
+      }, bgmOn ? 'เปิดอยู่' : 'ปิดอยู่')
+    );
+    bgmCard.append(bgmRow, makeVolRow('setBgmVolume', uiState.bgmVolume, !bgmOn));
+
+    const ambOn = uiState.ambientEnabled !== false;
+    const ambCard = h('div', { class: 'card-item audio-channel-card' });
+    const ambRow = h('div', { class: 'rule-row' });
+    const ambInfo = h('div', {});
+    ambInfo.append(
+      hIcon('div', { class: 'card-title' }, 'breeze', 'เสียงบรรยากาศซอย 9', 16),
+      h('p', { class: 'card-desc' }, ambOn ? `${uiState.ambientLabel || 'ลมซอย 9 เบา ๆ และเสียงนก'} (ปรับตามฤดูและเวลา)` : 'ปิดเสียงบรรยากาศอยู่')
+    );
+    ambRow.append(
+      ambInfo,
+      h('button', {
+        type: 'button',
+        class: ambOn ? 'btn-sage rule-toggle-btn' : 'btn-ghost rule-toggle-btn',
+        'data-act': 'toggleAmbient',
+        'aria-pressed': String(ambOn),
+      }, ambOn ? 'เปิดอยู่' : 'ปิดอยู่')
+    );
+    ambCard.append(ambRow, makeVolRow('setAmbientVolume', uiState.ambientVolume, !ambOn));
+
     const saveCard = h('div', { class: 'card-item' });
     saveCard.append(
       h('span', { class: 'card-title' }, 'รหัสย้ายเครื่อง (NLFH1.)'),
@@ -3255,6 +3314,8 @@ export function renderSheet(sheetEl, state, uiState) {
     body.append(
       modeCard,
       soundCard,
+      bgmCard,
+      ambCard,
       saveCard
     );
     if (installCard) body.appendChild(installCard);

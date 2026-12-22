@@ -1,5 +1,6 @@
 /**
- * Zero-Dependency Web Audio SFX Synthesizer (Nosy Landlord: Full House v0.2.6)
+ * Zero-Dependency Web Audio SFX Synthesizer & Shared Audio Graph (Nosy Landlord: Full House v0.3.8)
+ * - Single shared AudioContext with separate GainNodes: sfxGain, bgmGain, ambientGain
  * - Unlocks cleanly on first user gesture (iOS Safari / Android Chrome / Desktop)
  * - Respects mute toggle & localStorage state
  * - Per-sound throttling prevents audio spam at 4x/8x game speeds
@@ -19,10 +20,23 @@ const MIN_INTERVAL_MS = {
   moodDown: 240,
 };
 
+const DEFAULT_BUS_GAINS = Object.freeze({
+  sfx: 0.16,
+  bgm: 0.2,
+  ambient: 0.16,
+});
+
 export function createAudioSfx({ muted = false } = {}) {
   let isMutedFlag = Boolean(muted);
   let ctx = null;
-  let masterGain = null;
+  let masterGain = null; // Alias for sfxGain (backward-compatible)
+  let bgmGain = null;
+  let ambientGain = null;
+  let busTargets = {
+    sfx: isMutedFlag ? 0 : DEFAULT_BUS_GAINS.sfx,
+    bgm: 0,
+    ambient: 0,
+  };
   const lastPlayedAt = new Map();
 
   function ensureContext() {
@@ -34,17 +48,61 @@ export function createAudioSfx({ muted = false } = {}) {
     try {
       ctx = new AudioCtx();
       masterGain = ctx.createGain();
-      masterGain.gain.value = isMutedFlag ? 0 : 0.16;
+      masterGain.gain.value = busTargets.sfx;
       masterGain.connect(ctx.destination);
+
+      bgmGain = ctx.createGain();
+      bgmGain.gain.value = busTargets.bgm;
+      bgmGain.connect(ctx.destination);
+
+      ambientGain = ctx.createGain();
+      ambientGain.gain.value = busTargets.ambient;
+      ambientGain.connect(ctx.destination);
+
       return ctx;
     } catch {
       ctx = null;
       masterGain = null;
+      bgmGain = null;
+      ambientGain = null;
       return null;
     }
   }
 
-  function unlock() {
+  function getContext() {
+    return ctx;
+  }
+
+  function getBus(name = 'sfx') {
+    if (!ctx) return null;
+    if (name === 'bgm') return bgmGain;
+    if (name === 'ambient') return ambientGain;
+    return masterGain;
+  }
+
+  function setBusGain(name, value, rampSec = 0.08) {
+    const safeVal = Math.max(0, Math.min(1, Number.isFinite(Number(value)) ? Number(value) : 0));
+    if (name === 'bgm' || name === 'ambient' || name === 'sfx') {
+      busTargets[name] = safeVal;
+    }
+    const node = getBus(name);
+    if (!node || !ctx) return false;
+    try {
+      const now = ctx.currentTime;
+      node.gain.cancelScheduledValues?.(now);
+      if (rampSec <= 0.001) {
+        node.gain.setValueAtTime(safeVal, now);
+      } else {
+        node.gain.setTargetAtTime(safeVal, now, Math.max(0.01, rampSec / 3));
+      }
+      return true;
+    } catch {
+      try { node.gain.value = safeVal; } catch {}
+      return false;
+    }
+  }
+
+  function resume() {
     const c = ensureContext();
     if (!c) return false;
     if ((c.state === 'suspended' || c.state === 'interrupted') && typeof c.resume === 'function') {
@@ -54,6 +112,10 @@ export function createAudioSfx({ muted = false } = {}) {
       } catch {}
     }
     return true;
+  }
+
+  function unlock() {
+    return resume();
   }
 
   function suspend() {
@@ -70,17 +132,20 @@ export function createAudioSfx({ muted = false } = {}) {
 
   function setMuted(nextMuted) {
     isMutedFlag = Boolean(nextMuted);
-    if (masterGain && ctx) {
-      try {
-        masterGain.gain.setTargetAtTime(isMutedFlag ? 0 : 0.16, ctx.currentTime, 0.015);
-      } catch {
-        masterGain.gain.value = isMutedFlag ? 0 : 0.16;
-      }
-    }
+    setBusGain('sfx', isMutedFlag ? 0 : DEFAULT_BUS_GAINS.sfx, 0.045);
   }
 
   function isMuted() {
     return isMutedFlag;
+  }
+
+  function getDebugInfo() {
+    return {
+      hasContext: Boolean(ctx),
+      state: ctx ? ctx.state : 'none',
+      busTargets: { ...busTargets },
+      sfxMuted: isMutedFlag,
+    };
   }
 
   function tone(freqStart, freqEnd, durSec, { type = 'sine', vol = 0.6, delaySec = 0 } = {}) {
@@ -160,5 +225,17 @@ export function createAudioSfx({ muted = false } = {}) {
     return true;
   }
 
-  return { unlock, suspend, setMuted, isMuted, play };
+  return {
+    unlock,
+    resume,
+    suspend,
+    setMuted,
+    isMuted,
+    play,
+    ensureContext,
+    getContext,
+    getBus,
+    setBusGain,
+    getDebugInfo,
+  };
 }

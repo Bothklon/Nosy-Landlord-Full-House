@@ -93,6 +93,13 @@ import {
   ensureShadowboxDefs,
 } from './art.js';
 import { createAudioSfx } from './audio-sfx.js';
+import {
+  createAudioBgm,
+  loadAudioPrefs,
+  saveAudioPrefs,
+  resolveBgmMood,
+  resolveAmbientScene,
+} from './audio-bgm.js';
 import { createActorMotion } from './core/actor-motion.js';
 import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
@@ -204,6 +211,8 @@ let state = null;
 const timeCtrl = createTimeController({ speed: 1 });
 const visRng = createVisualRng(Date.now());
 const audioSfx = createAudioSfx({ muted: false });
+const initialAudioPrefs = loadAudioPrefs();
+const audioBgm = createAudioBgm({ audioSfx, prefs: initialAudioPrefs });
 ensureShadowboxDefs(sceneEl);
 const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
 const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), { visRng });
@@ -226,6 +235,24 @@ if (typeof window !== 'undefined') {
     isMuted: () => audioSfx.isMuted(),
     setMuted: (m) => audioSfx.setMuted(m),
     play: (name, opts) => audioSfx.play(name, opts),
+    getStatus: () => ({
+      sfx: audioSfx.getDebugInfo(),
+      bgm: audioBgm.getState(),
+    }),
+    isBgmEnabled: () => audioBgm.getPrefs().bgmEnabled,
+    isAmbientEnabled: () => audioBgm.getPrefs().ambientEnabled,
+    setBgmEnabled: (v) => {
+      const next = audioBgm.setBgmEnabled(v);
+      uiState.bgmEnabled = next;
+      saveAudioPrefs(audioBgm.getPrefs());
+      return next;
+    },
+    setAmbientEnabled: (v) => {
+      const next = audioBgm.setAmbientEnabled(v);
+      uiState.ambientEnabled = next;
+      saveAudioPrefs(audioBgm.getPrefs());
+      return next;
+    },
   });
   window.__nlfhJuice = Object.freeze({
     spawn: (opts) => spawnSceneJuiceFx(worldEl, opts),
@@ -323,6 +350,12 @@ const uiState = {
   showTitle: true,
   hasSavedGame: false,
   soundMuted: false,
+  bgmEnabled: initialAudioPrefs.bgmEnabled,
+  ambientEnabled: initialAudioPrefs.ambientEnabled,
+  bgmVolume: initialAudioPrefs.bgmVolume,
+  ambientVolume: initialAudioPrefs.ambientVolume,
+  bgmMoodLabel: 'ซอย 9 ชิล ๆ',
+  ambientLabel: 'ลมซอย 9 เบา ๆ และเสียงนก',
   modal: null,
   monthlyReport: null,
   lifeNotice: null,
@@ -444,9 +477,32 @@ function syncPauseFlags() {
   timeCtrl.setPauseFlag('inAppWarning', Boolean(uiState.inAppWarning));
 }
 
+function syncAudioContext() {
+  if (!state) return;
+  const snap = timeCtrl.getSnapshot();
+  const seasonInfo = getSeasonInfo(state.week, state.mutator);
+  const majorEventOpen = Boolean(
+    (uiState.modal && uiState.modal.kind === 'majorEvent')
+    || (state.majorEvent && state.majorEvent.pendingChoice)
+  );
+  const params = {
+    seasonInfo,
+    timeOfDay: snap.timeOfDay,
+    mutator: state.mutator || null,
+    majorEventOpen,
+    attentionLevel: Number(state.heat || 0),
+  };
+  const mood = resolveBgmMood(params);
+  const amb = resolveAmbientScene(params);
+  uiState.bgmMoodLabel = mood.label;
+  uiState.ambientLabel = amb.label;
+  audioBgm.updateContext(params);
+}
+
 function renderAll(forceWorld = false) {
   if (!state) return;
   syncPauseFlags();
+  syncAudioContext();
   const snap = timeCtrl.getSnapshot();
   stageEl.dataset.tod = snap.timeOfDay;
   stageEl.classList.toggle('is-paused', !timeCtrl.isRunning());
@@ -558,8 +614,45 @@ function handleAction(target) {
   }
   if (act === 'testSound') {
     audioSfx.unlock();
+    audioBgm.unlock();
     audioSfx.play('build', { force: true });
     showToast('ทดสอบเสียงหอพักเรียบร้อย');
+    return;
+  }
+  if (act === 'toggleBgm') {
+    audioBgm.unlock();
+    const next = audioBgm.setBgmEnabled(!uiState.bgmEnabled);
+    uiState.bgmEnabled = next;
+    saveAudioPrefs(audioBgm.getPrefs());
+    showToast(next ? 'เปิดเพลงพื้นหลัง (BGM) แล้ว' : 'ปิดเพลงพื้นหลัง (BGM) แล้ว');
+    renderAll();
+    return;
+  }
+  if (act === 'setBgmVolume') {
+    audioBgm.unlock();
+    const vol = target.dataset.vol || 'medium';
+    const next = audioBgm.setBgmVolume(vol);
+    uiState.bgmVolume = next;
+    saveAudioPrefs(audioBgm.getPrefs());
+    renderAll();
+    return;
+  }
+  if (act === 'toggleAmbient') {
+    audioBgm.unlock();
+    const next = audioBgm.setAmbientEnabled(!uiState.ambientEnabled);
+    uiState.ambientEnabled = next;
+    saveAudioPrefs(audioBgm.getPrefs());
+    showToast(next ? 'เปิดเสียงบรรยากาศซอย 9 แล้ว' : 'ปิดเสียงบรรยากาศซอย 9 แล้ว');
+    renderAll();
+    return;
+  }
+  if (act === 'setAmbientVolume') {
+    audioBgm.unlock();
+    const vol = target.dataset.vol || 'medium';
+    const next = audioBgm.setAmbientVolume(vol);
+    uiState.ambientVolume = next;
+    saveAudioPrefs(audioBgm.getPrefs());
+    renderAll();
     return;
   }
   if (act === 'closeModal') {
@@ -1317,11 +1410,12 @@ function handleAction(target) {
 // Delegated click handler (unlock Web Audio on first user gesture, play light tap SFX)
 document.addEventListener('click', (e) => {
   audioSfx.unlock();
+  audioBgm.unlock();
   if (performance.now() < suppressClickUntil && e.target.closest('#stage')) return;
   const target = e.target.closest('[data-act]');
   if (!target) return;
   const actName = target.dataset.act;
-  if (!['toggleSound', 'testSound', 'inspectRoom', 'confirmBuyElevator', 'confirmBuyKeycard'].includes(actName)) {
+  if (!['toggleSound', 'testSound', 'toggleBgm', 'setBgmVolume', 'toggleAmbient', 'setAmbientVolume', 'inspectRoom', 'confirmBuyElevator', 'confirmBuyKeycard'].includes(actName)) {
     audioSfx.play('tap');
   }
   handleAction(target);
@@ -1410,11 +1504,22 @@ stageEl.addEventListener('pointercancel', endPointer);
 document.addEventListener('visibilitychange', () => {
   syncPauseFlags();
   if (document.hidden) {
+    audioBgm.setHidden(true);
     audioSfx.suspend();
   } else {
+    audioBgm.setHidden(false);
     try {
       Promise.resolve(checkRemoteVersionThrottled(false)).catch(() => {});
     } catch {}
+  }
+});
+window.addEventListener('pagehide', () => {
+  audioBgm.setHidden(true);
+  audioSfx.suspend();
+});
+window.addEventListener('pageshow', () => {
+  if (!document.hidden) {
+    audioBgm.setHidden(false);
   }
 });
 new ResizeObserver(() => fitCamera()).observe(stageEl);
@@ -1438,6 +1543,7 @@ function loop(ts) {
     stageEl.classList.toggle('is-paused', !running);
     if (snap.timeOfDay !== lastLoopTod) {
       lastLoopTod = snap.timeOfDay;
+      syncAudioContext();
       redrawCtrl.redraw(state, {
         timeOfDay: snap.timeOfDay,
         tutorialTarget: getTutorialTargetKey(),

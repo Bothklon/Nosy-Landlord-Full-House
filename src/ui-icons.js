@@ -186,6 +186,20 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M16.5 8.5 C18.2 10.2 18.2 13.8 16.5 15.5 M19 6.5 C21.6 9.4 21.6 14.6 19 17.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round' })
     );
   },
+  music: (g) => {
+    g.append(
+      sEl('path', { d: 'M9 17.5 V6.2 L19 4.5 V15.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+      sEl('circle', { cx: 7, cy: 17.5, r: 2.6, fill: 'currentColor' }),
+      sEl('circle', { cx: 17, cy: 15.5, r: 2.6, fill: 'currentColor' })
+    );
+  },
+  breeze: (g) => {
+    g.append(
+      sEl('path', { d: 'M3.5 9.5 H14.5 C16.2 9.5 17.2 8.5 17.2 7 C17.2 5.6 16.1 4.6 14.8 4.6 C13.7 4.6 12.8 5.3 12.6 6.2', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round' }),
+      sEl('path', { d: 'M3.5 14 H18 C19.6 14 20.6 15 20.6 16.4 C20.6 17.8 19.5 18.8 18.2 18.8 C17.2 18.8 16.3 18.1 16.1 17.2', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round' }),
+      sEl('path', { d: 'M5.5 18.2 H11.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9, 'stroke-linecap': 'round' })
+    );
+  },
   elevator: (g) => {
     g.append(
       sEl('rect', { x: 4, y: 3.5, width: 16, height: 17, rx: 2, fill: '#1D3C52', stroke: '#14233C', 'stroke-width': 1.4 }),
