@@ -71,11 +71,11 @@ export function computeStructureKey(state, tutorialTarget) {
     .join(',');
   const pp = state.prestigeProps || {};
   const legendGold = getCollectionProgress(state)?.bonuses?.legendGoldSign ? 1 : 0;
-  const themeSig = `${state.buildingTheme || 'classic'}:${pp.gateArch ? 1 : 0}${pp.luckyCat ? 1 : 0}${pp.customSign ? 1 : 0}:${state.equippedTitleId || ''}:${state.customDormName || ''}:${legendGold}`;
+  const themeSig = `${state.buildingTheme || 'classic'}:${pp.gateArch ? 1 : 0}${pp.luckyCat ? 1 : 0}${pp.customSign ? 1 : 0}:${state.equippedTitleId || ''}:${state.customDormName || ''}:${legendGold}:roofSignV2`;
   return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${communalSig}#${themeSig}#${activeIds}#${tutorialTarget || ''}`;
 }
 
-export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null } = {}) {
+export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null, banterCtrl = null } = {}) {
   let lastStructureKey = '';
   let lastTimeOfDay = '';
   let lastSeasonKey = '';
@@ -150,6 +150,9 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
       if (actorMotion) {
         actorMotion.bindWorld(worldEl);
         actorMotion.syncActors(state, timeOfDay);
+      }
+      if (banterCtrl) {
+        banterCtrl.bindWorld(worldEl);
       }
       triggerBake(state, key, timeOfDay);
       return { rebuilt: true };

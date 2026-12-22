@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.3.0';
+export const GAME_VERSION = '0.3.1';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 
@@ -284,6 +284,14 @@ const DEFAULT_DATA = {
   arcs: { bubbleTtlMs: 8000, bubbles: [], arcs: [] },
   interviews: { firstImpressions: { default: 'แต่งตัวเรียบร้อย ยืนรอคุยรายละเอียดสัญญาอย่างใจเย็น' }, topics: [], responses: {} },
   chats: { chemistryMeta: [], complaints: {}, gossip: [], praises: {}, rentDefer: [], moveRefusals: {} },
+  banter: {
+    version: '0.3.1',
+    maxLineLength: 26,
+    pairs: [
+      { id: 'f1_fallback_1', category: 'F1', lineA: 'เครื่องนี้ปั่นเสร็จยัง', lineB: 'อีก 5 นาทีจ้า' },
+      { id: 'sec_fallback_1', category: 'gossip_secret', lineA: 'เมื่อคืนได้ยินเสียงแปลกปะ', lineB: 'ชู่ว เดี๋ยวนิติได้ยิน', secret: true },
+    ],
+  },
   whatsNew: { version: GAME_VERSION, highlights: [] },
 };
 
@@ -297,9 +305,14 @@ export function initGameData(loaded) {
     arcs: loaded.arcs || DEFAULT_DATA.arcs,
     interviews: loaded.interviews || DEFAULT_DATA.interviews,
     chats: loaded.chats || DEFAULT_DATA.chats,
+    banter: loaded.banter || DEFAULT_DATA.banter,
     whatsNew: loaded.whatsNew || DEFAULT_DATA.whatsNew,
   };
   return activeData;
+}
+
+export function getBanterData() {
+  return activeData.banter || DEFAULT_DATA.banter;
 }
 
 export function getGameData() {
@@ -428,6 +441,10 @@ export function createInitialState(seed = 20261221) {
     },
     mapRating: 4.2,
     moleRoomId: null,
+    eavesdropCount: 0,
+    lastEavesdropWeek: 0,
+    eavesdropWeekCount: 0,
+    lastMoleEavesdropWeek: 0,
     collection: {
       tenants: {},
       events: {},
@@ -3147,6 +3164,88 @@ function chatStableHash(str) {
  * - Appends witness bubble (senderRole: 'witness') when a 3rd active room exists on tense / zone_drama / complaint
  * - Deterministic via chatStableHash without consuming hrRngState/rngState.
  */
+export function eavesdropBanter(state, payload = {}) {
+  const next = cloneState(state);
+  const weekNow = Math.max(1, Math.floor(safeNum(next.week, 1)));
+  if (safeNum(next.lastEavesdropWeek, 0) !== weekNow) {
+    next.eavesdropWeekCount = 0;
+  }
+
+  const pA = payload?.speakerAId ? next.persons?.[payload.speakerAId] || null : null;
+  const pB = payload?.speakerBId ? next.persons?.[payload.speakerBId] || null : null;
+  // Deterministic hash (strictly zero mutations to hrRngState / rngState)
+  const hVal = chatStableHash(`${next.seed}:${weekNow}:${payload?.speakerAId || ''}:${payload?.speakerBId || ''}:${payload?.zone || ''}:${payload?.lineA || ''}`);
+
+  // Priority 1: Reveal unrevealed secretTrait on speaker A or B immediately
+  const hiddenCandidates = [pA, pB].filter((p) => p && p.status === 'active' && p.secretTrait && !p.hiddenRevealed);
+  if (hiddenCandidates.length > 0) {
+    const targetP = hiddenCandidates[hVal % hiddenCandidates.length];
+    targetP.hiddenRevealed = true;
+    next.eavesdropCount = Math.max(0, Math.floor(safeNum(next.eavesdropCount, 0))) + 1;
+    next.lastEavesdropWeek = weekNow;
+    if (next.stats && typeof next.stats === 'object') {
+      next.stats.shadyReveals = Math.max(0, Math.floor(safeNum(next.stats.shadyReveals, 0))) + 1;
+    }
+    unlockTenantLegendForPerson(next, targetP);
+    pushLog(next, `แอบฟังบทสนทนาของ ${targetP.name} จนเปิดโปงพิรุธลับได้ทันที!`, 'event');
+    return {
+      ok: true,
+      state: next,
+      outcome: 'secret_revealed',
+      revealedPersonId: targetP.id,
+      resultText: 'แอบฟังเจอพิรุธลับ!',
+    };
+  }
+
+  // Priority 2: Active moleRoomId clue (once per week)
+  const moleRoom = next.moleRoomId ? next.rooms?.[next.moleRoomId] || null : null;
+  if (moleRoom && safeNum(next.lastMoleEavesdropWeek, 0) < weekNow) {
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+    next.lastMoleEavesdropWeek = weekNow;
+    next.eavesdropCount = Math.max(0, Math.floor(safeNum(next.eavesdropCount, 0))) + 1;
+    next.lastEavesdropWeek = weekNow;
+    const moleFloor = Math.max(2, Math.floor(safeNum(moleRoom.floor, 2)));
+    pushLog(next, `แอบฟังได้เบาะแสหนอนบ่อนไส้! มีคนซุบซิบว่ามาจากแถวชั้น F${moleFloor} (เพจแฉ -2%)`, 'event');
+    return {
+      ok: true,
+      state: next,
+      outcome: 'mole_clue',
+      moleFloor,
+      resultText: 'ได้เบาะแสหนอนบ่อนไส้!',
+    };
+  }
+
+  // Priority 3: General banter eavesdrop (max 2 times per week)
+  const curWeekCount = Math.max(0, Math.floor(safeNum(next.eavesdropWeekCount, 0)));
+  if (curWeekCount < 2) {
+    next.eavesdropWeekCount = curWeekCount + 1;
+    next.eavesdropCount = Math.max(0, Math.floor(safeNum(next.eavesdropCount, 0))) + 1;
+    next.lastEavesdropWeek = weekNow;
+    for (const sp of [pA, pB]) {
+      if (sp && sp.status === 'active') {
+        sp.mood = clamp(safeNum(sp.mood, 50) + 2, 0, 100);
+      }
+    }
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 1, 0, 100);
+    const snippet = payload?.lineA ? ` "${String(payload.lineA).slice(0, 26)}"` : '';
+    pushLog(next, `แอบฟังบทซุบซิบในหอ${snippet} ได้ข้อมูลลูกบ้าน (อารมณ์ +2, เพจแฉ -1%)`, 'info');
+    return {
+      ok: true,
+      state: next,
+      outcome: 'gossip_info',
+      resultText: 'แอบฟังได้ข้อมูลหอ!',
+    };
+  }
+
+  return {
+    ok: false,
+    error: 'WEEKLY_QUOTA_REACHED',
+    state,
+    outcome: 'quota_full',
+    resultText: 'สัปดาห์นี้แอบฟังครบโควตาแล้ว',
+  };
+}
+
 export function replyJuristicChat(state, chatId, action) {
   if (!['mediate', 'warn', 'voucher', 'investigate'].includes(action)) {
     return { ok: false, error: 'UNKNOWN_CHAT_ACTION', state };
@@ -4593,6 +4692,7 @@ export function tickWeek(state) {
   const hrRng = createHrRng(next.hrRngState);
 
   next.week = safeNum(next.week, 1) + 1;
+  next.eavesdropWeekCount = 0;
   if (safeNum(next.ratingPenaltyWeeks, 0) > 0) {
     next.ratingPenaltyWeeks = Math.max(0, next.ratingPenaltyWeeks - 1);
   }

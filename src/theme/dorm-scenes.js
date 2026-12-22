@@ -486,12 +486,6 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
 export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
   const tp = getThemePalette(themeOpts.themeId);
   const prestigeProps = themeOpts.prestigeProps || {};
-  const isLegendGold = Boolean(themeOpts.isLegendGold);
-  const customDormName = typeof themeOpts.customDormName === 'string' ? themeOpts.customDormName.trim() : '';
-  const signTitleText = (prestigeProps.customSign && customDormName)
-    ? customDormName
-    : 'หอนี้มีเรื่อง · FULL HOUSE';
-  const equippedTitleLabel = typeof themeOpts.equippedTitleLabel === 'string' ? themeOpts.equippedTitleLabel.trim() : '';
 
   const roof = el('g', { class: 'layer-roof', 'data-building-theme': themeOpts.themeId || 'classic' });
   const baseY = bTop - 16;
@@ -508,10 +502,9 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
   tank.appendChild(paperShape(RR(tankX + 12, baseY - 51, 16, 5, 2), P.tealDark, { shadow: 1, rim: false }));
   roof.appendChild(tank);
 
-  // Center Signboard geometry
+  // Center Signboard horizontal reference (actual signboard renders on top of communal R in buildRoofSignLayer)
   const signW = Math.min(254, buildingW - 220);
   const signX = bX + (buildingW - signW) / 2;
-  const signY = bTop - 64;
 
   // Left-center rooftop props (vent pipe, AC condenser, roof planters — scales with 5+ slots)
   if (signX > bX + 170) {
@@ -560,43 +553,6 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
   dishG.appendChild(circle(dishX - 9, baseY - 37, 2.4, P.coral));
   roof.appendChild(dishG);
 
-  // Center Signboard (supports customDormName, golden 100% Legend border & equippedTitleLabel ribbon)
-  const signFrameCol = isLegendGold ? '#8B6508' : tp.signFrame;
-  const signBgCol = isLegendGold ? '#FFF7D6' : tp.signBg;
-  const signBorderCol = isLegendGold ? '#E2A93B' : tp.signBorder;
-  const signTextCol = isLegendGold ? '#4A3000' : tp.signText;
-  roof.appendChild(l(`M${signX + 30} ${signY + 34}v22M${signX + signW - 30} ${signY + 34}v22`, signFrameCol, 3.4));
-  roof.appendChild(paperShape(RR(signX, signY, signW, 38, 5), signFrameCol, { shadow: 3, rim: true, rimColor: tp.rim }));
-  roof.appendChild(paperShape(RR(signX + 4, signY + 4, signW - 8, 30, 3), signBgCol, { shadow: 1 }));
-  roof.appendChild(el('rect', { x: signX + 6, y: signY + 6, width: signW - 12, height: 26, rx: 2, fill: 'none', stroke: signBorderCol, 'stroke-width': isLegendGold ? 2.2 : 1.6 }));
-  if (tp.accentSecondary && !isLegendGold) {
-    roof.appendChild(el('rect', { x: signX + 2, y: signY + 2, width: signW - 4, height: 34, rx: 4, fill: 'none', stroke: tp.accentSecondary, 'stroke-width': 1.2 }));
-  }
-  roof.appendChild(thaiLabel(signX + signW / 2, signY + 25, signTitleText, {
-    size: signTitleText.length > 18 ? 12.5 : 14,
-    fill: signTextCol,
-    weight: 800,
-  }));
-
-  // Equipped Title Plaque mounted below the main signboard
-  if (equippedTitleLabel) {
-    const tW = Math.min(signW - 12, Math.max(126, equippedTitleLabel.length * 8 + 26));
-    const tX = signX + (signW - tW) / 2;
-    const tY = signY + 36;
-    const tG = el('g', { class: 'roof-title-plaque', 'data-title-plaque': '1' });
-    tG.appendChild(paperShape(RR(tX, tY, tW, 18, 4), isLegendGold ? '#B8860B' : tp.badgeBg, {
-      shadow: 2,
-      rim: true,
-      rimColor: isLegendGold ? '#FFF0B3' : tp.badgeRim,
-    }));
-    tG.appendChild(thaiLabel(tX + tW / 2, tY + 13, equippedTitleLabel, {
-      size: 11.5,
-      fill: '#FFFDF7',
-      weight: 800,
-    }));
-    roof.appendChild(tG);
-  }
-
   // Prestige Prop: Giant Lucky Cat (แมวกวักยักษ์) next to the signboard on the roof
   if (prestigeProps.luckyCat) {
     const catX = signX + signW + 24;
@@ -643,6 +599,100 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
   }
 
   return roof;
+}
+
+/**
+ * L5 Foreground (roofSignV2): Elevated Center Signboard + Equipped Title Plaque
+ * Drawn LAST on layerL5 so it always floats cleanly above rooftop bushes,
+ * drying deck, rooftop garden, and spirit shrine signs with zero overlap.
+ */
+export function buildRoofSignLayer(bX, bTop, buildingW, themeOpts = {}) {
+  const tp = getThemePalette(themeOpts.themeId);
+  const prestigeProps = themeOpts.prestigeProps || {};
+  const isLegendGold = Boolean(themeOpts.isLegendGold);
+  const customDormName = typeof themeOpts.customDormName === 'string' ? themeOpts.customDormName.trim() : '';
+  const signTitleText = (prestigeProps.customSign && customDormName)
+    ? customDormName
+    : 'หอนี้มีเรื่อง · FULL HOUSE';
+  const equippedTitleLabel = typeof themeOpts.equippedTitleLabel === 'string' ? themeOpts.equippedTitleLabel.trim() : '';
+
+  const g = el('g', {
+    class: 'layer-roof-sign',
+    'data-roof-sign': 'v2',
+    'data-building-theme': themeOpts.themeId || 'classic',
+  });
+
+  const signW = Math.min(264, buildingW - 210);
+  const signX = bX + (buildingW - signW) / 2;
+  // Elevated clearly above communal rooftop R signs (which sit around bTop - 80 .. bTop - 62)
+  const signY = bTop - 138;
+  const deckY = bTop - 16;
+
+  const signFrameCol = isLegendGold ? '#8B6508' : tp.signFrame;
+  const signBgCol = isLegendGold ? '#FFF7D6' : tp.signBg;
+  const signBorderCol = isLegendGold ? '#E2A93B' : tp.signBorder;
+  const signTextCol = isLegendGold ? '#4A3000' : tp.signText;
+
+  // Tall steel truss legs extending down to the roof deck
+  const legLeftX = signX + 28;
+  const legRightX = signX + signW - 28;
+  const legStartY = signY + 34;
+  const legH = Math.max(24, deckY - legStartY);
+  g.appendChild(l(`M${legLeftX} ${legStartY}v${legH}M${legRightX} ${legStartY}v${legH}`, signFrameCol, 3.2));
+  // Subtle cross-brace near the upper sign mount
+  g.appendChild(l(`M${legLeftX} ${legStartY + 12}H${legRightX}`, signFrameCol, 1.4));
+
+  // Main signboard plaque
+  g.appendChild(paperShape(RR(signX, signY, signW, 38, 5), signFrameCol, { shadow: 3, rim: true, rimColor: tp.rim }));
+  g.appendChild(paperShape(RR(signX + 4, signY + 4, signW - 8, 30, 3), signBgCol, { shadow: 1 }));
+  g.appendChild(el('rect', {
+    x: signX + 6,
+    y: signY + 6,
+    width: signW - 12,
+    height: 26,
+    rx: 2,
+    fill: 'none',
+    stroke: signBorderCol,
+    'stroke-width': isLegendGold ? 2.2 : 1.6,
+  }));
+  if (tp.accentSecondary && !isLegendGold) {
+    g.appendChild(el('rect', {
+      x: signX + 2,
+      y: signY + 2,
+      width: signW - 4,
+      height: 34,
+      rx: 4,
+      fill: 'none',
+      stroke: tp.accentSecondary,
+      'stroke-width': 1.2,
+    }));
+  }
+  g.appendChild(thaiLabel(signX + signW / 2, signY + 25, signTitleText, {
+    size: signTitleText.length > 18 ? 12.5 : 14,
+    fill: signTextCol,
+    weight: 800,
+  }));
+
+  // Equipped Title Plaque mounted directly under main signboard (still cleanly above rooftop communal labels)
+  if (equippedTitleLabel) {
+    const tW = Math.min(signW - 12, Math.max(126, equippedTitleLabel.length * 8 + 26));
+    const tX = signX + (signW - tW) / 2;
+    const tY = signY + 35;
+    const tG = el('g', { class: 'roof-title-plaque', 'data-title-plaque': '1' });
+    tG.appendChild(paperShape(RR(tX, tY, tW, 18, 4), isLegendGold ? '#B8860B' : tp.badgeBg, {
+      shadow: 2,
+      rim: true,
+      rimColor: isLegendGold ? '#FFF0B3' : tp.badgeRim,
+    }));
+    tG.appendChild(thaiLabel(tX + tW / 2, tY + 13, equippedTitleLabel, {
+      size: 11.5,
+      fill: '#FFFDF7',
+      weight: 800,
+    }));
+    g.appendChild(tG);
+  }
+
+  return g;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   buildStreetLayer,
   buildLiveFxLayer,
   buildRoofLayer,
+  buildRoofSignLayer,
   buildOuterEdgeProps,
   buildShadowboxFacadeL5,
   buildStairwell,
@@ -59,6 +60,7 @@ export const DIM = Object.freeze({
 });
 
 export const SIDEWALK_OFFSET_Y = 21;
+export const ROOF_SIGN_PAD_TOP = 64;
 
 export function getWorldBounds(state) {
   const floorsCount = Math.max(2, state?.floors?.length || 2);
@@ -70,12 +72,13 @@ export function getWorldBounds(state) {
   const width = buildingW + DIM.padX * 2;
   const hasB1 = (state?.communal?.B1?.length || 0) > 0 || getUnlockStatus(state, 'zone_B1').unlocked;
   const b1Extra = hasB1 ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.street + 24)) : 0;
-  const height = DIM.roof + floorsCount * DIM.floor + DIM.street + 24 + b1Extra;
-  return { width, height, buildingW, floorsCount, maxSlots, minX: -48, hasB1 };
+  const height = DIM.roof + ROOF_SIGN_PAD_TOP + floorsCount * DIM.floor + DIM.street + 24 + b1Extra;
+  return { width, height, buildingW, floorsCount, maxSlots, minX: -48, minY: -ROOF_SIGN_PAD_TOP, hasB1 };
 }
 
 /**
  * Computes the tight building bounding box for Baked Canvas (excludes 6000px sky/street).
+ * Includes ROOF_SIGN_PAD_TOP so the elevated rooftop signboard & title plaque are never clipped.
  */
 export function getBuildingBakeBox(state) {
   const bounds = getWorldBounds(state);
@@ -85,9 +88,9 @@ export function getBuildingBakeBox(state) {
   const b1Extra = bounds.hasB1 ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.streetH + 24)) : 0;
   return {
     x: bX - 76,
-    y: bTop - DIM.roofH - 12,
+    y: bTop - DIM.roofH - 12 - ROOF_SIGN_PAD_TOP,
     w: bounds.buildingW + 114,
-    h: DIM.roofH + buildingH + DIM.streetH + 24 + b1Extra,
+    h: DIM.roofH + ROOF_SIGN_PAD_TOP + buildingH + DIM.streetH + 24 + b1Extra,
   };
 }
 
@@ -190,8 +193,9 @@ export function clampCamera(cam, viewportW, viewportH, bounds) {
 
   const minX = sw <= viewportW ? 0 : viewportW - sw - overscroll;
   const maxX = sw <= viewportW ? viewportW - sw : overscroll;
+  const topPad = Math.abs(bounds.minY || 0) * k;
   const minY = sh <= viewportH ? 0 : viewportH - sh - overscroll;
-  const maxY = sh <= viewportH ? viewportH - sh : overscroll;
+  const maxY = sh <= viewportH ? viewportH - sh : overscroll + topPad;
 
   const x = Math.max(minX, Math.min(maxX, Number.isFinite(cam.x) ? cam.x : 0));
   const y = Math.max(minY, Math.min(maxY, Number.isFinite(cam.y) ? cam.y : 0));
@@ -863,6 +867,8 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
   if (Array.isArray(state.communal?.R) && state.communal.R.length > 0) {
     drawCommunalRooftopR(layerL5, layerHits, bX, bTop, state.communal.R, slotLeftX, DIM);
   }
+  // v0.3.1: Elevated Rooftop Signboard & Equipped Title Plaque on top of layerL5 (never occluded by R communal props)
+  layerL5.appendChild(buildRoofSignLayer(bX, bTop, bounds.buildingW, themeOpts));
 
   // L4 Residents (3-Layer SVG: .paper-actor > .actor-flip > .who)
   const actorScale = 0.36;

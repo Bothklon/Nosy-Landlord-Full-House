@@ -115,6 +115,10 @@ export function normalizeState(raw) {
     },
     mapRating: Math.round(clamp(safeNum(raw.mapRating, 4.2), raw.buildingTheme === 'tycoon_mansion' ? 4.0 : 1.0, 5.0) * 100) / 100,
     moleRoomId: typeof raw.moleRoomId === 'string' && raw.moleRoomId ? raw.moleRoomId : null,
+    eavesdropCount: Math.max(0, Math.floor(safeNum(raw.eavesdropCount, 0))),
+    lastEavesdropWeek: Math.max(0, Math.floor(safeNum(raw.lastEavesdropWeek, 0))),
+    eavesdropWeekCount: clamp(Math.floor(safeNum(raw.eavesdropWeekCount, 0)), 0, 2),
+    lastMoleEavesdropWeek: Math.max(0, Math.floor(safeNum(raw.lastMoleEavesdropWeek, 0))),
     collection: {
       tenants: raw.collection?.tenants && typeof raw.collection.tenants === 'object'
         ? Object.fromEntries(

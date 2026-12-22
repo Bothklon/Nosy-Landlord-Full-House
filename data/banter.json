@@ -1,0 +1,209 @@
+{
+  "version": "0.3.1",
+  "maxLineLength": 26,
+  "pairs": [
+    {
+      "id": "f1_wash_1",
+      "category": "F1",
+      "lineA": "เครื่องนี้ปั่นเสร็จยัง",
+      "lineB": "อีก 5 นาทีจ้า"
+    },
+    {
+      "id": "f1_wash_2",
+      "category": "F1",
+      "lineA": "ใครลืมถุงเท้าไว้ในถัง",
+      "lineB": "อุ๊ย นั่นของห้องผมเอง"
+    },
+    {
+      "id": "f1_parcel_1",
+      "category": "F1",
+      "lineA": "พัสดุมาส่งล้นตู้อีกแล้ว",
+      "lineB": "ของห้องบนทั้งนั้นแหละ"
+    },
+    {
+      "id": "f1_water_1",
+      "category": "F1",
+      "lineA": "ตู้กดน้ำวันนี้เย็นเจี๊ยบ",
+      "lineB": "กดตุนไว้สองขวดเลย"
+    },
+    {
+      "id": "f1_cafe_1",
+      "category": "F1",
+      "lineA": "กาแฟชั้นล่างหอมมาก",
+      "lineB": "จัดเย็นหวานน้อยสักแก้ว"
+    },
+    {
+      "id": "f1_lobby_1",
+      "category": "F1",
+      "lineA": "แอร์ชั้นล่างเย็นกว่าห้อง",
+      "lineB": "นั่งตากแอร์ฟรีแป๊บ"
+    },
+    {
+      "id": "b1_park_1",
+      "category": "B1",
+      "lineA": "จอดชิดหน่อยดิ ออกไม่ได้",
+      "lineB": "โทษที รีบไปทำงาน"
+    },
+    {
+      "id": "b1_park_2",
+      "category": "B1",
+      "lineA": "ใครลืมปิดไฟหน้ารถไว้",
+      "lineB": "เดี๋ยวทักแชทนิติให้"
+    },
+    {
+      "id": "b1_store_1",
+      "category": "B1",
+      "lineA": "ห้องเก็บของเริ่มแน่นแล้ว",
+      "lineB": "ลังเก่าเต็มมุมเลย"
+    },
+    {
+      "id": "b1_ramp_1",
+      "category": "B1",
+      "lineA": "ทางลง B1 วันนี้ลื่นนิดนะ",
+      "lineB": "ค่อย ๆ บิดลงมาละกัน"
+    },
+    {
+      "id": "b1_park_3",
+      "category": "B1",
+      "lineA": "มอไซค์คันใหม่สวยดีนะ",
+      "lineB": "ผ่อนยาว ๆ เลยพี่"
+    },
+    {
+      "id": "r_shrine_1",
+      "category": "R",
+      "lineA": "งวดนี้ขอเลขไปยัง",
+      "lineB": "ขอแล้ว ห้ามบอกนิตินะ"
+    },
+    {
+      "id": "r_dry_1",
+      "category": "R",
+      "lineA": "ราวตากผ้าแดดดีมากวันนี้",
+      "lineB": "ผ้าแห้งทันก่อนฝนมาแน่"
+    },
+    {
+      "id": "r_dry_2",
+      "category": "R",
+      "lineA": "กางเกงใครปลิวตกพื้น",
+      "lineB": "อ้าว ของเราเอง ขอบใจนะ"
+    },
+    {
+      "id": "r_view_1",
+      "category": "R",
+      "lineA": "ลมดาดฟ้าเย็นสบายดีจัง",
+      "lineB": "ขึ้นมาพักตาทุกเย็นเลย"
+    },
+    {
+      "id": "r_garden_1",
+      "category": "R",
+      "lineA": "ต้นไม้บนนี้โตไวจัง",
+      "lineB": "แอบรดน้ำให้ทุกเช้า"
+    },
+    {
+      "id": "cor_lift_1",
+      "category": "corridor",
+      "lineA": "มีลิฟต์แล้วสบายขึ้นเยอะ",
+      "lineB": "ไม่ต้องหอบของขึ้นบันได"
+    },
+    {
+      "id": "cor_food_1",
+      "category": "corridor",
+      "lineA": "ห้องไหนผัดกะเพราหอมจัง",
+      "lineB": "หิวตามเลยเนี่ย"
+    },
+    {
+      "id": "cor_greet_1",
+      "category": "corridor",
+      "lineA": "เพิ่งกลับจากทำงานเหรอ",
+      "lineB": "ใช่ รถติดหน้าซอยยาวเลย"
+    },
+    {
+      "id": "cor_trash_1",
+      "category": "corridor",
+      "lineA": "ลืมเอาขยะลงไปทิ้งอีกแล้ว",
+      "lineB": "ฝากถือลงไปด้วยมั้ย"
+    },
+    {
+      "id": "cor_key_1",
+      "category": "corridor",
+      "lineA": "เกือบลืมกุญแจไว้ในห้อง",
+      "lineB": "ดีนะเช็กกระเป๋าก่อน"
+    },
+    {
+      "id": "sec_noise_1",
+      "category": "gossip_secret",
+      "lineA": "เมื่อคืนได้ยินเสียงแปลกปะ",
+      "lineB": "ชู่ว เดี๋ยวนิติได้ยิน",
+      "secret": true
+    },
+    {
+      "id": "sec_sneak_1",
+      "category": "gossip_secret",
+      "lineA": "เห็นคนแอบขนกล่องตอนตีสอง",
+      "lineB": "อย่าพูดดัง เดี๋ยวงานเข้า",
+      "secret": true
+    },
+    {
+      "id": "sec_mole_1",
+      "category": "gossip_secret",
+      "lineA": "ได้ข่าวมีคนแอบแคปแชทหอ",
+      "lineB": "จริงดิ ใครส่งให้เพจแฉ",
+      "secret": true
+    },
+    {
+      "id": "sec_parcel_1",
+      "category": "gossip_secret",
+      "lineA": "ห้องนั้นสั่งพัสดุแปลก ๆ",
+      "lineB": "มารับตอนดึกทุกทีเลย",
+      "secret": true
+    },
+    {
+      "id": "sec_money_1",
+      "category": "gossip_secret",
+      "lineA": "เห็นคนมายืนทวงหน้าห้อง",
+      "lineB": "เงียบไว้ อย่าเพิ่งทัก",
+      "secret": true
+    },
+    {
+      "id": "sec_secret_1",
+      "category": "gossip_secret",
+      "lineA": "ห้องข้าง ๆ มีความลับแน่",
+      "lineB": "นิติยังไม่รู้เรื่องเลย",
+      "secret": true
+    },
+    {
+      "id": "ctx_rain_1",
+      "category": "context",
+      "context": "rain",
+      "lineA": "ฝนเทหนักมาก ซอย 9 ท่วมแน่",
+      "lineB": "รีบเก็บรองเท้าหน้าห้อง"
+    },
+    {
+      "id": "ctx_rain_2",
+      "category": "context",
+      "context": "rain",
+      "lineA": "ลืมพกร่มลงมาอีกแล้ว",
+      "lineB": "ยืมร่มตรงล็อบบี้ก่อนดิ"
+    },
+    {
+      "id": "ctx_fam_1",
+      "category": "context",
+      "context": "family",
+      "lineA": "เย็นนี้กินข้าวห้องไหนดี",
+      "lineB": "แวะมากินด้วยกันสิ"
+    },
+    {
+      "id": "ctx_guard_1",
+      "category": "context",
+      "context": "staff_guard",
+      "lineA": "ลุงยามเดินตรวจรอบดึกแล้ว",
+      "lineB": "อยู่หอนี้ค่อยอุ่นใจหน่อย"
+    },
+    {
+      "id": "ctx_maid_1",
+      "category": "context",
+      "context": "staff_maid",
+      "lineA": "ป้าแม่บ้านถูพื้นเงาวิ้ง",
+      "lineB": "เดินระวังลื่นด้วยนะ"
+    }
+  ]
+}

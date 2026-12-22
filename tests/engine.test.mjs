@@ -10,6 +10,8 @@ import {
   SAVE_VERSION,
   FURN_SLOTS,
   initGameData,
+  getBanterData,
+  eavesdropBanter,
   getWeeksPerAgeYear,
   createInitialState,
   getBuildingWidth,
@@ -138,6 +140,7 @@ import {
   floorTopY,
   slotLeftX,
   getWorldBounds,
+  getBuildingBakeBox,
   getStairwellCenterX,
   getOutputAnchor,
   clampCamera,
@@ -162,7 +165,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.0');
+  assert.equal(GAME_VERSION, '0.3.1');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3436,4 +3439,154 @@ test('v0.3.0: Legend Book (54 items), Relic Loadout, 7 Building Themes, 3 Presti
   assert.deepEqual(norm29.equippedRelics, []);
   assert.equal(norm29.equippedTitleId, null);
   assert.deepEqual(norm29.collection, { tenants: {}, events: {}, titles: {}, relics: {} });
+});
+
+test('v0.3.1: data/banter.json integrity, eavesdropBanter (secret/mole/quota/RNG), v0.3.0 save normalization & roofSignV2', () => {
+  // 1. data/banter.json has all 6 categories, >= 30 pairs, <= 26 chars/line, 0 emojis, 0 forbidden words
+  const banter = getBanterData();
+  assert.ok(banter && Array.isArray(banter.pairs), 'banter data must be loaded');
+  assert.ok(banter.pairs.length >= 30, `banter.json must have >= 30 pairs (got ${banter.pairs.length})`);
+  const expectedCats = ['F1', 'B1', 'R', 'corridor', 'gossip_secret', 'context'];
+  const catCounts = Object.fromEntries(expectedCats.map((c) => [c, 0]));
+  const emojiRe = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const forbiddenRe = /\b(Heat|Risk|Clean|Dirty|Swap|Buff|Debuff|Cooldown|Synergy|What's New)\b|ซองเทา|ครับ|ค่ะ|คะ|โยม/i;
+
+  for (const pair of banter.pairs) {
+    assert.ok(expectedCats.includes(pair.category), `unexpected category: ${pair.category}`);
+    catCounts[pair.category] += 1;
+    for (const key of ['lineA', 'lineB']) {
+      const txt = String(pair[key] || '');
+      const len = Array.from(txt).length;
+      assert.ok(len > 0 && len <= 26, `${pair.id}.${key} length ${len} must be 1..26 ("${txt}")`);
+      assert.equal(emojiRe.test(txt), false, `${pair.id}.${key} must not contain emojis`);
+      assert.equal(forbiddenRe.test(txt), false, `${pair.id}.${key} must not contain forbidden words`);
+    }
+    if (pair.category === 'gossip_secret') {
+      assert.equal(pair.secret, true, `${pair.id} in gossip_secret must have secret: true`);
+    }
+  }
+  for (const c of expectedCats) {
+    assert.ok(catCounts[c] >= 5, `category ${c} must have >= 5 pairs (got ${catCounts[c]})`);
+  }
+
+  // 2. eavesdropBanter: reveal secretTrait, mole clue pageRisk -2, general quota (2/week), zero RNG mutation
+  let s = createInitialState(31001);
+  s.cash = 100000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1); s = r2.state;
+  const a1 = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = a1.state;
+  const a2 = acceptApplicant(s, s.applicants[0].id, r2.roomId); s = a2.state;
+
+  const p1 = s.persons[a1.personId];
+  const p2 = s.persons[a2.personId];
+  p1.secretTrait = 'secret_gamble';
+  p1.hiddenRevealed = false;
+  p2.secretTrait = null;
+  p2.hiddenRevealed = false;
+  p1.mood = 60;
+  p2.mood = 60;
+  s.pageRisk = 30;
+  s.moleRoomId = r2.roomId;
+
+  const hr0 = s.hrRngState;
+  const rng0 = s.rngState;
+
+  // Priority 1: reveals unrevealed secretTrait immediately
+  const evSecret = eavesdropBanter(s, {
+    speakerAId: p1.id,
+    speakerBId: p2.id,
+    zone: 'F1',
+    isSecret: true,
+    lineA: 'เมื่อคืนได้ยินเสียงแปลกปะ',
+    lineB: 'ชู่ว เดี๋ยวนิติได้ยิน',
+  });
+  assert.equal(evSecret.ok, true);
+  assert.equal(evSecret.outcome, 'secret_revealed');
+  assert.equal(evSecret.resultText, 'แอบฟังเจอพิรุธลับ!');
+  assert.equal(evSecret.state.persons[p1.id].hiddenRevealed, true);
+  assert.equal(evSecret.state.eavesdropCount, 1);
+  assert.equal(evSecret.state.hrRngState, hr0, 'eavesdropBanter must NOT consume hrRngState');
+  assert.equal(evSecret.state.rngState, rng0, 'eavesdropBanter must NOT consume rngState');
+
+  // Priority 2: moleRoomId active -> pageRisk -2 & floor clue
+  const evMole = eavesdropBanter(evSecret.state, {
+    speakerAId: p1.id,
+    speakerBId: p2.id,
+    zone: 'F1',
+    isSecret: true,
+    lineA: 'ได้ข่าวมีคนแอบแคปแชทหอ',
+    lineB: 'จริงดิ ใครส่งให้เพจแฉ',
+  });
+  assert.equal(evMole.ok, true);
+  assert.equal(evMole.outcome, 'mole_clue');
+  assert.equal(evMole.resultText, 'ได้เบาะแสหนอนบ่อนไส้!');
+  assert.equal(evMole.state.pageRisk, 28, 'mole eavesdrop must reduce pageRisk by 2');
+  assert.equal(evMole.state.eavesdropCount, 2);
+  assert.equal(evMole.state.hrRngState, hr0);
+  assert.equal(evMole.state.rngState, rng0);
+
+  // Priority 3: general banter (max 2/week) -> mood +2, pageRisk -1
+  const evGen1 = eavesdropBanter(evMole.state, {
+    speakerAId: p1.id,
+    speakerBId: p2.id,
+    zone: 'F1',
+    isSecret: false,
+    lineA: 'เครื่องนี้ปั่นเสร็จยัง',
+    lineB: 'อีก 5 นาทีจ้า',
+  });
+  assert.equal(evGen1.ok, true);
+  assert.equal(evGen1.outcome, 'gossip_info');
+  assert.equal(evGen1.resultText, 'แอบฟังได้ข้อมูลหอ!');
+  assert.equal(evGen1.state.persons[p1.id].mood, 62);
+  assert.equal(evGen1.state.persons[p2.id].mood, 62);
+  assert.equal(evGen1.state.pageRisk, 27);
+  assert.equal(evGen1.state.eavesdropWeekCount, 1);
+
+  const evGen2 = eavesdropBanter(evGen1.state, {
+    speakerAId: p1.id,
+    speakerBId: p2.id,
+    zone: 'B1',
+    isSecret: false,
+    lineA: 'จอดชิดหน่อยดิ ออกไม่ได้',
+    lineB: 'โทษที รีบไปทำงาน',
+  });
+  assert.equal(evGen2.ok, true);
+  assert.equal(evGen2.state.eavesdropWeekCount, 2);
+  assert.equal(evGen2.state.pageRisk, 26);
+
+  // 3rd general eavesdrop in the same week must hit quota
+  const evQuota = eavesdropBanter(evGen2.state, {
+    speakerAId: p1.id,
+    speakerBId: p2.id,
+    zone: 'R',
+    isSecret: false,
+    lineA: 'ลมดาดฟ้าเย็นสบายดีจัง',
+    lineB: 'ขึ้นมาพักตาทุกเย็นเลย',
+  });
+  assert.equal(evQuota.ok, false);
+  assert.equal(evQuota.error, 'WEEKLY_QUOTA_REACHED');
+  assert.equal(evQuota.state.hrRngState, hr0);
+  assert.equal(evQuota.state.rngState, rng0);
+
+  // 3. Old v0.3.0 save normalizes cleanly with zero NaN & roofSignV2 bake key + top bake box clearance
+  const oldV030 = {
+    v: 1,
+    gameVersion: '0.3.0',
+    week: 40,
+    cash: 150000,
+    buildingTheme: 'cyber_soi9',
+    unlockedThemes: ['classic', 'cyber_soi9'],
+  };
+  const norm30 = normalizeState(oldV030);
+  assert.equal(hasAnyNaN(norm30), false);
+  assert.equal(norm30.eavesdropCount, 0);
+  assert.equal(norm30.lastEavesdropWeek, 0);
+  assert.equal(norm30.eavesdropWeekCount, 0);
+  assert.equal(norm30.lastMoleEavesdropWeek, 0);
+
+  const keyStr = computeStructureKey(norm30, null);
+  assert.ok(keyStr.includes('roofSignV2'), 'computeStructureKey must include roofSignV2 tag for auto Re-bake');
+  const bakeBox = getBuildingBakeBox(norm30);
+  assert.ok(bakeBox.y <= -50, `getBuildingBakeBox.y (${bakeBox.y}) must extend above elevated rooftop signboard`);
 });

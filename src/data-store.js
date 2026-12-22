@@ -9,6 +9,7 @@ const FILES = {
   arcs: 'data/arcs.json',
   interviews: 'data/interviews.json',
   chats: 'data/chats.json',
+  banter: 'data/banter.json',
   whatsNew: 'data/whatsNew.json',
   version: 'version.json',
 };

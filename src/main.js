@@ -7,6 +7,8 @@ import { loadDataInBrowser } from './data-store.js';
 import {
   GAME_VERSION,
   initGameData,
+  getBanterData,
+  eavesdropBanter,
   createInitialState,
   buildFloor,
   expandBuildingWidth,
@@ -87,6 +89,7 @@ import {
 } from './art.js';
 import { createAudioSfx } from './audio-sfx.js';
 import { createActorMotion } from './core/actor-motion.js';
+import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
 import { createRedrawController } from './redraw.js';
 import { initNotices } from './notices.js';
@@ -124,7 +127,16 @@ const audioSfx = createAudioSfx({ muted: false });
 ensureShadowboxDefs(sceneEl);
 const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
 const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), { visRng });
-const redrawCtrl = createRedrawController(worldEl, { actorMotion, layerBaker });
+const banterCtrl = createBanterController(worldEl, {
+  actorMotion,
+  visRng,
+  getBanterPairs: () => getBanterData()?.pairs || [],
+  getBuildingBounds: (st) => {
+    const b = getWorldBounds(st || state);
+    return { minX: DIM.padX, maxX: DIM.padX + b.buildingW };
+  },
+});
+const redrawCtrl = createRedrawController(worldEl, { actorMotion, layerBaker, banterCtrl });
 if (typeof window !== 'undefined') {
   window.__nlfhBake = Object.freeze({
     getStats: () => layerBaker.getStats(),
@@ -151,6 +163,18 @@ if (typeof window !== 'undefined') {
     triggerF1Errand: (id, slotIdx) => state && actorMotion.triggerF1Errand?.(id, state, slotIdx),
     triggerNightSneak: (id) => state && actorMotion.triggerNightSneak?.(id, state),
     fitCamera: (mode) => fitCamera(mode),
+  });
+  window.__nlfhBanter = Object.freeze({
+    getActive: () => banterCtrl.getActiveBanter(),
+    forceStart: (opts) => state && banterCtrl.forceStartBanter(state, opts),
+    step: (dtMs, overrides) => state && banterCtrl.step(dtMs, state, {
+      running: true,
+      speed: timeCtrl.getSnapshot().speed || 1,
+      timeOfDay: timeCtrl.getSnapshot().timeOfDay,
+      weather: getSeasonInfo(state.week).isRainy ? 'rain' : 'clear',
+      ...(overrides || {}),
+    }),
+    clear: () => banterCtrl.clear(),
   });
 }
 
@@ -194,6 +218,7 @@ function fitCamera(mode = cameraMode) {
   if (rect.width <= 0 || rect.height <= 0) return;
 
   cameraMode = mode === 'fitAll' ? 'fitAll' : 'play';
+  const topPadWorld = Math.abs(bounds.minY || 0);
   if (cameraMode === 'fitAll') {
     const leftMarginW = Math.abs(bounds.minX || -48);
     const totalSpanW = bounds.width + leftMarginW + 8;
@@ -201,7 +226,7 @@ function fitCamera(mode = cameraMode) {
     const ky = (rect.height - 12) / bounds.height;
     cam.k = Math.max(cam.minK, Math.min(1.05, Math.min(kx, ky)));
     cam.x = (rect.width - totalSpanW * cam.k) / 2 + leftMarginW * cam.k;
-    cam.y = Math.max(8, rect.height - bounds.height * cam.k - 8);
+    cam.y = Math.max(topPadWorld * cam.k + 8, rect.height - (bounds.height - topPadWorld) * cam.k - 8);
   } else {
     // Default play view: show Soi 9 sign + stairwell + ~3.1 slots without clipping left edge
     const leftPadPx = 8;
@@ -210,7 +235,7 @@ function fitCamera(mode = cameraMode) {
     const playK = (rect.width - leftPadPx - 4) / playSpanW;
     cam.k = Math.max(cam.minK, Math.min(1.05, playK));
     cam.x = -soiLeftX * cam.k + leftPadPx;
-    cam.y = Math.max(8, rect.height - bounds.height * cam.k - 6);
+    cam.y = Math.max(topPadWorld * cam.k + 8, rect.height - (bounds.height - topPadWorld) * cam.k - 6);
   }
   applyCamera();
 }
@@ -316,6 +341,7 @@ function handleAction(target) {
     state = createInitialState(Date.now());
     saveLocal(state);
     actorMotion.reset();
+    banterCtrl.clear();
     appEl.classList.remove('is-modal-open', 'is-title-open');
     fitCamera('play');
     renderAll(true);
@@ -761,6 +787,35 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'eavesdropBanter') {
+    const activeB = banterCtrl.getActiveBanter();
+    if (!activeB || activeB.eavesdropped) return;
+    banterCtrl.markEavesdropped();
+    const res = eavesdropBanter(state, {
+      speakerAId: activeB.speakerAId,
+      speakerBId: activeB.speakerBId,
+      zone: activeB.zone,
+      isSecret: activeB.isSecret,
+      lineA: activeB.lineA,
+      lineB: activeB.lineB,
+    });
+    const fxKind = res.outcome === 'secret_revealed' ? 'warn' : (res.ok ? 'money' : 'build');
+    const fxIcon = res.outcome === 'secret_revealed' ? 'gossip' : (res.outcome === 'mole_clue' ? 'warn' : 'chat');
+    spawnSceneJuiceFx(worldEl, {
+      x: activeB.x,
+      y: activeB.y - 26,
+      text: res.resultText || 'แอบฟังแล้ว',
+      icon: fxIcon,
+      kind: fxKind,
+    });
+    if (res.ok) {
+      audioSfx.play(res.outcome === 'secret_revealed' ? 'alert' : 'coin', { force: true });
+      commit(res.state, res.resultText);
+    } else {
+      showToast(res.resultText || 'สัปดาห์นี้แอบฟังครบโควตาแล้ว');
+    }
+    return;
+  }
 
   // Gameplay actions
   if (act === 'confirmBuildStairs') {
@@ -983,6 +1038,7 @@ function handleAction(target) {
     state = createInitialState(Date.now());
     saveLocal(state);
     actorMotion.reset();
+    banterCtrl.clear();
     fitCamera();
     renderAll(true);
     showToast('เริ่มเกมใหม่เรียบร้อย');
@@ -1116,6 +1172,12 @@ function loop(ts) {
       });
     }
     actorMotion.step(dt, state, { running, speed: snap.speed, timeOfDay: snap.timeOfDay });
+    banterCtrl.step(dt, state, {
+      running,
+      speed: snap.speed,
+      timeOfDay: snap.timeOfDay,
+      weather: getSeasonInfo(state.week).isRainy ? 'rain' : 'clear',
+    });
 
     // Bubble TTL (8000ms) & spawn cooldown decrement ONLY while timeCtrl.isRunning() === true
     if (running) {
