@@ -187,8 +187,9 @@ function showToast(text) {
   showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
 }
 
-// Keep toast above modal ::backdrop using MutationObserver
+// Keep toast above modal ::backdrop & hide floating zoom controls while modal is open
 const dialogObserver = new MutationObserver(() => {
+  appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
   if (sheetEl.open) {
     if (toastEl.parentElement !== sheetEl) sheetEl.appendChild(toastEl);
   } else if (toastEl.parentElement !== appEl) {
@@ -225,6 +226,7 @@ function renderAll(forceWorld = false) {
   renderStageBubbles(bubblesEl, uiState.activeBubble);
   renderTutorialCard(tutorialCardEl, uiState);
   renderSheet(sheetEl, state, uiState);
+  appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
   redrawCtrl.redraw(state, {
     timeOfDay: snap.timeOfDay,
     tutorialTarget: getTutorialTargetKey(),
@@ -290,6 +292,11 @@ function handleAction(target) {
   }
   if (act === 'openAccount') {
     uiState.modal = { kind: 'account' };
+    renderAll();
+    return;
+  }
+  if (act === 'openScrutiny') {
+    uiState.modal = { kind: 'scrutiny' };
     renderAll();
     return;
   }
@@ -387,12 +394,24 @@ function handleAction(target) {
     if (res.ok) commit(res.state, 'อัปเดตกฎหอพักเรียบร้อย');
     return;
   }
+  if (act === 'togglePause') {
+    const prev = timeCtrl.getSnapshot().speed;
+    const nextSpd = timeCtrl.togglePause();
+    if (uiState.tutorialStep === 'start_time' && prev === 0 && nextSpd > 0) {
+      advanceTutorialIf('start_time', 'explain_hud');
+    }
+    renderAll();
+    return;
+  }
   if (act === 'cycleSpeed') {
-    const cur = timeCtrl.getSnapshot().speed;
-    const order = [1, 2, 4, 8, 0];
-    const nextSpd = order[(order.indexOf(cur) + 1) % order.length];
+    const snap = timeCtrl.getSnapshot();
+    const order = [1, 2, 4, 8];
+    const base = snap.speed > 0 ? snap.speed : (snap.lastActiveSpeed || 1);
+    const nextSpd = snap.speed === 0
+      ? base
+      : order[(order.indexOf(base) + 1) % order.length];
     timeCtrl.setSpeed(nextSpd);
-    if (uiState.tutorialStep === 'start_time' && cur === 0 && nextSpd > 0) {
+    if (uiState.tutorialStep === 'start_time' && snap.speed === 0 && nextSpd > 0) {
       advanceTutorialIf('start_time', 'explain_hud');
     }
     renderAll();
@@ -433,7 +452,8 @@ function handleAction(target) {
     return;
   }
   if (act === 'openRoom') {
-    uiState.modal = { kind: 'room', roomId: target.dataset.roomId };
+    const nextTab = target.dataset.tab || (uiState.modal?.kind === 'room' && uiState.modal.roomId === target.dataset.roomId ? uiState.modal.tab : 'occupants');
+    uiState.modal = { kind: 'room', roomId: target.dataset.roomId, tab: nextTab || 'occupants' };
     renderAll();
     return;
   }

@@ -132,7 +132,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.4');
+  assert.equal(GAME_VERSION, '0.2.5');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -2332,4 +2332,33 @@ test('v0.2.4: Dorm Identity, Room Legacy (blessed/haunted), Big Events, Annual A
   assert.equal(migrated.rooms.rm_1.legacy, null);
   assert.ok(Array.isArray(migrated.annualAwards));
   assert.ok(Array.isArray(migrated.activeQuests));
+});
+
+test('v0.2.5: UX/UI Overhaul structural contracts (dual-pill time, 2-card HUD, scrutiny modal, bottom chat dock, 3-tab room, modal zoom hide)', () => {
+  const uiSrc = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  const cssSrc = readFileSync(resolve(rootDir, 'src/paper.css'), 'utf8');
+  const mainSrc = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
+
+  // Top-left dual-pill time controls + Auto-Pause "พัก"
+  assert.ok(uiSrc.includes('hud-time-pill'), 'HUD must include top-left dual-pill time controls');
+  assert.ok(uiSrc.includes("data-act': 'togglePause'") || uiSrc.includes("'data-act': 'togglePause'"), 'HUD must include togglePause action');
+  assert.ok(uiSrc.includes("isAutoPaused ? 'พัก'"), 'HUD time button must show พัก when Auto-Paused');
+  assert.ok(mainSrc.includes("act === 'togglePause'"), 'main.js must handle togglePause');
+
+  // 2-card HUD (เงินหอ + โดนเพ่งเล็ง) & Unified Scrutiny modal
+  assert.ok(uiSrc.includes("'data-act': 'openScrutiny'"), 'HUD must have clickable โดนเพ่งเล็ง card');
+  assert.ok(uiSrc.includes("activeKind === 'scrutiny'"), 'ui.js must render unified โดนเพ่งเล็ง modal');
+  assert.ok(uiSrc.includes('ฝั่งตำรวจ (สายตรวจ)') && uiSrc.includes('ฝั่งนักข่าว (เพจแฉ)'), 'Scrutiny modal must separate Police and Press sections');
+
+  // Bottom dock 4th button = แชทนิติ with unread badge
+  assert.ok(uiSrc.includes("mkBtn(\n      'openChat',\n      'แชทนิติ'"), 'Dock must include แชทนิติ as 4th thumb button');
+  assert.ok(cssSrc.includes('.dock-unread-badge'), 'paper.css must style dock unread red badge');
+
+  // 3-tab room modal (คนในห้อง / โครงสร้าง / เฟอร์นิเจอร์) + non-wrapping badges + hide zoom on modal
+  assert.ok(uiSrc.includes("mkRoomTab('occupants', 'คนในห้อง')"), 'Room modal must have คนในห้อง tab');
+  assert.ok(uiSrc.includes("mkRoomTab('structure', 'โครงสร้าง')"), 'Room modal must have โครงสร้าง tab');
+  assert.ok(uiSrc.includes("mkRoomTab('furniture', 'เฟอร์นิเจอร์')"), 'Room modal must have เฟอร์นิเจอร์ tab');
+  assert.ok(cssSrc.includes('.card-top .tag') && cssSrc.includes('white-space: nowrap') && cssSrc.includes('flex-shrink: 0'), 'Card badges must not wrap mid-word');
+  assert.ok(cssSrc.includes('#app.is-modal-open #zoom'), 'Floating zoom controls must hide when modal is open');
+  assert.ok(mainSrc.includes("appEl.classList.toggle('is-modal-open'"), 'main.js must toggle is-modal-open class');
 });

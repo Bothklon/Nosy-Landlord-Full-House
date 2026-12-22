@@ -175,31 +175,82 @@ html.has-notice .tutorial-guide-card.pos-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-}
-
-.hud-brand {
-  display: flex;
-  align-items: center;
   gap: 5px;
-  min-width: 0;
-  flex: 1;
 }
 
-.hud-stamp {
-  background: var(--brick);
-  color: #fff;
-  font-size: 13px;
+.hud-time-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--navy-deep);
+  box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 3px 0 var(--navy-deep);
+}
+
+.hud-time-pill button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: 0;
+  font-size: 14px;
   font-weight: 800;
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1.5px solid var(--brick-d);
+  background: var(--navy-mid);
+  color: #FFFDF7;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   white-space: nowrap;
 }
 
+.hud-time-pill button + button {
+  border-left: 1.5px solid var(--navy-line);
+}
+
+.hud-time-pill button:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.hud-time-pill .hud-play-btn.is-running {
+  background: var(--sage);
+  color: #fff;
+}
+
+.hud-time-pill .hud-play-btn.is-paused {
+  background: var(--brick);
+  color: #fff;
+}
+
+.hud-time-pill .hud-play-btn.is-autopaused {
+  background: var(--brass);
+  color: var(--navy);
+  font-size: 14px;
+  padding: 0 7px;
+}
+
+.hud-time-pill .hud-speed-btn {
+  background: var(--navy-mid);
+  color: #FFE49E;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+}
+
 .hud-date {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.15;
   color: #FFF5DC;
   white-space: nowrap;
 }
@@ -208,8 +259,8 @@ html.has-notice .tutorial-guide-card.pos-top {
   position: relative;
   min-height: 44px;
   min-width: 44px;
-  padding: 4px 8px;
-  font-size: 13px;
+  padding: 4px 7px;
+  font-size: 14px;
   font-weight: 800;
   background: var(--navy-mid);
   color: #FFF5DC;
@@ -244,8 +295,8 @@ html.has-notice .tutorial-guide-card.pos-top {
 .hud-icon-btn {
   min-height: 44px;
   min-width: 44px;
-  padding: 4px 8px;
-  font-size: 15px;
+  padding: 4px 6px;
+  font-size: 16px;
   background: var(--navy-mid);
   color: #FFFDF7;
   box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 3px 0 var(--navy-deep);
@@ -257,28 +308,29 @@ html.has-notice .tutorial-guide-card.pos-top {
 
 .hud-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .stat-pill {
   background: var(--card);
   border: 1.5px solid var(--navy-line);
-  border-radius: 5px;
-  padding: 2px 5px;
+  border-radius: 6px;
+  padding: 5px 8px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  line-height: 1.3;
+  gap: 2px;
+  line-height: 1.25;
   box-shadow: 0 2px 0 var(--navy-deep);
   text-align: left;
   min-width: 0;
 }
 
 .stat-pill-btn {
-  min-height: 44px;
+  min-height: 50px;
   min-width: 0;
-  padding: 3px 5px;
+  padding: 5px 8px;
   border: 1.5px solid var(--brass-d);
   box-shadow: 0 3px 0 var(--navy-deep);
   cursor: pointer;
@@ -294,9 +346,19 @@ html.has-notice .tutorial-guide-card.pos-top {
   background: #FFF1F0;
 }
 
-.stat-pill-btn.chat-btn {
+.stat-pill-btn.scrutiny-btn {
   background: #FFFDF7;
   border-color: var(--navy-line);
+}
+
+.stat-pill-btn.scrutiny-btn.caution {
+  background: #FFF9EA;
+  border-color: var(--brass-d);
+}
+
+.stat-pill-btn.scrutiny-btn.warn {
+  background: #FFF1F0;
+  border-color: var(--brick);
 }
 
 .pill-top-row {
@@ -308,55 +370,66 @@ html.has-notice .tutorial-guide-card.pos-top {
 }
 
 .pill-micro {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   color: var(--sage-d);
   background: #E4F2F0;
-  border-radius: 3px;
-  padding: 1px 3px;
+  border-radius: 4px;
+  padding: 1px 5px;
   line-height: 1.2;
   white-space: nowrap;
+  flex-shrink: 0;
   margin-left: auto;
 }
 
-.unread-dot {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 9px;
-  background: var(--brick);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 800;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
+.stat-pill-btn.scrutiny-btn .pill-micro {
+  color: var(--navy);
+  background: #E8EEF5;
+}
+
+.stat-pill-btn.scrutiny-btn.caution .pill-micro {
+  color: #8A4F10;
+  background: #FDE9C4;
+}
+
+.stat-pill-btn.scrutiny-btn.warn .pill-micro {
+  color: #9C222D;
+  background: #FAD8DC;
 }
 
 .stat-pill .lbl {
   font-size: 14px;
   color: var(--ink-soft);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
 }
 
 .stat-pill .val {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 800;
   color: var(--navy);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stat-pill.scrutiny-btn .val {
+  font-size: 14px;
 }
 
 .stat-pill.cash-btn .val { color: var(--sage-d); }
 .stat-pill.cash-btn.shortfall .val { color: var(--bad); }
+.stat-pill.caution .val { color: #9A550A; }
 .stat-pill.warn .val { color: var(--bad); }
 
 .time-bar-wrap {
   display: flex;
   align-items: center;
   gap: 6px;
+  height: 22px;
+  flex-shrink: 0;
+  overflow: hidden;
 }
 
 .time-track {
@@ -467,6 +540,13 @@ html.has-notice .tutorial-guide-card.pos-top {
   display: flex;
   flex-direction: row;
   gap: 5px;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+#app.is-modal-open #zoom {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px);
 }
 
 #zoom button {
@@ -557,15 +637,16 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   z-index: 4;
   background-color: var(--navy);
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr 1.25fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   padding: 7px 8px calc(8px + env(safe-area-inset-bottom));
   border-top: 2px solid var(--navy-line);
 }
 
 #dock button {
+  position: relative;
   min-height: 48px;
-  padding: 4px 5px;
+  padding: 4px 4px;
   font-size: 14px;
   display: flex;
   flex-direction: column;
@@ -575,6 +656,26 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   background: var(--navy-mid);
   color: #FFFDF7;
   box-shadow: inset 0 0 0 1.5px var(--navy-line), 0 3px 0 var(--navy-deep);
+}
+
+.dock-unread-badge {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--brick);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  border: 2px solid var(--navy);
+  white-space: nowrap;
 }
 
 #dock button:active:not(:disabled) {
@@ -628,7 +729,7 @@ dialog#sheet {
   border: 0;
   padding: 0;
   width: min(100%, 440px);
-  max-height: calc((100dvh - var(--notice, 0px)) * 0.86);
+  max-height: calc((100dvh - var(--notice, 0px)) * 0.80);
   margin: auto auto 0;
   overflow: hidden;
   border-radius: 12px 12px 0 0;
@@ -710,6 +811,17 @@ dialog#sheet[open] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.card-top .card-title {
+  min-width: 0;
+  flex: 1;
+}
+
+.card-top .tag,
+.chat-card .tag {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .card-title {
@@ -799,6 +911,69 @@ dialog#sheet[open] {
 .tab-bar {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.tab-bar.tab-bar-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.tab-bar.tab-bar-3 button {
+  padding: 6px 4px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* === v0.2.5 Unified Scrutiny (โดนเพ่งเล็ง) Modal === */
+.scrutiny-card {
+  border-left: 4px solid var(--navy-mid);
+}
+
+.scrutiny-card.caution {
+  border-left-color: var(--brass-d);
+  background: #FFFBF0;
+}
+
+.scrutiny-card.warn {
+  border-left-color: var(--brick);
+  background: #FFF5F4;
+}
+
+.scrutiny-pct {
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.scrutiny-pct.ok { color: var(--sage-d); }
+.scrutiny-pct.caution { color: #9A550A; }
+.scrutiny-pct.warn { color: var(--bad); }
+
+.meter-track {
+  width: 100%;
+  height: 10px;
+  background: var(--cream);
+  border: 1.5px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 180ms ease;
+}
+
+.meter-fill.ok { background: var(--sage); }
+.meter-fill.caution { background: var(--brass); }
+.meter-fill.warn { background: var(--brick); }
+
+.scrutiny-shortcut-list {
+  display: flex;
+  flex-direction: column;
   gap: 6px;
 }
 
