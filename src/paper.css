@@ -886,6 +886,64 @@ button:active:not(:disabled) {
   text-overflow: ellipsis;
 }
 
+/* v0.2.7: Progressive Unlock & Slot-Based Communal Amenities UI */
+.card-locked {
+  opacity: 0.92;
+  background: #F4EFE4;
+  border-style: dashed;
+}
+
+.tag-locked {
+  background: #E7DEC8;
+  color: #5C4E3C;
+  border: 1px solid #C8B899;
+}
+
+.lock-banner {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #EFE4CE;
+  color: #5A452C;
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.35;
+}
+
+.communal-zone-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.communal-zone-btn {
+  min-height: 44px;
+  padding: 6px 4px;
+  font-size: 14px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.slot-meter-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--navy);
+  color: #FFE49E;
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 /* Bottom Sheet Dialog — Warm Cream reading surface framed in Shadowbox Navy + Coral */
 dialog#sheet {
   border: 0;

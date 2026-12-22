@@ -7,6 +7,7 @@
  * - Triggers Dual-Plate Baked Canvas asynchronously via optional layerBaker (zero hitch, 3-entry LRU cache).
  */
 
+import { getUnlockStatus } from './engine.js';
 import {
   DIM,
   floorTopY,
@@ -54,12 +55,19 @@ export function computeStructureKey(state, tutorialTarget) {
       return `${r.id}:${r.level}:${r.householdId || ''}:${Object.values(r.furniture || {}).join(',')}:${upSig}`;
     })
     .join('|');
+  const communalSig = ['B1', 'R'].map((z) => {
+    const items = (state.communal?.[z] || [])
+      .map((it) => `${it.id}:${it.startSlot}:${it.slots}:${it.level || 1}`)
+      .join(',');
+    const unlocked = getUnlockStatus(state, `zone_${z}`).unlocked ? 1 : 0;
+    return `${z}:${unlocked}:${items}`;
+  }).join('|');
   const activeIds = Object.values(state.persons || {})
     .filter((p) => p.status === 'active')
     .map((p) => p.id)
     .sort()
     .join(',');
-  return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${activeIds}#${tutorialTarget || ''}`;
+  return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${communalSig}#${activeIds}#${tutorialTarget || ''}`;
 }
 
 export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null } = {}) {

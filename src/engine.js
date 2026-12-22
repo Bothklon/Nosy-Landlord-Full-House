@@ -7,8 +7,9 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.6.1';
+export const GAME_VERSION = '0.2.7';
 export const SAVE_VERSION = 1;
+export const COMMUNAL_MAX_SLOTS = 5;
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
 export const FURN_SLOTS = Object.freeze(['bed', 'cooling', 'decor', 'security']);
@@ -424,6 +425,10 @@ export function createInitialState(seed = 20261221) {
       { floor: 1, kind: 'hub', hasStairs: true, hasElevator: false, hasKeycard: false, slots: baseW, amenities: Array(baseW).fill(null), amenityLevels: Array(baseW).fill(1) },
       { floor: 2, kind: 'residential', hasStairs: false, hasElevator: false, hasKeycard: false, slots: baseW },
     ],
+    communal: {
+      B1: [],
+      R: [],
+    },
     marketTrend: { id: 'transit_boom', untilWeek: 8 },
     activeQuests: [],
     bigEventLastWeek: { merit: 0, mookata: 0, repaint: 0 },
@@ -650,7 +655,257 @@ export function buildStairs(state, floorNum) {
   return { ok: true, state: next, cost };
 }
 
+/**
+ * Progressive Unlock Evaluator (v0.2.7):
+ * Evaluates room tiers, family quota, and slot-based communal zones (B1/F1/R)
+ * based on week/year, built rooms, elevator status, annual awards, and prerequisite structures.
+ */
+export function getUnlockStatus(state, targetId) {
+  const id = String(targetId || '');
+  const week = Math.max(1, Math.floor(safeNum(state?.week, 1)));
+  const roomCount = Object.keys(state?.rooms || {}).length;
+  const hasElevator = (state?.floors || []).some((f) => Boolean(f && f.hasElevator));
+  const awardsCount = Array.isArray(state?.annualAwards) ? state.annualAwards.length : 0;
+  const b1Items = Array.isArray(state?.communal?.B1) ? state.communal.B1 : [];
+  const rItems = Array.isArray(state?.communal?.R) ? state.communal.R : [];
+  const hasParking = b1Items.some((z) => z && z.id === 'parking');
+  const hasDryingDeck = rItems.some((z) => z && z.id === 'drying_deck');
+
+  const ok = () => ({ unlocked: true, reason: '', targetId: id });
+  const locked = (reason) => ({ unlocked: false, reason, targetId: id });
+
+  // Room Tiers & Advanced Family Quota
+  if (id === 'room_lv1' || id === '1') return ok();
+  if (id === 'room_lv2' || id === '2') {
+    return (roomCount >= 3 || week >= 8)
+      ? ok()
+      : locked('ต้องมีห้องพักอย่างน้อย 3 ห้อง หรือบริหารครบปี 2');
+  }
+  if (id === 'room_lv3' || id === '3') {
+    return (roomCount >= 6 && (hasElevator || week >= 20))
+      ? ok()
+      : locked('ต้องมีห้องพัก 6 ห้องขึ้นไป และมีลิฟต์หรือครบปี 5');
+  }
+  if (id === 'family_quota_adv') {
+    return (roomCount >= 8 && (awardsCount >= 1 || hasElevator))
+      ? ok()
+      : locked('ต้องมีห้องพัก 8 ห้องขึ้นไป และมีลิฟต์หรือรางวัลประจำปี');
+  }
+
+  // F1 Amenities (5 slots)
+  if (id === 'zone_F1' || id === 'coin_laundry' || id === 'vending_noodle' || id === 'parcel_desk') return ok();
+  if (id === 'parcel_locker') {
+    return roomCount >= 2 ? ok() : locked('ต้องมีห้องพักอย่างน้อย 2 ห้อง');
+  }
+  if (id === 'water_dispenser') {
+    return roomCount >= 3 ? ok() : locked('ต้องมีห้องพักอย่างน้อย 3 ห้อง');
+  }
+  if (id === 'cafe') {
+    return (roomCount >= 4 && week >= 8)
+      ? ok()
+      : locked('ต้องมีห้องพัก 4 ห้องขึ้นไป และครบปี 2');
+  }
+  if (id === 'study_lounge') {
+    return (roomCount >= 5 && week >= 12)
+      ? ok()
+      : locked('ต้องมีห้องพัก 5 ห้องขึ้นไป และครบปี 3');
+  }
+
+  // B1 Underground Amenities (5 slots)
+  if (id === 'zone_B1' || id === 'parking') {
+    return (roomCount >= 4 && week >= 8)
+      ? ok()
+      : locked('ต้องมีห้องพัก 4 ห้องขึ้นไป และครบปี 2');
+  }
+  if (id === 'storage') {
+    return (hasParking && roomCount >= 5)
+      ? ok()
+      : locked('ต้องสร้างลานจอดรถ (B1) ก่อน และมีห้องพัก 5 ห้องขึ้นไป');
+  }
+  if (id === 'waste') {
+    return (hasParking && roomCount >= 6 && week >= 12)
+      ? ok()
+      : locked('ต้องสร้างลานจอดรถ (B1) มี 6 ห้องขึ้นไป และครบปี 3');
+  }
+
+  // R Rooftop Amenities (5 slots)
+  if (id === 'zone_R' || id === 'drying_deck') {
+    return (roomCount >= 6 && (hasElevator || week >= 20))
+      ? ok()
+      : locked('ต้องมีห้องพัก 6 ห้องขึ้นไป และมีลิฟต์หรือครบปี 5');
+  }
+  if (id === 'rooftop_garden') {
+    return (hasDryingDeck && roomCount >= 8 && hasElevator)
+      ? ok()
+      : locked('ต้องสร้างลานตากผ้า (R) มี 8 ห้องขึ้นไป และติดลิฟต์อย่างน้อย 1 ชั้น');
+  }
+  if (id === 'shrine') {
+    return (hasDryingDeck && roomCount >= 8 && (awardsCount >= 1 || week >= 48))
+      ? ok()
+      : locked('ต้องสร้างลานตากผ้า (R) มี 8 ห้องขึ้นไป และได้รางวัลประจำปีหรือครบปี 12');
+  }
+
+  return ok();
+}
+
+export function getCommunalCatalog(zone) {
+  if (zone === 'B1') return activeData.catalog.B1_AMENITIES || [];
+  if (zone === 'R') return activeData.catalog.R_AMENITIES || [];
+  if (zone === 'F1') return activeData.catalog.F1_AMENITIES || [];
+  return [];
+}
+
+export function getCommunalItemMeta(zone, amenityId) {
+  return getCommunalCatalog(zone).find((item) => item.id === amenityId) || null;
+}
+
+export function getCommunalZoneSummary(state, zone) {
+  const z = zone === 'B1' || zone === 'R' ? zone : 'F1';
+  const zoneUnlock = getUnlockStatus(state, `zone_${z}`);
+  if (z === 'F1') {
+    const f1 = getFloorObj(state, 1);
+    const maxSlots = COMMUNAL_MAX_SLOTS;
+    const rawArr = Array.isArray(f1?.amenities) ? f1.amenities : [];
+    const items = [];
+    for (let i = 0; i < Math.min(maxSlots, rawArr.length); i += 1) {
+      if (rawArr[i]) {
+        items.push({
+          id: rawArr[i],
+          startSlot: i,
+          slots: 1,
+          level: clamp(Math.floor(safeNum(f1?.amenityLevels?.[i], 1)), 1, 3),
+        });
+      }
+    }
+    const usedSlots = items.reduce((sum, it) => sum + it.slots, 0);
+    return {
+      zone: 'F1',
+      maxSlots,
+      usedSlots,
+      freeSlots: Math.max(0, maxSlots - usedSlots),
+      items,
+      unlocked: zoneUnlock.unlocked,
+      reason: zoneUnlock.reason,
+    };
+  }
+  const rawList = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
+  const items = rawList.filter((it) => it && typeof it.id === 'string').map((it) => ({
+    id: it.id,
+    startSlot: Math.max(0, Math.floor(safeNum(it.startSlot, 0))),
+    slots: clamp(Math.floor(safeNum(it.slots, 1)), 1, COMMUNAL_MAX_SLOTS),
+    level: clamp(Math.floor(safeNum(it.level, 1)), 1, 3),
+  }));
+  const usedSlots = items.reduce((sum, it) => sum + it.slots, 0);
+  return {
+    zone: z,
+    maxSlots: COMMUNAL_MAX_SLOTS,
+    usedSlots,
+    freeSlots: Math.max(0, COMMUNAL_MAX_SLOTS - usedSlots),
+    items,
+    unlocked: zoneUnlock.unlocked,
+    reason: zoneUnlock.reason,
+  };
+}
+
+export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot = null) {
+  const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
+  if (!z) return { ok: false, error: 'INVALID_ZONE', state };
+
+  const unlock = getUnlockStatus(state, amenityId);
+  if (!unlock.unlocked) {
+    return { ok: false, error: 'LOCKED', reason: unlock.reason, state };
+  }
+
+  const item = getCommunalItemMeta(z, amenityId);
+  if (!item) return { ok: false, error: 'UNKNOWN_AMENITY', state };
+  const needSlots = clamp(Math.floor(safeNum(item.slots, 1)), 1, COMMUNAL_MAX_SLOTS);
+
+  if (z === 'F1') {
+    const f1 = getFloorObj(state, 1);
+    if (!f1) return { ok: false, error: 'INVALID_F1_SLOT', state };
+    const limit = Math.min(COMMUNAL_MAX_SLOTS, getFloorCapacity(f1, state));
+    const arr = Array.isArray(f1.amenities) ? f1.amenities : [];
+    let targetSlot = preferredStartSlot;
+    if (targetSlot === null || targetSlot === undefined) {
+      targetSlot = -1;
+      for (let i = 0; i < limit; i += 1) {
+        if (!arr[i]) { targetSlot = i; break; }
+      }
+    }
+    if (targetSlot < 0 || targetSlot >= limit) {
+      return { ok: false, error: 'INSUFFICIENT_SLOTS', state };
+    }
+    return buildF1Amenity(state, targetSlot, amenityId);
+  }
+
+  const summary = getCommunalZoneSummary(state, z);
+  if (summary.usedSlots + needSlots > COMMUNAL_MAX_SLOTS) {
+    return { ok: false, error: 'INSUFFICIENT_SLOTS', state };
+  }
+
+  const occupied = new Set();
+  for (const existing of summary.items) {
+    for (let k = 0; k < existing.slots; k += 1) occupied.add(existing.startSlot + k);
+  }
+
+  const fitsAt = (start) => {
+    if (start < 0 || start + needSlots > COMMUNAL_MAX_SLOTS) return false;
+    for (let k = 0; k < needSlots; k += 1) {
+      if (occupied.has(start + k)) return false;
+    }
+    return true;
+  };
+
+  let startSlot = null;
+  if (preferredStartSlot !== null && preferredStartSlot !== undefined && fitsAt(preferredStartSlot)) {
+    startSlot = preferredStartSlot;
+  } else {
+    for (let sIdx = 0; sIdx <= COMMUNAL_MAX_SLOTS - needSlots; sIdx += 1) {
+      if (fitsAt(sIdx)) { startSlot = sIdx; break; }
+    }
+  }
+  if (startSlot === null) {
+    return { ok: false, error: 'INSUFFICIENT_SLOTS', state };
+  }
+
+  const next = cloneState(state);
+  const pay = spendCash(next, item.cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+
+  if (!next.communal || typeof next.communal !== 'object') next.communal = { B1: [], R: [] };
+  if (!Array.isArray(next.communal[z])) next.communal[z] = [];
+  next.communal[z].push({
+    id: item.id,
+    startSlot,
+    slots: needSlots,
+    level: 1,
+  });
+  next.communal[z].sort((a, b) => a.startSlot - b.startSlot);
+  pushLog(next, `ติดตั้ง ${item.name} ที่ชั้น ${z} (ใช้ ${needSlots} ช่อง)`, 'build');
+  return { ok: true, state: next, amenity: item, startSlot, slots: needSlots };
+}
+
+export function demolishCommunalAmenity(state, zone, startSlot) {
+  const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
+  if (!z) return { ok: false, error: 'INVALID_ZONE', state };
+  if (z === 'F1') return demolishF1Amenity(state, startSlot);
+
+  const list = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
+  const idx = list.findIndex((it) => it && it.startSlot === startSlot);
+  if (idx === -1) return { ok: false, error: 'AMENITY_NOT_FOUND', state };
+
+  const next = cloneState(state);
+  const removed = next.communal[z].splice(idx, 1)[0];
+  const meta = getCommunalItemMeta(z, removed.id);
+  const refund = Math.round(safeNum(meta?.cost, 0) * 0.5);
+  next.cash = Math.round(safeNum(next.cash, 0) + refund);
+  pushLog(next, `รื้อ ${meta?.name || removed.id} ชั้น ${z} (คืนเงิน ${refund.toLocaleString()} บาท)`, 'build');
+  return { ok: true, state: next, refund, removedId: removed.id };
+}
+
 export function buildF1Amenity(state, slotIndex, amenityId) {
+  const unlock = getUnlockStatus(state, amenityId);
+  if (!unlock.unlocked) return { ok: false, error: 'LOCKED', reason: unlock.reason, state };
   const next = cloneState(state);
   const f1 = getFloorObj(next, 1);
   const cap = f1 ? getFloorCapacity(f1, next) : 0;
@@ -716,6 +971,8 @@ export function demolishF1Amenity(state, slotIndex) {
 }
 
 export function buildRoom(state, floorNum, slot, level = 1) {
+  const unlock = getUnlockStatus(state, `room_lv${level}`);
+  if (!unlock.unlocked) return { ok: false, error: 'LOCKED', reason: unlock.reason, state };
   const check = canPlaceRoom(state, floorNum, slot, level);
   if (!check.ok) return { ok: false, error: check.error, state };
   if (safeNum(state.cash, 0) < Math.max(0, Math.round(safeNum(check.tier.buildCost, 0)))) {
@@ -756,6 +1013,8 @@ export function upgradeRoom(state, roomId) {
   const room = next.rooms[roomId];
   if (!room) return { ok: false, error: 'ROOM_NOT_FOUND', state };
   const nextLevel = room.level + 1;
+  const unlock = getUnlockStatus(next, `room_lv${nextLevel}`);
+  if (!unlock.unlocked) return { ok: false, error: 'LOCKED', reason: unlock.reason, state };
   const tier = activeData.catalog.ROOM_TIERS[String(nextLevel)];
   if (!tier) return { ok: false, error: 'MAX_ROOM_LEVEL', state };
 
@@ -3151,6 +3410,12 @@ export function computeMonthlyPreview(state) {
       }
     });
   }
+  for (const z of ['B1', 'R']) {
+    for (const it of (state.communal?.[z] || [])) {
+      const meta = getCommunalItemMeta(z, it?.id);
+      if (meta) f1Weekly += safeNum(meta.weeklyIncome, 0);
+    }
+  }
   const f1Monthly = f1Weekly * 4;
   const upkeep = computeMonthlyUpkeep(state);
   const netNormal = Math.round(rentTotal + f1Monthly - upkeep.total);
@@ -3221,12 +3486,27 @@ export function tickWeek(state) {
       roomOutputs[`F1_${idx}`] = { label: `+${inc}`, kind: 'clean' };
     });
   }
+  let communalHeatReduce = 0;
+  for (const z of ['B1', 'R']) {
+    for (const it of (next.communal?.[z] || [])) {
+      const meta = getCommunalItemMeta(z, it?.id);
+      if (!meta) continue;
+      const inc = safeNum(meta.weeklyIncome, 0);
+      f1Income += inc;
+      f1Mood += safeNum(meta.moodBonus, 0);
+      f1PageReduce += safeNum(meta.pageRiskReduce, 0);
+      communalHeatReduce += safeNum(meta.heatReduce, 0);
+    }
+  }
   if (f1Income > 0) {
     next.cash = Math.round(next.cash + f1Income);
     next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + f1Income);
   }
   if (f1PageReduce > 0) {
     next.pageRisk = clamp(next.pageRisk - f1PageReduce, 0, 100);
+  }
+  if (communalHeatReduce > 0) {
+    next.heat = clamp(next.heat - communalHeatReduce, 0, 100);
   }
 
   // 1.5 Evaluate 4-Way Building Chemistry (and record discoveredChemistries)

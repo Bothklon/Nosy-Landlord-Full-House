@@ -14,7 +14,7 @@
 import { el, rect, thaiLabel, createShadowboxDefs } from './scene-kit.js';
 import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
-import { isShadySecret, getMoveInPropForPerson } from './engine.js';
+import { isShadySecret, getMoveInPropForPerson, getUnlockStatus } from './engine.js';
 import {
   applyShadowboxTod,
   buildBackdropLayer,
@@ -35,6 +35,8 @@ import {
   drawF1AmenityScene,
   drawF1AmenityOverlayL5,
   drawEmptyF1Slot,
+  drawCommunalBasementB1,
+  drawCommunalRooftopR,
 } from './theme/dorm-scenes.js';
 
 export { applyShadowboxTod };
@@ -64,8 +66,10 @@ export function getWorldBounds(state) {
   const maxSlots = Math.max(5, state?.buildingWidth || 0, floorSlotsMax);
   const buildingW = DIM.core + maxSlots * DIM.slot;
   const width = buildingW + DIM.padX * 2;
-  const height = DIM.roof + floorsCount * DIM.floor + DIM.street + 24;
-  return { width, height, buildingW, floorsCount, maxSlots, minX: -48 };
+  const hasB1 = (state?.communal?.B1?.length || 0) > 0 || getUnlockStatus(state, 'zone_B1').unlocked;
+  const b1Extra = hasB1 ? 104 : 0;
+  const height = DIM.roof + floorsCount * DIM.floor + DIM.street + 24 + b1Extra;
+  return { width, height, buildingW, floorsCount, maxSlots, minX: -48, hasB1 };
 }
 
 /**
@@ -76,11 +80,12 @@ export function getBuildingBakeBox(state) {
   const bX = DIM.padX;
   const bTop = DIM.roofH + 10;
   const buildingH = bounds.floorsCount * DIM.floorH;
+  const b1Extra = bounds.hasB1 ? 104 : 0;
   return {
     x: bX - 76,
     y: bTop - DIM.roofH - 12,
     w: bounds.buildingW + 114,
-    h: DIM.roofH + buildingH + DIM.streetH + 24,
+    h: DIM.roofH + buildingH + DIM.streetH + 24 + b1Extra,
   };
 }
 
@@ -837,6 +842,14 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
   }
   layerL5.appendChild(buildRoofLayer(bX, bTop, bounds.buildingW));
   layerL5.appendChild(buildOuterEdgeProps(bX, bX + bounds.buildingW, streetY));
+
+  // v0.2.7: Slot-based Communal Zones (B1 Underground & R Rooftop)
+  if (bounds.hasB1) {
+    drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, bounds.buildingW, state.communal?.B1 || [], slotLeftX, DIM);
+  }
+  if (Array.isArray(state.communal?.R) && state.communal.R.length > 0) {
+    drawCommunalRooftopR(layerL5, layerHits, bX, bTop, state.communal.R, slotLeftX, DIM);
+  }
 
   // L4 Residents (3-Layer SVG: .paper-actor > .actor-flip > .who)
   const actorScale = 0.36;

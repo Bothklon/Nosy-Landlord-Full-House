@@ -14,6 +14,9 @@ import {
   buildF1Amenity,
   upgradeF1Amenity,
   demolishF1Amenity,
+  buildCommunalAmenity,
+  demolishCommunalAmenity,
+  getUnlockStatus,
   buildRoom,
   upgradeRoom,
   buyFurniture,
@@ -580,7 +583,22 @@ function handleAction(target) {
     return;
   }
   if (act === 'openBuilding') {
-    uiState.modal = { kind: 'building' };
+    uiState.modal = { kind: 'building', tab: target.dataset.tab || 'structure', zone: target.dataset.zone || 'B1' };
+    renderAll();
+    return;
+  }
+  if (act === 'openBuildingCommunal') {
+    uiState.modal = { kind: 'building', tab: 'communal', zone: target.dataset.zone || 'B1' };
+    renderAll();
+    return;
+  }
+  if (act === 'switchBuildingTab') {
+    uiState.modal = { kind: 'building', tab: target.dataset.tab || 'structure', zone: uiState.modal?.zone || 'B1' };
+    renderAll();
+    return;
+  }
+  if (act === 'selectCommunalZone') {
+    uiState.modal = { kind: 'building', tab: 'communal', zone: target.dataset.zone || 'B1' };
     renderAll();
     return;
   }
@@ -631,18 +649,22 @@ function handleAction(target) {
     return;
   }
   if (act === 'confirmBuildRoom') {
+    const prevUnlocked = ['room_lv2', 'room_lv3', 'zone_B1', 'zone_R'].filter((k) => getUnlockStatus(state, k).unlocked);
     const res = buildRoom(state, Number(target.dataset.floor), Number(target.dataset.slot), Number(target.dataset.level));
-    if (!res.ok) return showToast('สร้างห้องไม่ได้ (เช็กพื้นที่หรือเงินหอ)');
+    if (!res.ok) return showToast(res.error === 'LOCKED' ? res.reason : 'สร้างห้องไม่ได้ (เช็กพื้นที่หรือเงินหอ)');
     uiState.modal = null;
     advanceTutorialIf('build_room', 'accept_tenant');
-    commit(res.state, 'สร้างห้องพักเรียบร้อย มีใบสมัครเข้ามาแล้ว!');
+    const newlyUnlocked = ['room_lv2', 'room_lv3', 'zone_B1', 'zone_R'].some((k) => !prevUnlocked.includes(k) && getUnlockStatus(res.state, k).unlocked);
+    audioSfx.play(newlyUnlocked ? 'unlock' : 'build', { force: true });
+    commit(res.state, newlyUnlocked ? 'สร้างห้องพักเรียบร้อย · ปลดล็อกโซน/ระดับใหม่แล้ว!' : 'สร้างห้องพักเรียบร้อย มีใบสมัครเข้ามาแล้ว!');
     return;
   }
   if (act === 'confirmBuildF1') {
     const res = buildF1Amenity(state, Number(target.dataset.slot), target.dataset.amenity);
-    if (!res.ok) return showToast('เงินหอไม่พอติดตั้งสิ่งอำนวยความสะดวก');
+    if (!res.ok) return showToast(res.error === 'LOCKED' ? res.reason : 'เงินหอไม่พอติดตั้งสิ่งอำนวยความสะดวก');
     uiState.modal = null;
     advanceTutorialIf('build_f1', null);
+    audioSfx.play('build', { force: true });
     commit(res.state, 'ติดตั้งโซนส่วนกลางชั้น 1 เรียบร้อย');
     return;
   }
@@ -650,7 +672,29 @@ function handleAction(target) {
     const res = demolishF1Amenity(state, Number(target.dataset.slot));
     if (!res.ok) return showToast('รื้อร้านไม่สำเร็จ');
     uiState.modal = null;
+    audioSfx.play('demolish', { force: true });
     commit(res.state, `รื้อร้านแล้ว คืนเงิน +${res.refund.toLocaleString()} บาท`);
+    return;
+  }
+  if (act === 'confirmBuildCommunal') {
+    const zone = target.dataset.zone || 'B1';
+    const res = buildCommunalAmenity(state, zone, target.dataset.amenity);
+    if (!res.ok) {
+      if (res.error === 'LOCKED') return showToast(res.reason || 'ยังไม่ปลดล็อกโซนนี้');
+      if (res.error === 'INSUFFICIENT_SLOTS') return showToast('พื้นที่ช่องบนชั้นนี้ไม่พอ');
+      return showToast('เงินหอไม่พอติดตั้งส่วนกลางนี้');
+    }
+    audioSfx.play('build', { force: true });
+    commit(res.state, `ติดตั้ง ${res.amenity?.name || 'ส่วนกลาง'} ชั้น ${zone} เรียบร้อย!`);
+    fitCamera(cameraMode);
+    return;
+  }
+  if (act === 'demolishCommunal') {
+    const zone = target.dataset.zone || 'B1';
+    const res = demolishCommunalAmenity(state, zone, Number(target.dataset.startSlot));
+    if (!res.ok) return showToast('รื้อถอนไม่สำเร็จ');
+    audioSfx.play('demolish', { force: true });
+    commit(res.state, `รื้อถอนเรียบร้อย คืนเงิน +${res.refund.toLocaleString()} บาท`);
     return;
   }
   if (act === 'confirmUpgradeF1') {
@@ -696,7 +740,8 @@ function handleAction(target) {
   }
   if (act === 'confirmUpgradeRoom') {
     const res = upgradeRoom(state, target.dataset.roomId);
-    if (!res.ok) return showToast('ขยายห้องไม่ได้ (ช่องข้าง ๆ ไม่ว่างหรือเงินหอไม่พอ)');
+    if (!res.ok) return showToast(res.error === 'LOCKED' ? res.reason : 'ขยายห้องไม่ได้ (ช่องข้าง ๆ ไม่ว่างหรือเงินหอไม่พอ)');
+    audioSfx.play('build', { force: true });
     commit(res.state, 'ขยายห้องเรียบร้อย!');
     return;
   }

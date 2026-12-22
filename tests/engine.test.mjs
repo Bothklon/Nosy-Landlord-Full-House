@@ -20,6 +20,11 @@ import {
   buildF1Amenity,
   upgradeF1Amenity,
   demolishF1Amenity,
+  buildCommunalAmenity,
+  demolishCommunalAmenity,
+  getUnlockStatus,
+  getCommunalZoneSummary,
+  COMMUNAL_MAX_SLOTS,
   buildRoom,
   upgradeRoom,
   buyFurniture,
@@ -135,7 +140,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.6.1');
+  assert.equal(GAME_VERSION, '0.2.7');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -186,12 +191,20 @@ test('building rules: stairs required before room, F1 amenities weekly income, r
   assert.ok(s.applicants.length > 0, 'vacant room should generate applicants');
 
   s.cash += 20000;
+  // Meet v0.2.7 progressive unlock criteria for Lv.2 (week >= 8, summer) and Lv.3 (6+ rooms + elevator)
+  s.week = 8;
+  s.floors[1].hasElevator = true;
   res = upgradeRoom(s, rmId);
   assert.equal(res.ok, true);
   s = res.state;
   assert.equal(s.rooms[rmId].level, 2);
   assert.equal(s.rooms[rmId].width, 2);
 
+  // Add enough rooms on F3 to meet Lv.3 unlock requirement (6 rooms + elevator)
+  s.cash += 50000;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  for (let sl = 0; sl < 5; sl += 1) s = buildRoom(s, 3, sl, 1).state;
   res = upgradeRoom(s, rmId);
   assert.equal(res.ok, true);
   s = res.state;
@@ -206,7 +219,7 @@ test('building rules: stairs required before room, F1 amenities weekly income, r
 
   res = buildFloor(s);
   assert.equal(res.ok, true);
-  assert.equal(res.floor, 3);
+  assert.equal(res.floor, 4);
 });
 
 test('time controller: 1x=180s, 2x=90s, 4x=45s, 8x=22.5s and Smart Auto-Pause', () => {
@@ -1804,6 +1817,7 @@ test('v0.2.2: 3-layer traits wired (tidy.rentMod, superstitious.amuletBonus, nig
   // Block right side of slot 1 by building at slot 2 -> upgradeRoom must expand LEFT into slot 0!
   const rBlock = buildRoom(s, 2, 2, 1);
   s = rBlock.state;
+  s.week = 8; // unlock room_lv2
   const upLeft = upgradeRoom(s, rLeft.roomId);
   assert.equal(upLeft.ok, true, 'upgradeRoom must expand left when right is occupied');
   s = upLeft.state;
@@ -2585,4 +2599,97 @@ test('v0.2.6.1: Actor transfer/swap during desiredWorking resets carryProp & res
   assert.ok(cssSrc.includes('.family-node-name') && cssSrc.includes('font-size: 14px'), '.family-node-name must be 14px');
   assert.ok(uiSrc.includes('title: nodeLabel') && uiSrc.includes("'aria-label': nodeLabel"), 'Family nodes must expose full title & aria-label');
   assert.ok(mainSrc.includes('sheetBody.scrollTop = 0'), 'Selecting a family member must scroll .sheet-body to top');
+});
+
+test('v0.2.7: Progressive unlocks (room tiers + B1/F1/R), 5-slot cap, demolish refund, Re-bake key & v0.2.6.1 save migration', () => {
+  // 1. Fresh state blocks locked room tiers & locked communal amenities
+  let s = createInitialState(2701);
+  s.cash = 200000;
+  s = buildStairs(s, 2).state;
+
+  assert.equal(getUnlockStatus(s, 'room_lv1').unlocked, true);
+  assert.equal(getUnlockStatus(s, 'room_lv2').unlocked, false);
+  assert.ok(getUnlockStatus(s, 'room_lv2').reason.length > 0);
+  assert.equal(buildRoom(s, 2, 0, 2).error, 'LOCKED');
+  assert.equal(buildRoom(s, 2, 0, 3).error, 'LOCKED');
+  assert.equal(buildCommunalAmenity(s, 'B1', 'parking').error, 'LOCKED');
+  assert.equal(buildCommunalAmenity(s, 'R', 'drying_deck').error, 'LOCKED');
+  assert.equal(buildCommunalAmenity(s, 'F1', 'cafe').error, 'LOCKED');
+
+  // 2. Progress to 4 rooms + week 8 -> unlocks room_lv2, cafe, zone_B1 & parking (3 slots)
+  for (let sl = 0; sl < 4; sl += 1) s = buildRoom(s, 2, sl, 1).state;
+  s.week = 8;
+  assert.equal(getUnlockStatus(s, 'room_lv2').unlocked, true);
+  assert.equal(getUnlockStatus(s, 'zone_B1').unlocked, true);
+  assert.equal(getUnlockStatus(s, 'parking').unlocked, true);
+  assert.equal(getUnlockStatus(s, 'storage').unlocked, false, 'storage must require parking built first');
+
+  const keyBeforeB1 = computeStructureKey(s, null);
+  const parkRes = buildCommunalAmenity(s, 'B1', 'parking');
+  assert.equal(parkRes.ok, true);
+  assert.equal(parkRes.slots, 3);
+  s = parkRes.state;
+  assert.notEqual(computeStructureKey(s, null), keyBeforeB1, 'Building B1 parking must trigger computeStructureKey Re-bake');
+
+  // Add 2 more rooms + elevator + week 16 -> unlocks storage (1), waste (1), room_lv3, zone_R & drying_deck (2)
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  s = buyFloorElevator(s, 2).state;
+  for (let sl = 0; sl < 4; sl += 1) s = buildRoom(s, 3, sl, 1).state;
+  s.week = 48;
+
+  const stRes = buildCommunalAmenity(s, 'B1', 'storage');
+  assert.equal(stRes.ok, true);
+  s = stRes.state;
+  const waRes = buildCommunalAmenity(s, 'B1', 'waste');
+  assert.equal(waRes.ok, true);
+  s = waRes.state;
+
+  const b1Sum = getCommunalZoneSummary(s, 'B1');
+  assert.equal(b1Sum.usedSlots, COMMUNAL_MAX_SLOTS);
+  assert.equal(b1Sum.freeSlots, 0);
+
+  // 3. Enforce strict 5-slot cap on B1
+  const overB1 = buildCommunalAmenity(s, 'B1', 'storage');
+  assert.equal(overB1.ok, false);
+  assert.equal(overB1.error, 'INSUFFICIENT_SLOTS');
+
+  // 4. Demolish B1 storage refunds 50% to single cash wallet & frees 1 slot
+  const cashBeforeDemo = s.cash;
+  const keyBeforeDemo = computeStructureKey(s, null);
+  const demoRes = demolishCommunalAmenity(s, 'B1', stRes.startSlot);
+  assert.equal(demoRes.ok, true);
+  assert.equal(demoRes.state.cash, cashBeforeDemo + demoRes.refund);
+  assert.equal(getCommunalZoneSummary(demoRes.state, 'B1').usedSlots, 4);
+  assert.notEqual(computeStructureKey(demoRes.state, null), keyBeforeDemo, 'Demolishing B1 item must trigger Re-bake');
+  s = demoRes.state;
+
+  // 5. Rooftop R: drying_deck (2) + rooftop_garden (2) + shrine (1) = 5/5 slots
+  const r1 = buildCommunalAmenity(s, 'R', 'drying_deck');
+  assert.equal(r1.ok, true);
+  s = r1.state;
+  const r2 = buildCommunalAmenity(s, 'R', 'rooftop_garden');
+  assert.equal(r2.ok, true);
+  s = r2.state;
+  const r3 = buildCommunalAmenity(s, 'R', 'shrine');
+  assert.equal(r3.ok, true);
+  s = r3.state;
+  assert.equal(getCommunalZoneSummary(s, 'R').usedSlots, 5);
+  assert.equal(buildCommunalAmenity(s, 'R', 'shrine').error, 'INSUFFICIENT_SLOTS');
+
+  // 6. Old v0.2.6.1 save without communal field normalizes cleanly with zero NaN
+  const oldSave = {
+    v: 1,
+    gameVersion: '0.2.6.1',
+    week: 14,
+    cash: 25000,
+    floors: [
+      { floor: 1, kind: 'hub', hasStairs: true, slots: 5, amenities: ['coin_laundry', null, null, null, null] },
+      { floor: 2, kind: 'residential', hasStairs: true, hasElevator: false, slots: 5 },
+    ],
+    rooms: {},
+  };
+  const norm = normalizeState(oldSave);
+  assert.equal(hasAnyNaN(norm), false);
+  assert.deepEqual(norm.communal, { B1: [], R: [] });
 });

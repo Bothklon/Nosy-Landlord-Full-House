@@ -6,6 +6,9 @@ import {
   buildStairs,
   buildF1Amenity,
   upgradeF1Amenity,
+  buildCommunalAmenity,
+  getUnlockStatus,
+  getCommunalZoneSummary,
   buildRoom,
   upgradeRoom,
   buyFurniture,
@@ -58,6 +61,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let totalShadyReveals = 0;
   let maxHeatSum = 0;
   let elevatorsBuilt = 0;
+  let communalBuilt = 0;
   let totalFamilyTrees = 0;
   let familyCycleRuns = 0;
 
@@ -206,6 +210,28 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         }
       }
 
+      // Progressive Communal Amenities (B1: parking 3 -> storage 1 -> waste 1; R: drying_deck 2 -> rooftop_garden 2 -> shrine 1)
+      if (s.cash >= 7500 && botRng.chance(0.25)) {
+        const b1Sum = getCommunalZoneSummary(s, 'B1');
+        if (b1Sum.unlocked && b1Sum.freeSlots > 0) {
+          const b1Order = ['parking', 'storage', 'waste'];
+          const nextB1 = b1Order.find((id) => !b1Sum.items.some((it) => it.id === id) && getUnlockStatus(s, id).unlocked);
+          if (nextB1) {
+            const cRes = buildCommunalAmenity(s, 'B1', nextB1);
+            if (cRes.ok) { s = cRes.state; communalBuilt += 1; }
+          }
+        }
+        const rSum = getCommunalZoneSummary(s, 'R');
+        if (rSum.unlocked && rSum.freeSlots > 0) {
+          const rOrder = ['drying_deck', 'rooftop_garden', 'shrine'];
+          const nextR = rOrder.find((id) => !rSum.items.some((it) => it.id === id) && getUnlockStatus(s, id).unlocked);
+          if (nextR) {
+            const cRes = buildCommunalAmenity(s, 'R', nextR);
+            if (cRes.ok) { s = cRes.state; communalBuilt += 1; }
+          }
+        }
+      }
+
       // Build room on available floor
       for (const f of s.floors) {
         if (f.kind !== 'residential' || !f.hasStairs) continue;
@@ -328,9 +354,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   console.log(`Risk Events:     policeRaids=${totalPoliceRaids} | pageExposes=${totalPageExposes} | shadyReveals=${totalShadyReveals}`);
   console.log(`Life Cycle:      marriages=${totalMarriages} (${(totalMarriages / runs).toFixed(2)}/run) | births=${totalBirths} (${(totalBirths / runs).toFixed(2)}/run)`);
   console.log(`Age 20 / 70:     age20 stay=${totalAge20Stay} / rent_local=${totalAge20Rent} / queued=${totalAge20Queued} / move_out=${totalAge20Out} | passedAway(70)=${totalPassed70}`);
-  console.log(`Elevators/Trees: elevatorsBuilt=${elevatorsBuilt}${weeksPerRun >= 240 ? ` | familyTrees=${totalFamilyTrees} | familyCycles=${familyCycleRuns}` : ''}`);
+  console.log(`Elevators/Trees: elevatorsBuilt=${elevatorsBuilt} | communalBuilt=${communalBuilt}${weeksPerRun >= 240 ? ` | familyTrees=${totalFamilyTrees} | familyCycles=${familyCycleRuns}` : ''}`);
 
-  return { nanRuns, softlockRuns, elevatorsBuilt, totalFamilyTrees, familyCycleRuns };
+  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns };
 }
 
 const s60 = runSuite('Standard Suite (60 Weeks)', 500, 60, 10000);
@@ -340,8 +366,9 @@ if (
   s60.nanRuns > 0 || s60.softlockRuns > 0 ||
   s240.nanRuns > 0 || s240.softlockRuns > 0 ||
   s60.elevatorsBuilt <= 0 || s240.elevatorsBuilt <= 0 ||
+  s60.communalBuilt <= 0 || s240.communalBuilt <= 0 ||
   s240.familyCycleRuns > 0
 ) {
-  console.error('SIM FAILED: NaN, Softlock, missing elevators, or Family Tree cycle detected!');
+  console.error('SIM FAILED: NaN, Softlock, missing elevators/communal, or Family Tree cycle detected!');
   process.exit(1);
 }

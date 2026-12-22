@@ -12,6 +12,8 @@ const MIN_INTERVAL_MS = {
   chat: 220,
   knock: 180,
   build: 160,
+  demolish: 180,
+  unlock: 360,
   alert: 450,
   moodUp: 240,
   moodDown: 240,
@@ -127,6 +129,13 @@ export function createAudioSfx({ muted = false } = {}) {
       tone(330, 330, 0.07, { type: 'triangle', vol: 0.45, delaySec: 0 });
       tone(440, 440, 0.08, { type: 'triangle', vol: 0.48, delaySec: 0.065 });
       tone(659, 659, 0.14, { type: 'sine', vol: 0.5, delaySec: 0.13 });
+    } else if (name === 'demolish') {
+      tone(220, 120, 0.09, { type: 'triangle', vol: 0.52, delaySec: 0 });
+      tone(150, 88, 0.13, { type: 'sawtooth', vol: 0.28, delaySec: 0.07 });
+    } else if (name === 'unlock') {
+      tone(523, 523, 0.08, { type: 'sine', vol: 0.42, delaySec: 0 });
+      tone(659, 659, 0.09, { type: 'sine', vol: 0.45, delaySec: 0.07 });
+      tone(784, 1046, 0.16, { type: 'sine', vol: 0.48, delaySec: 0.14 });
     } else if (name === 'alert') {
       tone(440, 392, 0.13, { type: 'sawtooth', vol: 0.22, delaySec: 0 });
       tone(349, 330, 0.16, { type: 'sawtooth', vol: 0.2, delaySec: 0.14 });

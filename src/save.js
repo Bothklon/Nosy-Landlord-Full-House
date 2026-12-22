@@ -9,6 +9,7 @@ import {
   FURN_SLOTS,
   SAVE_VERSION,
   GAME_VERSION,
+  COMMUNAL_MAX_SLOTS,
   createInitialState,
   getWeeksPerAgeYear,
   safeNum,
@@ -172,6 +173,31 @@ export function normalizeState(raw) {
       return entry;
     });
   }
+
+  // Communal slot-based amenities (B1 & R; max 5 slots/zone; old saves default cleanly to empty arrays)
+  const sanitizeCommunalList = (rawList) => {
+    if (!Array.isArray(rawList)) return [];
+    const cleaned = [];
+    let used = 0;
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) continue;
+      const slots = clamp(Math.floor(safeNum(item.slots, 1)), 1, COMMUNAL_MAX_SLOTS);
+      if (used + slots > COMMUNAL_MAX_SLOTS) continue;
+      const startSlot = clamp(Math.floor(safeNum(item.startSlot, used)), 0, COMMUNAL_MAX_SLOTS - slots);
+      cleaned.push({
+        id: item.id,
+        startSlot,
+        slots,
+        level: clamp(Math.floor(safeNum(item.level, 1)), 1, 3),
+      });
+      used += slots;
+    }
+    return cleaned.sort((a, b) => a.startSlot - b.startSlot);
+  };
+  out.communal = {
+    B1: sanitizeCommunalList(raw.communal?.B1),
+    R: sanitizeCommunalList(raw.communal?.R),
+  };
 
   // Rooms (enforcing FURN_SLOTS Single Source of Truth)
   out.rooms = {};

@@ -209,6 +209,13 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M12 7.5 V16.5 M9.5 10 H14.2 M9.5 14 H14.2', stroke: '#9B6E14', 'stroke-width': 1.5, 'stroke-linecap': 'round' })
     );
   },
+  lock: (g) => {
+    g.append(
+      sEl('path', { d: 'M8 10.5 V7.8 C8 5.4 9.8 3.6 12 3.6 C14.2 3.6 16 5.4 16 7.8 V10.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round' }),
+      sEl('rect', { x: 5.5, y: 10.5, width: 13, height: 10, rx: 2.2, fill: 'currentColor' }),
+      sEl('circle', { cx: 12, cy: 15.2, r: 1.5, fill: '#FFFDF7' })
+    );
+  },
 };
 
 export function createUiIcon(name, size = 16, extraClass = '') {

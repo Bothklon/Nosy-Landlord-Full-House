@@ -1355,6 +1355,58 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
     g.appendChild(l('M119 59v13', '#B57B3B', 1.4));
 
     appendCavityShading(g, 0, 0, w, h);
+  } else if (amenityId === 'parcel_locker') {
+    g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-teal-day)', 'data-sb-tod': 'cavity-teal' }));
+    g.appendChild(el('rect', { x: 0, y: 78, width: w, height: 18, fill: '#D5C3A5' }));
+    g.appendChild(paperShape(RR(14, 24, 120, 62, 3), P.tealDark, { shadow: 2, rim: true, rimColor: P.tealSoft }));
+    for (let c = 0; c < 4; c += 1) {
+      for (let r = 0; r < 3; r += 1) {
+        const lx = 19 + c * 28;
+        const ly = 29 + r * 18;
+        const isScreen = c === 1 && r === 1;
+        g.appendChild(el('rect', { x: lx, y: ly, width: 24, height: 14, rx: 1.5, fill: isScreen ? '#244A61' : P.creamCore }));
+        if (isScreen) {
+          g.appendChild(el('rect', { x: lx + 4, y: ly + 4, width: 16, height: 6, rx: 1, fill: '#7EE2F0' }));
+        } else {
+          g.appendChild(circle(lx + 20, ly + 7, 1.3, P.coralDark));
+        }
+      }
+    }
+    appendCavityShading(g, 0, 0, w, h);
+  } else if (amenityId === 'water_dispenser') {
+    g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-mint-day)', 'data-sb-tod': 'cavity-mint' }));
+    g.appendChild(el('rect', { x: 0, y: 78, width: w, height: 18, fill: 'url(#pat-diamond-floor)' }));
+    g.appendChild(paperShape(RR(40, 26, 68, 60, 4), P.paperWhite, { shadow: 2, thickness: 2, thickColor: '#B5CCD1' }));
+    g.appendChild(paperShape(RR(46, 32, 56, 18, 2), P.tealMid, { shadow: 1 }));
+    g.appendChild(paperShape(RR(52, 54, 44, 24, 2), '#D7F1F5', { shadow: 1 }));
+    g.appendChild(paperShape(RR(68, 60, 12, 16, 2), '#6FD3E6', { shadow: 1 }));
+    g.appendChild(circle(98, 42, 3.2, P.mustard));
+    appendCavityShading(g, 0, 0, w, h);
+  } else if (amenityId === 'cafe') {
+    g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-peach-day)', 'data-sb-tod': 'cavity-peach' }));
+    g.appendChild(el('rect', { x: 0, y: 78, width: w, height: 18, fill: '#C8A882' }));
+    // Menu chalkboard & espresso bar
+    g.appendChild(paperShape(RR(18, 26, 46, 26, 2), P.navyDeep, { shadow: 1, rim: true, rimColor: P.woodLight }));
+    g.appendChild(l('M24 34h26M24 41h32M24 47h20', P.creamCore, 1.6));
+    g.appendChild(paperShape(RR(78, 34, 48, 28, 3), P.coralDark, { shadow: 2, thickness: 1.8 }));
+    g.appendChild(paperShape(RR(84, 40, 24, 14, 2), P.paperWhite, { shadow: 1 }));
+    g.appendChild(circle(116, 46, 3.2, P.mustard));
+    appendCavityShading(g, 0, 0, w, h);
+  } else if (amenityId === 'study_lounge') {
+    g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-glow-day)', 'data-sb-tod': 'cavity-warm' }));
+    g.appendChild(el('rect', { x: 0, y: 78, width: w, height: 18, fill: '#D5C3A5' }));
+    // Bookshelf + warm study lamp
+    g.appendChild(paperShape(RR(14, 26, 44, 58, 2), P.woodWarm, { shadow: 2 }));
+    [38, 52, 66].forEach((sy) => g.appendChild(l(`M18 ${sy}h36`, P.woodDark, 2)));
+    [20, 27, 34, 42].forEach((bx, idx) => {
+      g.appendChild(el('rect', { x: bx, y: 29, width: 5, height: 8, rx: 0.8, fill: [P.tealMid, P.coral, P.mustard, P.leafDark][idx % 4] }));
+      g.appendChild(el('rect', { x: bx, y: 43, width: 5, height: 8, rx: 0.8, fill: [P.coral, P.mustard, P.tealDark, P.peach][idx % 4] }));
+    });
+    g.appendChild(paperShape(RR(68, 56, 66, 6, 2), P.woodLight, { shadow: 1 }));
+    g.appendChild(paperShape(RR(74, 62, 6, 22, 1), P.woodDark, { shadow: 1 }));
+    g.appendChild(paperShape(RR(122, 62, 6, 22, 1), P.woodDark, { shadow: 1 }));
+    g.appendChild(paperShape(RR(88, 46, 22, 10, 1.5), P.navyDeep, { shadow: 1 }));
+    appendCavityShading(g, 0, 0, w, h);
   }
 
   parent.appendChild(g);
@@ -1411,6 +1463,35 @@ export function drawF1AmenityOverlayL5(parent, amenityId, ax, fy, slotW, floorH,
       accentStroke: lv >= 3 ? P.mustard : P.coral,
       textFill: P.coralDark,
     }));
+  } else if (amenityId === 'parcel_locker') {
+    g.appendChild(paperSign(14, 4, 120, 19, lv >= 2 ? `ล็อกเกอร์ Lv.${lv}` : 'ตู้ล็อกเกอร์', {
+      frameFill: P.tealDark,
+      innerFill: P.paperWhite,
+      accentStroke: P.mustard,
+      textFill: P.tealDark,
+    }));
+  } else if (amenityId === 'water_dispenser') {
+    g.appendChild(paperSign(14, 4, 120, 19, lv >= 2 ? `ตู้น้ำดื่ม Lv.${lv}` : 'ตู้น้ำดื่ม 24 ชม.', {
+      frameFill: P.tealMid,
+      innerFill: P.paperWhite,
+      accentStroke: null,
+      textFill: P.tealDark,
+    }));
+  } else if (amenityId === 'cafe') {
+    g.appendChild(paperShape(RR(14, 66, 120, 24, 2), P.woodWarm, { shadow: 2, rim: true, rimColor: P.woodLight }));
+    g.appendChild(paperSign(14, 4, 120, 19, lv >= 2 ? `คาเฟ่ใต้หอ Lv.${lv}` : 'มุมกาแฟใต้หอ', {
+      frameFill: P.coralDark,
+      innerFill: P.creamCore,
+      accentStroke: P.mustard,
+      textFill: P.coralDark,
+    }));
+  } else if (amenityId === 'study_lounge') {
+    g.appendChild(paperSign(14, 4, 120, 19, lv >= 2 ? `โถงอ่าน Lv.${lv}` : 'โถงอ่าน & ไวไฟ', {
+      frameFill: P.navyDeep,
+      innerFill: P.creamCore,
+      accentStroke: P.tealSoft,
+      textFill: P.navyDeep,
+    }));
   }
 
   parent.appendChild(g);
@@ -1451,4 +1532,248 @@ export function drawEmptyF1Slot(parent, ax, fy, slotW, floorH, slotIdx) {
   parent.appendChild(lbl1);
   parent.appendChild(lbl2);
   appendCavityShading(parent, ax, fy, slotW, h);
+}
+
+/**
+ * v0.2.7: Underground B1 Communal Zone (5 real slots, rendered cleanly below streetY)
+ * Supports multi-slot zones (parking = 3 slots, storage = 1 slot, waste = 1 slot).
+ */
+export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, buildingW, b1Items, slotLeftX, DIM) {
+  const b1Y = streetY + 14;
+  const b1H = 88;
+  const gBack = el('g', { class: 'layer-b1-back', 'data-communal-zone': 'B1' });
+  const gFront = el('g', { class: 'layer-b1-front' });
+
+  // Outer concrete/navy basement shell
+  gBack.appendChild(paperShape(RR(bX, b1Y, buildingW, b1H, 4), '#1B2B42', { shadow: 3, rim: true, rimColor: '#3A5373' }));
+  // Left B1 access ramp / stairwell core
+  gBack.appendChild(paperShape(RR(bX + 4, b1Y + 4, DIM.core - 8, b1H - 8, 2), '#263952', { shadow: 1 }));
+  gBack.appendChild(l(`M${bX + 12} ${b1Y + 20}L${bX + DIM.core - 12} ${b1Y + 68}`, '#6D85A1', 3));
+  gBack.appendChild(thaiLabel(bX + DIM.core / 2, b1Y + 46, 'ทางลง', { size: 11, fill: '#D7E3F0', weight: 700 }));
+
+  // B1 Left Pillar Badge
+  gFront.appendChild(paperShape(RR(bX - 18, b1Y + 6, 26, 18, 4), P.tealDark, { shadow: 2, rim: true, rimColor: P.mustard }));
+  gFront.appendChild(thaiLabel(bX - 5, b1Y + 19, 'B1', { size: 11, fill: P.paperWhite, weight: 800 }));
+
+  const occupied = new Set();
+  for (const item of b1Items || []) {
+    const start = Math.max(0, Math.floor(Number(item.startSlot) || 0));
+    const slots = Math.max(1, Math.min(5, Math.floor(Number(item.slots) || 1)));
+    for (let k = 0; k < slots; k += 1) occupied.add(start + k);
+    const ix = slotLeftX(start) + 2;
+    const iw = slots * DIM.slotW - 4;
+    const iy = b1Y + 4;
+    const ih = b1H - 8;
+
+    const itemG = el('g', {
+      class: `b1-item-${item.id}`,
+      'data-b1-id': item.id,
+      'data-slots': String(slots),
+      transform: `translate(${ix} ${iy})`,
+    });
+
+    if (item.id === 'parking') {
+      // 3-slot underground parking bay (slotW * 3)
+      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: '#2B3A4D' }));
+      itemG.appendChild(el('rect', { x: 0, y: ih - 18, width: iw, height: 18, fill: '#3A4A5E' }));
+      // Hanging overhead fluorescent bars
+      for (let s = 0; s < slots; s += 1) {
+        const cx = s * DIM.slotW + DIM.slotW / 2;
+        itemG.appendChild(el('rect', { x: cx - 28, y: 6, width: 56, height: 4, rx: 2, fill: '#E8F7FF' }));
+        // Bay divider + bay number P1..P3
+        if (s > 0) {
+          itemG.appendChild(el('rect', { x: s * DIM.slotW - 2, y: 28, width: 3, height: ih - 32, fill: '#F2C14E', opacity: 0.75 }));
+        }
+        itemG.appendChild(thaiLabel(cx, 24, `P${s + 1}`, { size: 12, fill: '#F2C14E', weight: 800 }));
+      }
+      // Papercut parked compact car 1 (Bay 1), scooter (Bay 2), compact car 2 (Bay 3)
+      const drawCar = (cx, bodyColor) => {
+        itemG.appendChild(paperShape(RR(cx - 34, 42, 68, 22, 5), bodyColor, { shadow: 2 }));
+        itemG.appendChild(paperShape(RR(cx - 22, 31, 44, 14, 4), bodyColor, { shadow: 1 }));
+        itemG.appendChild(el('rect', { x: cx - 17, y: 34, width: 34, height: 8, rx: 2, fill: '#BCE6F2' }));
+        itemG.appendChild(circle(cx - 20, 64, 6.5, '#14233C'));
+        itemG.appendChild(circle(cx + 20, 64, 6.5, '#14233C'));
+        itemG.appendChild(circle(cx - 20, 64, 2.8, '#D7E3F0'));
+        itemG.appendChild(circle(cx + 20, 64, 2.8, '#D7E3F0'));
+      };
+      drawCar(DIM.slotW * 0.5, P.coral);
+      if (slots >= 2) drawCar(DIM.slotW * 1.5, P.tealMid);
+      if (slots >= 3) drawCar(DIM.slotW * 2.5, P.mustard);
+      // Hazard yellow/dark curb strip
+      for (let hx = 4; hx < iw - 12; hx += 18) {
+        itemG.appendChild(el('rect', { x: hx, y: ih - 5, width: 10, height: 4, fill: '#F2C14E' }));
+      }
+      itemG.appendChild(paperSign(iw / 2 - 82, 3, 164, 18, `ลานจอดรถใต้หอ (${slots} ช่อง)`, {
+        frameFill: P.navyDeep,
+        innerFill: P.creamCore,
+        accentStroke: P.mustard,
+        textFill: P.navyDeep,
+      }));
+    } else if (item.id === 'storage') {
+      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: '#3A342E' }));
+      itemG.appendChild(paperShape(RR(10, 26, iw - 20, 46, 2), '#6B5847', { shadow: 1 }));
+      [18, 48, 78, 104].forEach((bx, i) => {
+        if (bx + 20 < iw - 10) {
+          itemG.appendChild(paperShape(RR(bx, 48, 22, 20, 1.5), i % 2 ? '#D9B27C' : '#E6C590', { shadow: 1 }));
+          itemG.appendChild(paperShape(RR(bx + 2, 32, 18, 15, 1.5), i % 2 ? '#C99E65' : '#D9B27C', { shadow: 1 }));
+        }
+      });
+      itemG.appendChild(paperSign(10, 4, iw - 20, 18, 'ห้องเก็บของ', {
+        frameFill: P.navyDeep,
+        innerFill: P.creamCore,
+        accentStroke: P.woodLight,
+        textFill: P.navyDeep,
+      }));
+    } else if (item.id === 'waste') {
+      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: '#2B3E3B' }));
+      const binColors = ['#3B8C5B', '#2E78A6', '#D9A438'];
+      binColors.forEach((col, i) => {
+        const bx = 20 + i * 38;
+        itemG.appendChild(paperShape(RR(bx, 38, 28, 34, 3), col, { shadow: 2 }));
+        itemG.appendChild(paperShape(RR(bx - 2, 33, 32, 6, 2), P.navyDeep, { shadow: 1 }));
+        itemG.appendChild(el('rect', { x: bx + 6, y: 48, width: 16, height: 10, rx: 1.5, fill: P.paperWhite, opacity: 0.85 }));
+      });
+      itemG.appendChild(paperSign(10, 4, iw - 20, 18, 'คัดแยกขยะ', {
+        frameFill: P.tealDark,
+        innerFill: P.paperWhite,
+        accentStroke: '#3B8C5B',
+        textFill: P.tealDark,
+      }));
+    }
+
+    gBack.appendChild(itemG);
+  }
+
+  // Empty B1 slots (up to 5 slots)
+  for (let s = 0; s < 5; s += 1) {
+    if (occupied.has(s)) continue;
+    const sx = slotLeftX(s) + 6;
+    gBack.appendChild(el('rect', {
+      x: sx,
+      y: b1Y + 10,
+      width: DIM.slotW - 12,
+      height: b1H - 20,
+      rx: 5,
+      fill: '#23354C',
+      stroke: '#5E7C9E',
+      'stroke-width': 1.6,
+      'stroke-dasharray': '6 4',
+    }));
+    gBack.appendChild(thaiLabel(sx + (DIM.slotW - 12) / 2, b1Y + 48, `B1 ช่อง ${s + 1} ว่าง`, { size: 12, fill: '#B6CAE0', weight: 700 }));
+  }
+
+  // Click target to open communal B1 manager
+  const hit = el('g', {
+    class: 'svg-hit',
+    'data-act': 'openBuildingCommunal',
+    'data-zone': 'B1',
+    style: 'cursor:pointer',
+  });
+  hit.appendChild(el('rect', {
+    x: bX,
+    y: b1Y,
+    width: buildingW,
+    height: b1H,
+    fill: 'transparent',
+  }));
+
+  layerL2L3.appendChild(gBack);
+  layerL5.appendChild(gFront);
+  layerHits.appendChild(hit);
+}
+
+/**
+ * v0.2.7: Rooftop R Communal Zone (5 real slots on roof deck)
+ * Supports multi-slot zones (drying_deck = 2 slots, rooftop_garden = 2 slots, shrine = 1 slot).
+ */
+export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotLeftX, DIM) {
+  if (!Array.isArray(rItems) || rItems.length === 0) return;
+  const g = el('g', { class: 'layer-rooftop-communal', 'data-communal-zone': 'R' });
+  const deckY = bTop - 16;
+
+  // R Rooftop badge on left parapet
+  g.appendChild(paperShape(RR(bX - 18, deckY - 34, 24, 18, 4), P.coral, { shadow: 2, rim: true, rimColor: P.creamCore }));
+  g.appendChild(thaiLabel(bX - 6, deckY - 21, 'R', { size: 11, fill: P.paperWhite, weight: 800 }));
+
+  for (const item of rItems) {
+    const start = Math.max(0, Math.floor(Number(item.startSlot) || 0));
+    const slots = Math.max(1, Math.min(5, Math.floor(Number(item.slots) || 1)));
+    const ix = slotLeftX(start) + 4;
+    const iw = slots * DIM.slotW - 8;
+    const itemG = el('g', {
+      class: `r-item-${item.id}`,
+      'data-r-id': item.id,
+      'data-slots': String(slots),
+      transform: `translate(${ix} ${deckY - 56})`,
+    });
+
+    if (item.id === 'drying_deck') {
+      // 2-slot rooftop drying deck with wooden slats & colorful laundry lines
+      itemG.appendChild(paperShape(RR(0, 48, iw, 8, 2), P.woodWarm, { shadow: 1 }));
+      const poles = [14, iw / 2, iw - 14];
+      poles.forEach((px) => itemG.appendChild(l(`M${px} 12v38`, P.tealDark, 2.6)));
+      itemG.appendChild(l(`M14 16H${iw - 14}`, P.navyDeep, 1.5));
+      itemG.appendChild(l(`M14 28H${iw - 14}`, P.navyDeep, 1.3));
+      const clothColors = [P.mustard, P.paperWhite, P.coral, P.tealSoft, P.peach, P.leafLight];
+      for (let cx = 24, idx = 0; cx < iw - 28; cx += 24, idx += 1) {
+        itemG.appendChild(paperShape(RR(cx, 17, 15, 16, 2), clothColors[idx % clothColors.length], { shadow: 1 }));
+      }
+      itemG.appendChild(paperSign(iw / 2 - 68, -6, 136, 18, `ลานตากผ้า (${slots} ช่อง)`, {
+        frameFill: P.tealDark,
+        innerFill: P.paperWhite,
+        accentStroke: P.mustard,
+        textFill: P.tealDark,
+      }));
+    } else if (item.id === 'rooftop_garden') {
+      // 2-slot lush rooftop garden with pergola, planters & wooden bench
+      itemG.appendChild(paperShape(RR(0, 44, iw, 12, 2), P.leafDark, { shadow: 2 }));
+      itemG.appendChild(paperShape(RR(16, 10, iw - 32, 6, 2), P.woodWarm, { shadow: 1 }));
+      itemG.appendChild(l(`M24 16v30M${iw - 24} 16v30`, P.woodDark, 3));
+      for (let gx = 20; gx < iw - 24; gx += 36) {
+        itemG.appendChild(circle(gx + 10, 40, 12, P.leafLight));
+        itemG.appendChild(circle(gx + 22, 42, 9, P.leafDark));
+      }
+      // Wooden bench in center
+      itemG.appendChild(paperShape(RR(iw / 2 - 28, 34, 56, 12, 2), P.woodLight, { shadow: 1 }));
+      itemG.appendChild(paperSign(iw / 2 - 68, -6, 136, 18, `สวนลอยฟ้า (${slots} ช่อง)`, {
+        frameFill: P.leafDark,
+        innerFill: P.creamCore,
+        accentStroke: P.mustard,
+        textFill: P.leafDark,
+      }));
+    } else if (item.id === 'shrine') {
+      // 1-slot Thai spirit house (ศาลพระภูมิ)
+      const cx = iw / 2;
+      itemG.appendChild(paperShape(RR(cx - 24, 48, 48, 8, 2), P.creamCore, { shadow: 1 }));
+      itemG.appendChild(paperShape(RR(cx - 5, 28, 10, 22, 1), P.paperWhite, { shadow: 1 }));
+      itemG.appendChild(paperShape(RR(cx - 18, 18, 36, 14, 2), P.mustard, { shadow: 2 }));
+      itemG.appendChild(paperShape(`M${cx - 22} 18L${cx} 4L${cx + 22} 18Z`, P.coralDark, { shadow: 2 }));
+      itemG.appendChild(l(`M${cx} 4v-6`, P.mustard, 2.2));
+      itemG.appendChild(paperSign(10, -8, iw - 20, 18, 'ศาลพระภูมิ', {
+        frameFill: P.coralDark,
+        innerFill: P.creamCore,
+        accentStroke: P.mustard,
+        textFill: P.coralDark,
+      }));
+    }
+
+    g.appendChild(itemG);
+  }
+
+  const hit = el('g', {
+    class: 'svg-hit',
+    'data-act': 'openBuildingCommunal',
+    'data-zone': 'R',
+    style: 'cursor:pointer',
+  });
+  hit.appendChild(el('rect', {
+    x: bX,
+    y: deckY - 66,
+    width: 5 * DIM.slotW + DIM.core,
+    height: 66,
+    fill: 'transparent',
+  }));
+
+  layerL5.appendChild(g);
+  layerHits.appendChild(hit);
 }

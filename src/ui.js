@@ -26,6 +26,10 @@ import {
   getF1AmenityTier,
   computeDormIdentity,
   buildFamilyTrees,
+  getUnlockStatus,
+  getCommunalCatalog,
+  getCommunalZoneSummary,
+  getCommunalItemMeta,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -1364,25 +1368,32 @@ export function renderSheet(sheetEl, state, uiState) {
     titleEl.textContent = `สร้างห้องพัก ชั้น ${modal.floor} ช่อง ${modal.slot + 1}`;
     for (const lvl of [1, 2, 3]) {
       const tier = data.catalog.ROOM_TIERS[String(lvl)];
-      const card = h('div', { class: 'card-item' });
+      const ul = getUnlockStatus(state, `room_lv${lvl}`);
+      const card = h('div', { class: ul.unlocked ? 'card-item' : 'card-item card-locked' });
       const top = h('div', { class: 'card-top' });
       top.append(
         h('span', { class: 'card-title' }, tier.label),
-        h('span', { class: 'card-cost' }, `${tier.buildCost.toLocaleString()} บาท`)
+        ul.unlocked
+          ? h('span', { class: 'card-cost' }, `${tier.buildCost.toLocaleString()} บาท`)
+          : hIcon('span', { class: 'tag tag-locked' }, 'lock', 'ยังไม่ปลดล็อก', 13)
       );
       card.append(
         top,
         h('p', { class: 'card-desc' }, `ใช้ ${tier.width} ช่อง · จุ ${tier.maxOccupants} คน · ค่าเช่าฐาน ${tier.baseRent.toLocaleString()}/ด.`),
-        h('p', { class: 'card-desc cost-hint' }, `ค่าดูแลเพิ่ม +${addUpkeep.toLocaleString()}/ด.`),
-        h('button', {
-          type: 'button',
-          class: 'btn-primary',
-          'data-act': 'confirmBuildRoom',
-          'data-floor': modal.floor,
-          'data-slot': modal.slot,
-          'data-level': lvl,
-        }, `สร้าง ${tier.label}`)
+        h('p', { class: 'card-desc cost-hint' }, `ค่าดูแลเพิ่ม +${addUpkeep.toLocaleString()}/ด.`)
       );
+      if (!ul.unlocked) {
+        card.appendChild(hIcon('p', { class: 'lock-banner' }, 'lock', ul.reason, 14));
+      }
+      card.appendChild(h('button', {
+        type: 'button',
+        class: ul.unlocked ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'confirmBuildRoom',
+        'data-floor': modal.floor,
+        'data-slot': modal.slot,
+        'data-level': lvl,
+        disabled: !ul.unlocked,
+      }, ul.unlocked ? `สร้าง ${tier.label}` : 'ล็อกอยู่'));
       body.appendChild(card);
     }
   } else if (activeKind === 'f1Slot') {
@@ -1436,20 +1447,27 @@ export function renderSheet(sheetEl, state, uiState) {
       }, `รื้อเพื่อเปลี่ยนร้าน (คืน 50% · +${refund.toLocaleString()})`));
     } else {
       for (const item of data.catalog.F1_AMENITIES) {
-        const card = h('div', { class: 'card-item' });
+        const ul = getUnlockStatus(state, item.id);
+        const card = h('div', { class: ul.unlocked ? 'card-item' : 'card-item card-locked' });
         const top = h('div', { class: 'card-top' });
-        top.append(h('span', { class: 'card-title' }, item.name), h('span', { class: 'card-cost' }, `${item.cost.toLocaleString()} บาท`));
-        card.append(
-          top,
-          h('p', { class: 'card-desc' }, item.desc),
-          h('button', {
-            type: 'button',
-            class: 'btn-sage',
-            'data-act': 'confirmBuildF1',
-            'data-slot': modal.slot,
-            'data-amenity': item.id,
-          }, 'ติดตั้ง')
+        top.append(
+          h('span', { class: 'card-title' }, item.name),
+          ul.unlocked
+            ? h('span', { class: 'card-cost' }, `${item.cost.toLocaleString()} บาท`)
+            : hIcon('span', { class: 'tag tag-locked' }, 'lock', 'ล็อกอยู่', 13)
         );
+        card.append(top, h('p', { class: 'card-desc' }, item.desc));
+        if (!ul.unlocked) {
+          card.appendChild(hIcon('p', { class: 'lock-banner' }, 'lock', ul.reason, 14));
+        }
+        card.appendChild(h('button', {
+          type: 'button',
+          class: ul.unlocked ? 'btn-sage' : 'btn-ghost',
+          'data-act': 'confirmBuildF1',
+          'data-slot': modal.slot,
+          'data-amenity': item.id,
+          disabled: !ul.unlocked,
+        }, ul.unlocked ? 'ติดตั้ง (1 ช่อง)' : 'ยังไม่ปลดล็อก'));
         body.appendChild(card);
       }
     }
@@ -1673,17 +1691,32 @@ export function renderSheet(sheetEl, state, uiState) {
         );
         body.appendChild(legacyCard);
 
-        // Upgrade Lv.1 -> Lv.2 -> Lv.3 (supports expanding right or left)
+        // Upgrade Lv.1 -> Lv.2 -> Lv.3 (supports expanding right or left + progressive unlock)
         const nextTier = data.catalog.ROOM_TIERS[String(room.level + 1)];
         if (nextTier) {
-          const upCard = h('div', { class: 'card-item' });
+          const ul = getUnlockStatus(state, `room_lv${nextTier.level}`);
+          const upCard = h('div', { class: ul.unlocked ? 'card-item' : 'card-item card-locked' });
           const top = h('div', { class: 'card-top' });
-          top.append(h('span', { class: 'card-title' }, `ขยายเป็น ${nextTier.label}`), h('span', { class: 'card-cost' }, `${nextTier.upgradeCost.toLocaleString()} บาท`));
+          top.append(
+            h('span', { class: 'card-title' }, `ขยายเป็น ${nextTier.label}`),
+            ul.unlocked
+              ? h('span', { class: 'card-cost' }, `${nextTier.upgradeCost.toLocaleString()} บาท`)
+              : hIcon('span', { class: 'tag tag-locked' }, 'lock', 'ล็อกอยู่', 13)
+          );
           upCard.append(
             top,
-            h('p', { class: 'card-desc' }, `ใช้ ${nextTier.width} ช่อง (ขยายซ้ายหรือขวาได้) · จุ ${nextTier.maxOccupants} คน · ค่าเช่าฐาน ${nextTier.baseRent.toLocaleString()}/ด.`),
-            h('button', { type: 'button', class: 'btn-sage', 'data-act': 'confirmUpgradeRoom', 'data-room-id': room.id }, 'ขยายห้อง')
+            h('p', { class: 'card-desc' }, `ใช้ ${nextTier.width} ช่อง (ขยายซ้ายหรือขวาได้) · จุ ${nextTier.maxOccupants} คน · ค่าเช่าฐาน ${nextTier.baseRent.toLocaleString()}/ด.`)
           );
+          if (!ul.unlocked) {
+            upCard.appendChild(hIcon('p', { class: 'lock-banner' }, 'lock', ul.reason, 14));
+          }
+          upCard.appendChild(h('button', {
+            type: 'button',
+            class: ul.unlocked ? 'btn-sage' : 'btn-ghost',
+            'data-act': 'confirmUpgradeRoom',
+            'data-room-id': room.id,
+            disabled: !ul.unlocked,
+          }, ul.unlocked ? 'ขยายห้อง' : 'ยังไม่ปลดล็อก'));
           body.appendChild(upCard);
         } else {
           const maxCard = h('div', { class: 'card-item' });
@@ -1754,8 +1787,121 @@ export function renderSheet(sheetEl, state, uiState) {
     const floorUpkeepAdd = (cfg.upkeepPerFloor || 820) + extraCols * (cfg.upkeepPerFloorPerExtraSlot || 220) + Math.max(0, nextFloorNum - 2) * (cfg.progressiveFloorStep || 1150);
     const sideUpkeepAdd = state.floors.length * (cfg.upkeepPerFloorPerExtraSlot || 220) + 180;
 
-    titleEl.textContent = `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`;
+    const activeBuildTab = modal.tab === 'communal' ? 'communal' : 'structure';
+    titleEl.textContent = activeBuildTab === 'communal'
+      ? 'ส่วนกลางหอพัก (B1 / F1 / R)'
+      : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`;
 
+    const bTabBar = h('div', { class: 'tab-bar' });
+    bTabBar.append(
+      h('button', {
+        type: 'button',
+        class: activeBuildTab === 'structure' ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'switchBuildingTab',
+        'data-tab': 'structure',
+      }, 'โครงสร้าง & กฎหอ'),
+      h('button', {
+        type: 'button',
+        class: activeBuildTab === 'communal' ? 'btn-primary' : 'btn-ghost',
+        'data-act': 'switchBuildingTab',
+        'data-tab': 'communal',
+      }, 'ส่วนกลาง (B1/F1/R)')
+    );
+    body.appendChild(bTabBar);
+
+    if (activeBuildTab === 'communal') {
+      const selZone = ['B1', 'F1', 'R'].includes(modal.zone) ? modal.zone : 'B1';
+      const zoneBar = h('div', { class: 'communal-zone-bar' });
+      const zoneLabels = { B1: 'B1 ใต้ดิน', F1: 'F1 ชั้นล่าง', R: 'R ดาดฟ้า' };
+      for (const z of ['B1', 'F1', 'R']) {
+        const zs = getCommunalZoneSummary(state, z);
+        const zBtn = h('button', {
+          type: 'button',
+          class: selZone === z ? 'btn-primary communal-zone-btn' : 'btn-ghost communal-zone-btn',
+          'data-act': 'selectCommunalZone',
+          'data-zone': z,
+        });
+        if (!zs.unlocked) zBtn.appendChild(createUiIcon('lock', 13));
+        zBtn.appendChild(document.createTextNode(`${zoneLabels[z]} (${zs.usedSlots}/${zs.maxSlots})`));
+        zoneBar.appendChild(zBtn);
+      }
+      body.appendChild(zoneBar);
+
+      const summary = getCommunalZoneSummary(state, selZone);
+      const meterCard = h('div', { class: 'card-item' });
+      const mTop = h('div', { class: 'card-top' });
+      mTop.append(
+        h('span', { class: 'card-title' }, `พื้นที่ส่วนกลางชั้น ${zoneLabels[selZone]}`),
+        h('span', { class: 'slot-meter-pill', 'data-role': 'slot-meter' }, `${summary.usedSlots}/${summary.maxSlots} ช่อง`)
+      );
+      meterCard.appendChild(mTop);
+      if (!summary.unlocked) {
+        meterCard.appendChild(hIcon('p', { class: 'lock-banner' }, 'lock', summary.reason, 14));
+      } else {
+        meterCard.appendChild(h('p', { class: 'card-desc' }, `เหลือพื้นที่ว่าง ${summary.freeSlots} ช่อง · รื้อถอนคืนเงินหอ 50% เพื่อจัดผังใหม่ได้ตลอด`));
+      }
+      body.appendChild(meterCard);
+
+      // Installed zones on this communal floor
+      if (summary.items.length > 0) {
+        const instCard = h('div', { class: 'card-item' });
+        instCard.appendChild(h('span', { class: 'card-title' }, `ติดตั้งแล้ว (${summary.items.length} รายการ)`));
+        for (const it of summary.items) {
+          const meta = getCommunalItemMeta(selZone, it.id);
+          const refund = Math.round((meta?.cost || 0) * 0.5);
+          const iRow = h('div', { class: 'rule-row' });
+          const iInfo = h('div', {});
+          iInfo.append(
+            h('div', { class: 'card-title' }, `${meta?.name || it.id} (${it.slots} ช่อง)`),
+            h('p', { class: 'card-desc' }, `ช่องที่ ${it.startSlot + 1}${it.slots > 1 ? `-${it.startSlot + it.slots}` : ''} · ${meta?.desc || ''}`)
+          );
+          iRow.append(
+            iInfo,
+            h('button', {
+              type: 'button',
+              class: 'btn-ghost rule-toggle-btn',
+              'data-act': 'demolishCommunal',
+              'data-zone': selZone,
+              'data-start-slot': it.startSlot,
+            }, `รื้อ (+${refund.toLocaleString()})`)
+          );
+          instCard.appendChild(iRow);
+        }
+        body.appendChild(instCard);
+      }
+
+      // Catalog for selected communal zone
+      const catalogItems = getCommunalCatalog(selZone);
+      for (const item of catalogItems) {
+        const ul = getUnlockStatus(state, item.id);
+        const needSlots = item.slots || 1;
+        const hasSpace = summary.freeSlots >= needSlots;
+        const canBuild = ul.unlocked && hasSpace;
+        const cCard = h('div', { class: ul.unlocked ? 'card-item' : 'card-item card-locked' });
+        const cTop = h('div', { class: 'card-top' });
+        cTop.append(
+          h('span', { class: 'card-title' }, `${item.name} (${needSlots} ช่อง)`),
+          ul.unlocked
+            ? h('span', { class: 'card-cost' }, `${item.cost.toLocaleString()} บาท`)
+            : hIcon('span', { class: 'tag tag-locked' }, 'lock', 'ล็อกอยู่', 13)
+        );
+        cCard.append(cTop, h('p', { class: 'card-desc' }, item.desc));
+        if (!ul.unlocked) {
+          cCard.appendChild(hIcon('p', { class: 'lock-banner' }, 'lock', ul.reason, 14));
+        } else if (!hasSpace) {
+          cCard.appendChild(h('p', { class: 'card-desc cost-hint' }, `พื้นที่ไม่พอ (ต้องการ ${needSlots} ช่อง · เหลือ ${summary.freeSlots}/${summary.maxSlots} ช่อง)`));
+        }
+        cCard.appendChild(h('button', {
+          type: 'button',
+          class: canBuild ? 'btn-sage' : 'btn-ghost',
+          'data-act': 'confirmBuildCommunal',
+          'data-zone': selZone,
+          'data-amenity': item.id,
+          disabled: !canBuild,
+        }, !ul.unlocked ? 'ยังไม่ปลดล็อก' : (hasSpace ? `ติดตั้ง (${needSlots} ช่อง · ${item.cost.toLocaleString()} บาท)` : 'ช่องเต็มแล้ว')));
+        body.appendChild(cCard);
+      }
+    } else {
     // Dorm Identity + Soi 9 Market Trend + Current Season Banner
     const identity = computeDormIdentity(state);
     const trend = getMarketTrendInfo(state);
@@ -1908,6 +2054,7 @@ export function renderSheet(sheetEl, state, uiState) {
     }
 
     body.append(idCard, bigCard, floorCard, sideCard, elevCard, keycardCard, rulesCard);
+    }
   } else if (activeKind === 'applicants') {
     const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)

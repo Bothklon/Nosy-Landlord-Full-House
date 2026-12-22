@@ -1,6 +1,6 @@
 {
-  "version": "0.2.6.1",
+  "version": "0.2.7",
   "saveVersion": 1,
   "buildDate": "2026-12-22",
-  "codename": "Audit Fixes: Actor Transfer, iOS Audio, Cache Busting, HUD 390px, Family Tree UX & Full Sim/Test Coverage"
+  "codename": "Progressive Unlock: Slot-Based Amenities & Room Tiers"
 }

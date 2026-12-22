@@ -26,11 +26,12 @@
   "F1_AMENITIES": [
     {
       "id": "coin_laundry",
+      "slots": 1,
       "name": "เครื่องซักผ้าหยอดเหรียญ",
       "cost": 2400,
       "weeklyIncome": 200,
       "moodBonus": 3,
-      "desc": "ทำเงินสะอาด +200/สัปดาห์ · อารมณ์ลูกบ้าน +3",
+      "desc": "ทำเงินเข้าหอ +200/สัปดาห์ · อารมณ์ลูกบ้าน +3",
       "tiers": [
         { "level": 1, "name": "เครื่องซักผ้าหยอดเหรียญ", "weeklyIncome": 200, "moodBonus": 3, "laundryVibeMult": 1, "desc": "รายได้ +200/สัปดาห์ · อารมณ์ +3 (หน้าฝน +30%)" },
         { "level": 2, "name": "ร้านซักอบด่วน", "upgradeCost": 3500, "weeklyIncome": 420, "moodBonus": 5, "laundryVibeMult": 0.5, "desc": "รายได้ +420/สัปดาห์ · อารมณ์ +5 · ลดแรงสั่นชั้น 2 ลง 50%" },
@@ -39,11 +40,12 @@
     },
     {
       "id": "vending_noodle",
+      "slots": 1,
       "name": "ตู้กดบะหมี่ 24 ชม.",
       "cost": 3000,
       "weeklyIncome": 250,
       "moodBonus": 4,
-      "desc": "ทำเงินสะอาด +250/สัปดาห์ · สายกะดึกปลื้ม",
+      "desc": "ทำเงินเข้าหอ +250/สัปดาห์ · สายกะดึกปลื้ม",
       "tiers": [
         { "level": 1, "name": "ตู้กดบะหมี่ 24 ชม.", "weeklyIncome": 250, "moodBonus": 4, "applicantBonus": 0, "desc": "รายได้ +250/สัปดาห์ · อารมณ์ +4 · สายกะดึกปลื้ม" },
         { "level": 2, "name": "มินิมาร์ทใต้หอ", "upgradeCost": 3500, "weeklyIncome": 480, "moodBonus": 6, "applicantBonus": 0, "desc": "รายได้ +480/สัปดาห์ · อารมณ์ +6" },
@@ -52,17 +54,146 @@
     },
     {
       "id": "parcel_desk",
+      "slots": 1,
       "name": "โต๊ะรับพัสดุนิติ",
       "cost": 3400,
       "weeklyIncome": 290,
       "moodBonus": 2,
       "pageRiskReduce": 1.2,
-      "desc": "ทำเงินสะอาด +290/สัปดาห์ · ลดเสี่ยงเพจแฉ",
+      "desc": "ทำเงินเข้าหอ +290/สัปดาห์ · ลดเพจแฉ",
       "tiers": [
         { "level": 1, "name": "โต๊ะรับพัสดุนิติ", "weeklyIncome": 290, "moodBonus": 2, "pageRiskReduce": 1.2, "preventTheft": false, "shadyScanBoost": 0, "desc": "รายได้ +290/สัปดาห์ · ลดเพจแฉ -1.2/สัปดาห์" },
         { "level": 2, "name": "ห้องนิติ & ล็อกเกอร์", "upgradeCost": 3500, "weeklyIncome": 460, "moodBonus": 4, "pageRiskReduce": 1.8, "preventTheft": true, "shadyScanBoost": 0, "desc": "รายได้ +460/สัปดาห์ · ลดเพจแฉ -1.8/สัปดาห์ · กันพัสดุหาย" },
         { "level": 3, "name": "ศูนย์นิติอัจฉริยะ", "upgradeCost": 6500, "weeklyIncome": 700, "moodBonus": 5, "pageRiskReduce": 2.5, "preventTheft": true, "shadyScanBoost": 0.15, "desc": "รายได้ +700/สัปดาห์ · ลดเพจแฉ -2.5/สัปดาห์ · สแกนพิรุธสายเทา +15%" }
       ]
+    },
+    {
+      "id": "parcel_locker",
+      "slots": 1,
+      "name": "ตู้ล็อกเกอร์พัสดุอัตโนมัติ",
+      "cost": 2800,
+      "weeklyIncome": 260,
+      "moodBonus": 3,
+      "pageRiskReduce": 1.0,
+      "desc": "รายได้ +260/สัปดาห์ · กันพัสดุหาย · ลดเพจแฉ -1.0",
+      "tiers": [
+        { "level": 1, "name": "ตู้ล็อกเกอร์พัสดุอัตโนมัติ", "weeklyIncome": 260, "moodBonus": 3, "pageRiskReduce": 1.0, "preventTheft": true, "desc": "รายได้ +260/สัปดาห์ · กันพัสดุหาย · ลดเพจแฉ -1.0" },
+        { "level": 2, "name": "ล็อกเกอร์พัสดุรหัส OTP", "upgradeCost": 3200, "weeklyIncome": 420, "moodBonus": 5, "pageRiskReduce": 1.6, "preventTheft": true, "desc": "รายได้ +420/สัปดาห์ · กันพัสดุหาย · ลดเพจแฉ -1.6" },
+        { "level": 3, "name": "ฮับล็อกเกอร์ 24 ชม.", "upgradeCost": 5800, "weeklyIncome": 640, "moodBonus": 6, "pageRiskReduce": 2.2, "preventTheft": true, "desc": "รายได้ +640/สัปดาห์ · กันพัสดุหาย · ลดเพจแฉ -2.2" }
+      ]
+    },
+    {
+      "id": "water_dispenser",
+      "slots": 1,
+      "name": "ตู้กดน้ำดื่มหยอดเหรียญ",
+      "cost": 1800,
+      "weeklyIncome": 170,
+      "moodBonus": 3,
+      "desc": "รายได้ +170/สัปดาห์ · อารมณ์ลูกบ้าน +3",
+      "tiers": [
+        { "level": 1, "name": "ตู้กดน้ำดื่มหยอดเหรียญ", "weeklyIncome": 170, "moodBonus": 3, "desc": "รายได้ +170/สัปดาห์ · อารมณ์ +3" },
+        { "level": 2, "name": "ตู้กดน้ำแร่กรองละเอียด", "upgradeCost": 2800, "weeklyIncome": 320, "moodBonus": 5, "desc": "รายได้ +320/สัปดาห์ · อารมณ์ +5" },
+        { "level": 3, "name": "สเตชันน้ำดื่มและน้ำแข็ง", "upgradeCost": 4800, "weeklyIncome": 510, "moodBonus": 7, "desc": "รายได้ +510/สัปดาห์ · อารมณ์ +7" }
+      ]
+    },
+    {
+      "id": "cafe",
+      "slots": 1,
+      "name": "มุมกาแฟใต้หอ",
+      "cost": 4200,
+      "weeklyIncome": 380,
+      "moodBonus": 6,
+      "desc": "รายได้ +380/สัปดาห์ · อารมณ์ +6 · ดึงดูดคนเช่าใหม่",
+      "tiers": [
+        { "level": 1, "name": "มุมกาแฟใต้หอ", "weeklyIncome": 380, "moodBonus": 6, "desc": "รายได้ +380/สัปดาห์ · อารมณ์ +6" },
+        { "level": 2, "name": "คาเฟ่เบเกอรี่ซอย 9", "upgradeCost": 4200, "weeklyIncome": 620, "moodBonus": 8, "desc": "รายได้ +620/สัปดาห์ · อารมณ์ +8" },
+        { "level": 3, "name": "โรสเตอร์คาเฟ่ประจำหอ", "upgradeCost": 7000, "weeklyIncome": 900, "moodBonus": 10, "applicantBonus": 1, "desc": "รายได้ +900/สัปดาห์ · อารมณ์ +10 · ใบสมัคร +1" }
+      ]
+    },
+    {
+      "id": "study_lounge",
+      "slots": 1,
+      "name": "โถงอ่านหนังสือ & ไวไฟ",
+      "cost": 4800,
+      "weeklyIncome": 310,
+      "moodBonus": 7,
+      "pageRiskReduce": 1.2,
+      "desc": "รายได้ +310/สัปดาห์ · อารมณ์ +7 · ลดเพจแฉ -1.2",
+      "tiers": [
+        { "level": 1, "name": "โถงอ่านหนังสือ & ไวไฟ", "weeklyIncome": 310, "moodBonus": 7, "pageRiskReduce": 1.2, "desc": "รายได้ +310/สัปดาห์ · อารมณ์ +7 · ลดเพจแฉ -1.2" },
+        { "level": 2, "name": "โคเวิร์กกิ้งสเปซใต้หอ", "upgradeCost": 4200, "weeklyIncome": 540, "moodBonus": 9, "pageRiskReduce": 1.8, "desc": "รายได้ +540/สัปดาห์ · อารมณ์ +9 · ลดเพจแฉ -1.8" },
+        { "level": 3, "name": "เลานจ์ทำงานเงียบ 24 ชม.", "upgradeCost": 7200, "weeklyIncome": 820, "moodBonus": 11, "pageRiskReduce": 2.4, "desc": "รายได้ +820/สัปดาห์ · อารมณ์ +11 · ลดเพจแฉ -2.4" }
+      ]
+    }
+  ],
+  "B1_AMENITIES": [
+    {
+      "id": "parking",
+      "zone": "B1",
+      "slots": 3,
+      "name": "ลานจอดรถใต้หอ",
+      "cost": 6800,
+      "weeklyIncome": 620,
+      "moodBonus": 6,
+      "pageRiskReduce": 1.5,
+      "desc": "กินพื้นที่ 3 ช่อง · รายได้ค่าจอด +620/สัปดาห์ · อารมณ์ +6 · ลดเพจแฉ -1.5"
+    },
+    {
+      "id": "storage",
+      "zone": "B1",
+      "slots": 1,
+      "name": "ห้องเก็บของเช่ารายเดือน",
+      "cost": 3200,
+      "weeklyIncome": 320,
+      "moodBonus": 2,
+      "desc": "กินพื้นที่ 1 ช่อง · รายได้ +320/สัปดาห์ · ลดปัญหาของล้นห้อง"
+    },
+    {
+      "id": "waste",
+      "zone": "B1",
+      "slots": 1,
+      "name": "ห้องคัดแยกขยะและรีไซเคิล",
+      "cost": 2900,
+      "weeklyIncome": 240,
+      "moodBonus": 4,
+      "pageRiskReduce": 2.0,
+      "heatReduce": 1.0,
+      "desc": "กินพื้นที่ 1 ช่อง · รายได้ +240/สัปดาห์ · ลดเพจแฉ -2.0 · ลดเพ่งเล็ง -1.0"
+    }
+  ],
+  "R_AMENITIES": [
+    {
+      "id": "drying_deck",
+      "zone": "R",
+      "slots": 2,
+      "name": "ลานตากผ้าดาดฟ้า",
+      "cost": 4200,
+      "weeklyIncome": 360,
+      "moodBonus": 5,
+      "desc": "กินพื้นที่ 2 ช่อง · รายได้ +360/สัปดาห์ · อารมณ์ +5 · ลูกบ้านตากผ้าสบาย"
+    },
+    {
+      "id": "rooftop_garden",
+      "zone": "R",
+      "slots": 2,
+      "name": "สวนลอยฟ้าและมุมนั่งเล่น",
+      "cost": 6200,
+      "weeklyIncome": 420,
+      "moodBonus": 9,
+      "pageRiskReduce": 1.5,
+      "desc": "กินพื้นที่ 2 ช่อง · รายได้ +420/สัปดาห์ · อารมณ์ +9 · ลดเพจแฉ -1.5"
+    },
+    {
+      "id": "shrine",
+      "zone": "R",
+      "slots": 1,
+      "name": "ศาลพระภูมิประจำหอ",
+      "cost": 3600,
+      "weeklyIncome": 120,
+      "moodBonus": 7,
+      "pageRiskReduce": 2.2,
+      "heatReduce": 1.5,
+      "desc": "กินพื้นที่ 1 ช่อง · อารมณ์ +7 · ลดเพจแฉ -2.2 · ลดเพ่งเล็ง -1.5"
     }
   ],
   "FURNITURE": [
