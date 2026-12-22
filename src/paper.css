@@ -2208,3 +2208,176 @@ dialog#sheet[open] #toast.show {
   justify-content: center;
   flex-shrink: 0;
 }
+
+/* v1.0.0: Soi 9 Special Newspaper Modal & New Game+ Mutators (Zero blur / Zero backdrop-filter) */
+.newspaper-sheet {
+  background: #F6F0DF;
+  border: 2px solid var(--navy);
+  border-radius: 6px;
+  padding: 12px;
+  color: var(--navy);
+  box-shadow: 0 4px 0 rgba(20, 35, 60, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+.newspaper-sheet.is-bad {
+  background: #F7ECE8;
+  border-color: #8C251B;
+}
+
+.newspaper-masthead {
+  text-align: center;
+  border-top: 3px double var(--navy);
+  border-bottom: 3px double var(--navy);
+  padding: 6px 4px;
+}
+
+.newspaper-brand {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  color: var(--navy);
+  line-height: 1.3;
+}
+
+.newspaper-meta {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+
+.newspaper-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.newspaper-badge {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--navy);
+  color: #FFE49E;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.newspaper-badge.is-bad {
+  background: #8C251B;
+  color: #FFFDF7;
+}
+
+.newspaper-ending-name {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--brick-d);
+}
+
+.newspaper-headline {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1.35;
+  color: var(--navy);
+  border-bottom: 1.5px solid rgba(20, 35, 60, 0.24);
+  padding-bottom: 6px;
+}
+
+.newspaper-summary {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.48;
+  color: var(--ink);
+}
+
+.newspaper-section-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--navy);
+  padding-top: 4px;
+  border-top: 1.5px dashed rgba(20, 35, 60, 0.28);
+}
+
+.newspaper-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.newspaper-stat-cell {
+  background: #FFFDF7;
+  border: 1.5px solid rgba(20, 35, 60, 0.28);
+  border-radius: 5px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.newspaper-stat-label {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.newspaper-stat-val {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.newspaper-mutator-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--brick-d);
+  background: #FFF4D2;
+  border: 1px solid #C94A38;
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+.newspaper-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.newspaper-btn,
+.ngplus-start-btn {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 800;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ngplus-card {
+  border-left: 4px solid var(--navy);
+}
+
+.ngplus-card.is-active {
+  border-color: var(--brick);
+  border-left-width: 4px;
+  background: #FFFBF0;
+}
+
+.mode-status-card {
+  border-left: 4px solid var(--sage);
+  background: #F6FBF9;
+}
+
+.tag.mutator-pill {
+  background: #FFF4D2;
+  border-color: #C94A38;
+  color: #7A2014;
+}

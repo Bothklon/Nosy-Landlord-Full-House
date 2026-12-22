@@ -62,6 +62,10 @@ import {
   resolveArcChoice,
   resolvePoliceRaid,
   resolvePageExpose,
+  getMutatorMeta,
+  evaluateEnding,
+  continueEndlessMode,
+  startNewGameWithMutator,
   tickWeek,
 } from './engine.js';
 import { createTimeController } from './time.js';
@@ -171,10 +175,45 @@ if (typeof window !== 'undefined') {
       running: true,
       speed: timeCtrl.getSnapshot().speed || 1,
       timeOfDay: timeCtrl.getSnapshot().timeOfDay,
-      weather: getSeasonInfo(state.week).isRainy ? 'rain' : 'clear',
+      weather: getSeasonInfo(state.week, state.mutator).isRainy ? 'rain' : 'clear',
       ...(overrides || {}),
     }),
     clear: () => banterCtrl.clear(),
+  });
+  window.__nlfhEnding = Object.freeze({
+    getEnding: () => state?.endingReached || null,
+    evaluate: () => state && evaluateEnding(state),
+    previewEnding: (endingObj) => {
+      if (!state || !endingObj) return false;
+      state = { ...state, endingReached: endingObj };
+      uiState.modal = null;
+      uiState.showTitle = false;
+      renderAll();
+      return true;
+    },
+    openNgPlus: () => {
+      uiState.showTitle = false;
+      uiState.modal = { kind: 'ngPlus' };
+      renderAll();
+      return true;
+    },
+    startMutator: (mutatorId) => {
+      clearLocal();
+      uiState.modal = null;
+      uiState.monthlyReport = null;
+      uiState.lifeNotice = null;
+      uiState.lifeQueue = [];
+      uiState.activeBubble = null;
+      uiState.showTitle = false;
+      uiState.tutorialStep = null;
+      state = startNewGameWithMutator(mutatorId || null, Date.now());
+      saveLocal(state);
+      actorMotion.reset();
+      banterCtrl.clear();
+      fitCamera();
+      renderAll(true);
+      return state.mutator;
+    },
   });
 }
 
@@ -267,7 +306,7 @@ function getTutorialTargetKey() {
 }
 
 function syncPauseFlags() {
-  timeCtrl.setPauseFlag('modalOpen', Boolean(uiState.showTitle || uiState.modal || uiState.lifeNotice));
+  timeCtrl.setPauseFlag('modalOpen', Boolean(uiState.showTitle || uiState.modal || uiState.lifeNotice || state?.endingReached));
   timeCtrl.setPauseFlag('eventPending', Boolean(state?.pendingEvent));
   timeCtrl.setPauseFlag('monthlyReportOpen', Boolean(uiState.monthlyReport));
   timeCtrl.setPauseFlag('tutorialOpen', Boolean(uiState.tutorialStep && uiState.tutorialStep !== 'start_time'));
@@ -1029,6 +1068,38 @@ function handleAction(target) {
     fitCamera();
     return;
   }
+  if (act === 'continueEndless') {
+    const res = continueEndlessMode(state);
+    if (!res.ok) return showToast('ฉากจบนี้ไม่สามารถเล่นต่อแบบ Endless ได้');
+    uiState.modal = null;
+    commit(res.state, 'ลุยต่อโหมด Endless ไม่จำกัดเวลา!');
+    return;
+  }
+  if (act === 'openNgPlus') {
+    uiState.modal = { kind: 'ngPlus' };
+    renderAll();
+    return;
+  }
+  if (act === 'startMutatorGame') {
+    const mutId = target.dataset.mutatorId || null;
+    clearLocal();
+    uiState.modal = null;
+    uiState.monthlyReport = null;
+    uiState.lifeNotice = null;
+    uiState.lifeQueue = [];
+    uiState.activeBubble = null;
+    uiState.showTitle = false;
+    uiState.tutorialStep = null;
+    state = startNewGameWithMutator(mutId, Date.now());
+    saveLocal(state);
+    actorMotion.reset();
+    banterCtrl.clear();
+    fitCamera();
+    renderAll(true);
+    const mutMeta = getMutatorMeta(state.mutator);
+    showToast(mutMeta ? `เริ่มโหมดท้าทาย: ${mutMeta.name}` : 'เริ่มเกมใหม่ (โหมดปกติ)');
+    return;
+  }
   if (act === 'resetGame') {
     clearLocal();
     uiState.modal = null;
@@ -1168,7 +1239,7 @@ function loop(ts) {
       redrawCtrl.redraw(state, {
         timeOfDay: snap.timeOfDay,
         tutorialTarget: getTutorialTargetKey(),
-        seasonInfo: getSeasonInfo(state.week),
+        seasonInfo: getSeasonInfo(state.week, state.mutator),
       });
     }
     actorMotion.step(dt, state, { running, speed: snap.speed, timeOfDay: snap.timeOfDay });
@@ -1176,7 +1247,7 @@ function loop(ts) {
       running,
       speed: snap.speed,
       timeOfDay: snap.timeOfDay,
-      weather: getSeasonInfo(state.week).isRainy ? 'rain' : 'clear',
+      weather: getSeasonInfo(state.week, state.mutator).isRainy ? 'rain' : 'clear',
     });
 
     // Bubble TTL (8000ms) & spawn cooldown decrement ONLY while timeCtrl.isRunning() === true

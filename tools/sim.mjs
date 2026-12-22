@@ -44,6 +44,9 @@ import {
   getMilestonesStatus,
   claimMilestone,
   pickRandomBubble,
+  evaluateEnding,
+  continueEndlessMode,
+  VALID_MUTATORS,
   tickWeek,
   hasAnyNaN,
 } from '../src/engine.js';
@@ -84,6 +87,15 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let themesBought = 0;
   let propsBought = 0;
   let collectionPctSum = 0;
+  const endingCounts = {
+    shutdown_bad: 0,
+    mu_empire: 0,
+    shady_tycoon: 0,
+    grand_family: 0,
+    viral_legend: 0,
+    dream_dorm: 0,
+  };
+  const mutatorRuns = { normal: 0, permanent_flood: 0, haunted_dorm: 0, press_x2: 0 };
 
   function hasFamilyCycle(stateObj, famResult) {
     const persons = stateObj.persons || {};
@@ -117,8 +129,12 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   for (let i = 0; i < runs; i += 1) {
     const botRng = createRand(seedOffset + i * 31);
     const shadyBias = 0.25 + botRng.next() * 0.55;
-    let s = createInitialState(seedOffset + 50000 + i * 17);
+    const mod10 = i % 10;
+    const runMutator = mod10 >= 7 ? VALID_MUTATORS[mod10 - 7] : null;
+    mutatorRuns[runMutator || 'normal'] += 1;
+    let s = createInitialState({ seed: seedOffset + 50000 + i * 17, mutator: runMutator });
     let peakHeat = 0;
+    let recordedEnding = false;
 
     for (let w = 0; w < weeksPerRun; w += 1) {
       // Resolve pending events (police_raid, page_expose, deposit_drama, arc)
@@ -408,6 +424,18 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
 
       const tick = tickWeek(s);
       s = tick.state;
+      if (s.endingReached && !recordedEnding) {
+        recordedEnding = true;
+        const eid = s.endingReached.id;
+        if (endingCounts[eid] !== undefined) endingCounts[eid] += 1;
+        if (eid !== 'shutdown_bad') {
+          const cont = continueEndlessMode(s);
+          if (cont.ok) s = cont.state;
+        } else {
+          s.endlessMode = true;
+          s.endingReached = null;
+        }
+      }
       if (s.heat > peakHeat) peakHeat = s.heat;
     }
 
@@ -463,8 +491,13 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   console.log(`v0.2.8 Events:   zoneDramaCount=${zoneDramaCount} | legacyDramaCount=${legacyDramaCount} | chatInvestigateCount=${chatInvestigateCount}`);
   console.log(`v0.2.9 Systems:  majorEventsTriggered=${majorEventsTriggered} | staffHired=${staffHired} | molesCaught=${molesCaught} | avgMapRating=${avgMapRating.toFixed(2)}`);
   console.log(`v0.3.0 Systems:  themesBought=${themesBought} | propsBought=${propsBought} | avgCollectionPct=${avgCollectionPct.toFixed(2)}%`);
+  const endSummary = Object.entries(endingCounts)
+    .map(([k, v]) => `${k}=${v} (${((v / runs) * 100).toFixed(1)}%)`)
+    .join(', ');
+  console.log(`v1.0.0 Endings:  ${endSummary}`);
+  console.log(`v1.0.0 Mutators: normal=${mutatorRuns.normal}, permanent_flood=${mutatorRuns.permanent_flood}, haunted_dorm=${mutatorRuns.haunted_dorm}, press_x2=${mutatorRuns.press_x2}`);
 
-  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount, majorEventsTriggered, staffHired, molesCaught, avgMapRating, themesBought, propsBought, avgCollectionPct };
+  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount, majorEventsTriggered, staffHired, molesCaught, avgMapRating, themesBought, propsBought, avgCollectionPct, endingCounts };
 }
 
 const s60 = runSuite('Standard Suite (60 Weeks)', 500, 60, 10000);

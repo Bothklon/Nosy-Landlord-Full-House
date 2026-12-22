@@ -1,6 +1,8 @@
 /**
- * Ambient 2-Beat NPC Banter Controller v0.3.1
+ * Ambient 2-Beat NPC Banter Controller v1.0.0
  * - Renders live SVG speech bubbles strictly inside dynamic #layer-banter (top of #world).
+ * - Anchors every bubble (normal & secret) strictly to live actor coords (actor.x, actor.y - 44), never roomId.
+ * - Includes a crisp downward speech-pointer tail aimed at the speaker's head with Auto-Clamp inside building bounds.
  * - NEVER touches Baked Canvas @2x or triggers computeStructureKey / DOM rebuilds.
  * - Zero .innerHTML, Zero <filter>, Zero blur(), Zero backdrop-filter, Zero emojis.
  * - Strict pause safety (pauses all timers when snap.running === false).
@@ -14,6 +16,7 @@ export const BANTER_SCAN_INTERVAL_MS = 1500;
 export const BANTER_MAX_DIST_X = 140;
 export const BANTER_COOLDOWN_MIN_MS = 6000;
 export const BANTER_COOLDOWN_MAX_MS = 9000;
+export const BANTER_HEAD_OFFSET_Y = 44;
 
 function sEl(tag, attrs = {}) {
   const n = document.createElementNS(SVG_NS, tag);
@@ -145,24 +148,29 @@ function buildBubbleNode(text, isSecret, eavesdropped) {
     'pointer-events': 'none',
   }));
 
-  // Speech pointer tail
-  g.appendChild(sEl('polygon', {
-    points: `-5,-6.5 5,-6.5 0,0`,
+  // Speech pointer tail group (shifted dynamically if bubble is clamped near building edges)
+  const tailGroup = sEl('g', {
+    class: 'banter-tail',
+    transform: 'translate(0 0)',
+    'pointer-events': 'none',
+  });
+  tailGroup.appendChild(sEl('polygon', {
+    class: 'banter-tail-poly',
+    points: '-5.5,-6.8 5.5,-6.8 0,1.2',
     fill: bgFill,
     stroke: strokeCol,
-    'stroke-width': 1.2,
+    'stroke-width': isSecret ? 1.5 : 1.2,
     'stroke-linejoin': 'round',
-    'pointer-events': 'none',
   }));
-  // Mask top seam of tail
-  g.appendChild(sEl('rect', {
-    x: -5.5,
-    y: -8.2,
-    width: 11,
-    height: 3,
+  // Mask top seam of tail cleanly into the pill body
+  tailGroup.appendChild(sEl('rect', {
+    x: -6,
+    y: -8.6,
+    width: 12,
+    height: 3.2,
     fill: bgFill,
-    'pointer-events': 'none',
   }));
+  g.appendChild(tailGroup);
 
   if (isSecret) {
     g.appendChild(createEavesdropMiniIcon((-bubbleW / 2 + 6).toFixed(1), (-bubbleH + 1).toFixed(1)));
@@ -180,7 +188,7 @@ function buildBubbleNode(text, isSecret, eavesdropped) {
   label.textContent = String(text || '');
   g.appendChild(label);
 
-  return { g, bubbleW, bubbleH };
+  return { g, tailGroup, bubbleW, bubbleH };
 }
 
 export function createBanterController(worldEl, opts = {}) {
@@ -282,39 +290,60 @@ export function createBanterController(worldEl, opts = {}) {
 
     const isPhaseA = active.phase === 'A';
     const text = isPhaseA ? active.pair.lineA : active.pair.lineB;
-    const { g, bubbleW, bubbleH } = buildBubbleNode(text, active.isSecret, active.eavesdropped);
+    const { g, tailGroup, bubbleW, bubbleH } = buildBubbleNode(text, active.isSecret, active.eavesdropped);
     active.currentNode = g;
+    active.currentTail = tailGroup;
     active.currentW = bubbleW;
     active.currentH = bubbleH;
     lay.appendChild(g);
     updateActivePosition(stateRef);
   }
 
+  function resolveLiveActorCoords(speakerId) {
+    const snap = actorMotion?.getActorSnapshot?.(speakerId) || null;
+    if (snap && !snap.hidden && Number.isFinite(snap.x) && Number.isFinite(snap.y)) {
+      return { x: snap.x, y: snap.y };
+    }
+    return null;
+  }
+
   function updateActivePosition(stateRef = null) {
     if (!active || !active.currentNode) return;
     const speakerId = active.phase === 'A' ? active.speakerAId : active.speakerBId;
-    const snap = actorMotion?.getActorSnapshot?.(speakerId) || null;
-    if (snap && !snap.hidden && Number.isFinite(snap.x) && Number.isFinite(snap.y)) {
+    const live = resolveLiveActorCoords(speakerId);
+    if (live) {
       if (active.phase === 'A') {
-        active.lastAX = snap.x;
-        active.lastAY = snap.y;
+        active.lastAX = live.x;
+        active.lastAY = live.y;
       } else {
-        active.lastBX = snap.x;
-        active.lastBY = snap.y;
+        active.lastBX = live.x;
+        active.lastBY = live.y;
       }
     }
     const rawX = active.phase === 'A' ? active.lastAX : active.lastBX;
     const rawY = active.phase === 'A' ? active.lastAY : active.lastBY;
-    const clampedX = clampBubbleX(rawX, active.currentW || 120, stateRef);
-    // Actors stand with feet at y and ~61px height at 0.36 scale -> place bubble cleanly above head
-    const bubbleY = rawY - 64;
+    const bubbleW = active.currentW || 120;
+    const clampedX = clampBubbleX(rawX, bubbleW, stateRef);
+    // Anchor strictly to live actor position (actor.x, actor.y - 44), never roomId
+    const bubbleY = rawY - BANTER_HEAD_OFFSET_Y;
     active.lastRenderX = clampedX;
     active.lastRenderY = bubbleY;
     active.currentNode.setAttribute('transform', `translate(${clampedX.toFixed(1)} ${bubbleY.toFixed(1)})`);
+    if (active.currentTail) {
+      const maxShift = Math.max(0, bubbleW / 2 - 14);
+      const tailShiftX = Math.max(-maxShift, Math.min(maxShift, rawX - clampedX));
+      active.currentTail.setAttribute('transform', `translate(${tailShiftX.toFixed(1)} 0)`);
+    }
   }
 
   function startBanter(state, actorA, actorB, zoneCategory, pair) {
     if (!pair) return false;
+    const liveA = resolveLiveActorCoords(actorA?.id);
+    const liveB = resolveLiveActorCoords(actorB?.id);
+    const ax = liveA ? liveA.x : (Number.isFinite(actorA?.x) ? actorA.x : 180);
+    const ay = liveA ? liveA.y : (Number.isFinite(actorA?.y) ? actorA.y : 200);
+    const bx = liveB ? liveB.x : (Number.isFinite(actorB?.x) ? actorB.x : 250);
+    const by = liveB ? liveB.y : (Number.isFinite(actorB?.y) ? actorB.y : 200);
     active = {
       id: `ban_${Date.now()}_${rng.int(100, 999)}`,
       pair,
@@ -325,13 +354,14 @@ export function createBanterController(worldEl, opts = {}) {
       elapsedMs: 0,
       phase: 'A',
       eavesdropped: false,
-      lastAX: Number.isFinite(actorA.x) ? actorA.x : 180,
-      lastAY: Number.isFinite(actorA.y) ? actorA.y : 200,
-      lastBX: Number.isFinite(actorB.x) ? actorB.x : 250,
-      lastBY: Number.isFinite(actorB.y) ? actorB.y : 200,
-      lastRenderX: Number.isFinite(actorA.x) ? actorA.x : 180,
-      lastRenderY: (Number.isFinite(actorA.y) ? actorA.y : 200) - 64,
+      lastAX: ax,
+      lastAY: ay,
+      lastBX: bx,
+      lastBY: by,
+      lastRenderX: ax,
+      lastRenderY: ay - BANTER_HEAD_OFFSET_Y,
       currentNode: null,
+      currentTail: null,
       currentW: 120,
       currentH: 26,
     };
@@ -458,9 +488,14 @@ export function createBanterController(worldEl, opts = {}) {
     if (!pair) return false;
 
     const snaps = (actorMotion?.getAllActorSnapshots?.() || []).filter((a) => a && !a.hidden);
-    const aA = forceOpts.actorA || snaps[0] || { id: 'p_a', x: 240, y: 260, floor: 1, zone: 'f1' };
-    const aB = forceOpts.actorB || snaps[1] || { id: 'p_b', x: 320, y: 260, floor: 1, zone: 'f1' };
-    const zoneCat = forceOpts.zone || pair.category || 'F1';
+    const zoneFilter = forceOpts.zone ? String(forceOpts.zone).toUpperCase() : null;
+    const matchingSnaps = zoneFilter
+      ? snaps.filter((a) => resolveZoneGroup(a).groupKey === zoneFilter)
+      : snaps;
+    const poolSnaps = matchingSnaps.length >= 2 ? matchingSnaps : snaps;
+    const aA = forceOpts.actorA || poolSnaps[0] || { id: 'p_a', x: 240, y: 260, floor: 1, zone: 'f1' };
+    const aB = forceOpts.actorB || poolSnaps[1] || poolSnaps[0] || { id: 'p_b', x: 320, y: 260, floor: 1, zone: 'f1' };
+    const zoneCat = forceOpts.zone || resolveZoneGroup(aA).category || pair.category || 'F1';
     cooldownMs = 0;
     const ok = startBanter(state, aA, aB, zoneCat, pair);
     if (ok && forceOpts.phase === 'B') {

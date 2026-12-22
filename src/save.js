@@ -119,6 +119,42 @@ export function normalizeState(raw) {
     lastEavesdropWeek: Math.max(0, Math.floor(safeNum(raw.lastEavesdropWeek, 0))),
     eavesdropWeekCount: clamp(Math.floor(safeNum(raw.eavesdropWeekCount, 0)), 0, 2),
     lastMoleEavesdropWeek: Math.max(0, Math.floor(safeNum(raw.lastMoleEavesdropWeek, 0))),
+    endingReached: raw.endingReached && typeof raw.endingReached === 'object' && typeof raw.endingReached.id === 'string'
+      ? {
+        id: String(raw.endingReached.id),
+        title: String(raw.endingReached.title || 'หอในฝันแห่งซอย 9'),
+        badge: String(raw.endingReached.badge || 'ฉบับพิเศษครบรอบ 10 ปี'),
+        headline: String(raw.endingReached.headline || ''),
+        summary: String(raw.endingReached.summary || ''),
+        canContinueEndless: raw.endingReached.id === 'shutdown_bad' ? false : Boolean(raw.endingReached.canContinueEndless !== false),
+        week: Math.max(1, Math.floor(safeNum(raw.endingReached.week, safeNum(raw.week, 1)))),
+        stats: raw.endingReached.stats && typeof raw.endingReached.stats === 'object'
+          ? {
+            cash: Math.round(safeNum(raw.endingReached.stats.cash, migratedCash)),
+            mapRating: Math.round(clamp(safeNum(raw.endingReached.stats.mapRating, safeNum(raw.mapRating, 4.2)), 1.0, 5.0) * 100) / 100,
+            collectionUnlocked: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.collectionUnlocked, 0))),
+            collectionTotal: Math.max(1, Math.floor(safeNum(raw.endingReached.stats.collectionTotal, 54))),
+            collectionPct: clamp(safeNum(raw.endingReached.stats.collectionPct, 0), 0, 100),
+            unlockedThemes: Math.max(1, Math.floor(safeNum(raw.endingReached.stats.unlockedThemes, 1))),
+            staffCount: clamp(Math.floor(safeNum(raw.endingReached.stats.staffCount, 0)), 0, 3),
+            activeTenants: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.activeTenants, 0))),
+            familyTrees: Math.max(0, Math.floor(safeNum(raw.endingReached.stats.familyTrees, 0))),
+          }
+          : {
+            cash: migratedCash,
+            mapRating: Math.round(clamp(safeNum(raw.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
+            collectionUnlocked: 0,
+            collectionTotal: 54,
+            collectionPct: 0,
+            unlockedThemes: 1,
+            staffCount: 0,
+            activeTenants: 0,
+            familyTrees: 0,
+          },
+      }
+      : null,
+    endlessMode: Boolean(raw.endlessMode),
+    mutator: ['permanent_flood', 'haunted_dorm', 'press_x2'].includes(raw.mutator) ? raw.mutator : null,
     collection: {
       tenants: raw.collection?.tenants && typeof raw.collection.tenants === 'object'
         ? Object.fromEntries(

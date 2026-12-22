@@ -81,6 +81,7 @@ import {
   askInterviewQuestion,
   negotiateApplicantDeposit,
   computeMonthlyPreview,
+  computeMonthlyUpkeep,
   getRoomRent,
   getMoveInPropForPerson,
   acceptApplicant,
@@ -92,6 +93,12 @@ import {
   resolveBubble,
   resolvePoliceRaid,
   resolvePageExpose,
+  getEndingsCatalog,
+  getMutatorsCatalog,
+  applyPageRiskDelta,
+  evaluateEnding,
+  continueEndlessMode,
+  startNewGameWithMutator,
   hasAnyNaN,
 } from '../src/engine.js';
 import { WEEK_DURATION_MS, PAUSE_REASONS, createTimeController } from '../src/time.js';
@@ -165,7 +172,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.1');
+  assert.equal(GAME_VERSION, '1.0.0');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3589,4 +3596,155 @@ test('v0.3.1: data/banter.json integrity, eavesdropBanter (secret/mole/quota/RNG
   assert.ok(keyStr.includes('roofSignV2'), 'computeStructureKey must include roofSignV2 tag for auto Re-bake');
   const bakeBox = getBuildingBakeBox(norm30);
   assert.ok(bakeBox.y <= -50, `getBuildingBakeBox.y (${bakeBox.y}) must extend above elevated rooftop signboard`);
+});
+
+test('v1.0.0: evaluateEnding covers all 6 endings + continueEndlessMode prevents re-trigger without RNG mutation', () => {
+  assert.equal(getEndingsCatalog().length, 6);
+  assert.equal(getMutatorsCatalog().length, 3);
+
+  // 1. shutdown_bad triggers any week on heat >= 100, pageRisk >= 100, or severe bankruptcy
+  let sBad = createInitialState(100001);
+  sBad.week = 12;
+  sBad.heat = 100;
+  const eBad = evaluateEnding(sBad);
+  assert.equal(eBad?.id, 'shutdown_bad');
+  assert.equal(eBad?.canContinueEndless, false);
+  const badCont = continueEndlessMode({ ...sBad, endingReached: eBad });
+  assert.equal(badCont.ok, false);
+  assert.equal(badCont.error, 'CANNOT_CONTINUE_SHUTDOWN');
+
+  // 2. mu_empire at week >= 40 (shrine on R + mu_gold theme or legacyDramaCount >= 2)
+  let sMu = createInitialState(100002);
+  sMu.week = 40;
+  sMu.communal.R = [{ id: 'shrine', startSlot: 0, slots: 1, level: 1 }];
+  sMu.buildingTheme = 'mu_gold';
+  const eMu = evaluateEnding(sMu);
+  assert.equal(eMu?.id, 'mu_empire');
+  assert.equal(eMu?.canContinueEndless, true);
+
+  // 3. shady_tycoon at week >= 40 (cash >= 250,000 + shady activity + heat < 100)
+  let sShady = createInitialState(100003);
+  sShady.week = 40;
+  sShady.cash = 260000;
+  sShady.heat = 45;
+  sShady.stats.totalBribeCollected = 15000;
+  const eShady = evaluateEnding(sShady);
+  assert.equal(eShady?.id, 'shady_tycoon');
+
+  // 4. grand_family at week >= 40 (familyTrees >= 1 with >= 2 generations + active tenants >= 4)
+  let sFam = createInitialState(100004);
+  sFam.week = 40;
+  sFam.persons = {
+    p1: { id: 'p1', name: 'พ่อ สมชาย', age: 45, status: 'active', mood: 80, partnerId: 'p2', parentIds: [] },
+    p2: { id: 'p2', name: 'แม่ สมหญิง', age: 43, status: 'active', mood: 82, partnerId: 'p1', parentIds: [] },
+    p3: { id: 'p3', name: 'ลูก หนึ่ง', age: 20, status: 'active', mood: 78, partnerId: null, parentIds: ['p1', 'p2'] },
+    p4: { id: 'p4', name: 'ลูก สอง', age: 18, status: 'active', mood: 79, partnerId: null, parentIds: ['p1', 'p2'] },
+  };
+  const eFam = evaluateEnding(sFam);
+  assert.equal(eFam?.id, 'grand_family');
+
+  // 5. viral_legend at week >= 40 (mapRating >= 4.7 or viralWeeks > 0 + collection >= 40%)
+  let sViral = createInitialState(100005);
+  sViral.week = 40;
+  sViral.mapRating = 4.8;
+  const legendCat = getLegendCatalog();
+  const allLegendPairs = [];
+  for (const catK of ['tenants', 'events', 'titles', 'relics']) {
+    for (const item of legendCat[catK] || []) allLegendPairs.push([catK, item.id]);
+  }
+  for (let i = 0; i < 24; i += 1) unlockCollectionItem(sViral, allLegendPairs[i][0], allLegendPairs[i][1]);
+  const eViral = evaluateEnding(sViral);
+  assert.equal(eViral?.id, 'viral_legend');
+
+  // 6. dream_dorm default good ending at week >= 40 + continueEndlessMode prevents re-trigger & preserves RNG
+  let sDream = createInitialState(100006);
+  sDream.week = 40;
+  sDream.heat = 10;
+  sDream.pageRisk = 12;
+  const eDream = evaluateEnding(sDream);
+  assert.equal(eDream?.id, 'dream_dorm');
+
+  sDream.endingReached = eDream;
+  const hr0 = sDream.hrRngState;
+  const rng0 = sDream.rngState;
+  const contRes = continueEndlessMode(sDream);
+  assert.equal(contRes.ok, true);
+  assert.equal(contRes.state.endlessMode, true);
+  assert.equal(contRes.state.endingReached, null);
+  assert.equal(contRes.state.hrRngState, hr0, 'continueEndlessMode must NOT mutate hrRngState');
+  assert.equal(contRes.state.rngState, rng0, 'continueEndlessMode must NOT mutate rngState');
+  assert.equal(evaluateEnding(contRes.state), null, 'endlessMode must not trigger endings again');
+});
+
+test('v1.0.0: New Game+ mutators (permanent_flood, haunted_dorm, press_x2) apply effects cleanly with zero NaN', () => {
+  // 1. permanent_flood: 2x rainy weeks (32 vs 16 per 48w) and +20% monthly upkeep
+  let rainyNormal = 0;
+  let rainyFlood = 0;
+  for (let w = 1; w <= 48; w += 1) {
+    if (getSeasonInfo(w, null).isRainy) rainyNormal += 1;
+    if (getSeasonInfo(w, 'permanent_flood').isRainy) rainyFlood += 1;
+  }
+  assert.equal(rainyFlood, rainyNormal * 2, 'permanent_flood must double rainy season weeks');
+
+  const sNorm = createInitialState({ seed: 100010, mutator: null });
+  const sFlood = startNewGameWithMutator('permanent_flood', 100010);
+  assert.equal(sFlood.mutator, 'permanent_flood');
+  const upNorm = computeMonthlyUpkeep(sNorm);
+  const upFlood = computeMonthlyUpkeep(sFlood);
+  assert.ok(upFlood.mutatorSurcharge > 0, 'permanent_flood must add mutatorSurcharge');
+  assert.ok(upFlood.total > upNorm.total, 'permanent_flood total upkeep must exceed normal');
+  assert.equal(hasAnyNaN(sFlood), false);
+
+  // 2. haunted_dorm: new tenant starting mood is -6 (70 instead of 76)
+  let sHaunt = createInitialState({ seed: 100011, mutator: 'haunted_dorm' });
+  sHaunt.cash = 50000;
+  sHaunt = buildStairs(sHaunt, 2).state;
+  const rH = buildRoom(sHaunt, 2, 0, 1);
+  sHaunt = rH.state;
+  const accH = acceptApplicant(sHaunt, sHaunt.applicants[0].id, rH.roomId);
+  assert.equal(accH.ok, true);
+  assert.equal(accH.state.persons[accH.personId].mood, 70, 'haunted_dorm new tenant mood must start at 76 - 6 = 70');
+  assert.equal(hasAnyNaN(accH.state), false);
+
+  // 3. press_x2: positive pageRisk deltas are doubled and clamped 0..100
+  const sPress = createInitialState({ seed: 100012, mutator: 'press_x2' });
+  sPress.pageRisk = 10;
+  applyPageRiskDelta(sPress, 4);
+  assert.equal(sPress.pageRisk, 18, 'press_x2 must double +4 pageRisk to +8');
+  applyPageRiskDelta(sPress, 60);
+  assert.equal(sPress.pageRisk, 100, 'press_x2 must clamp pageRisk at 100');
+  applyPageRiskDelta(sPress, -5);
+  assert.equal(sPress.pageRisk, 95, 'press_x2 must NOT double negative pageRisk reductions');
+  assert.equal(hasAnyNaN(sPress), false);
+});
+
+test('v1.0.0: v0.3.1 old save normalizes cleanly with zero NaN & ending/mutator catalog has zero forbidden words/emojis', () => {
+  const oldV031 = {
+    v: 1,
+    gameVersion: '0.3.1',
+    week: 28,
+    cash: 112000,
+    eavesdropCount: 5,
+    lastEavesdropWeek: 27,
+    eavesdropWeekCount: 1,
+    lastMoleEavesdropWeek: 24,
+  };
+  const norm31 = normalizeState(oldV031);
+  assert.equal(hasAnyNaN(norm31), false);
+  assert.equal(norm31.endingReached, null);
+  assert.equal(norm31.endlessMode, false);
+  assert.equal(norm31.mutator, null);
+
+  const emojiRe = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  const forbiddenRe = /\b(Heat|Risk|Clean|Dirty|Swap|Buff|Debuff|Cooldown|Synergy|What's New)\b|ซองเทา|ครับ|ค่ะ|คะ|โยม/i;
+  for (const e of getEndingsCatalog()) {
+    const joined = `${e.title} ${e.badge} ${e.headline} ${e.summary}`;
+    assert.equal(emojiRe.test(joined), false, `Ending ${e.id} must have zero emojis`);
+    assert.equal(forbiddenRe.test(joined), false, `Ending ${e.id} must have zero forbidden words`);
+  }
+  for (const m of getMutatorsCatalog()) {
+    const joined = `${m.name} ${m.shortName} ${m.desc}`;
+    assert.equal(emojiRe.test(joined), false, `Mutator ${m.id} must have zero emojis`);
+    assert.equal(forbiddenRe.test(joined), false, `Mutator ${m.id} must have zero forbidden words`);
+  }
 });

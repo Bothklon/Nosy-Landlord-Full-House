@@ -36,6 +36,8 @@ import {
   getCollectionProgress,
   getBuildingThemesCatalog,
   getPrestigePropsCatalog,
+  getMutatorsCatalog,
+  getMutatorMeta,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -584,10 +586,13 @@ export function renderSheet(sheetEl, state, uiState) {
   const data = getGameData();
   const modal = uiState.modal;
 
-  // Priority: pendingEvent > lifeNotice > monthlyReport > explicit uiState.modal
+  // Priority: endingNewspaper > pendingEvent > lifeNotice > monthlyReport > explicit uiState.modal
   let activeKind = modal?.kind || null;
   let isCenter = false;
-  if (!activeKind && state.pendingEvent) {
+  if (!activeKind && state.endingReached) {
+    activeKind = 'endingNewspaper';
+    isCenter = true;
+  } else if (!activeKind && state.pendingEvent) {
     activeKind = 'pendingEvent';
     isCenter = true;
   } else if (!activeKind && uiState.lifeNotice) {
@@ -596,7 +601,7 @@ export function renderSheet(sheetEl, state, uiState) {
   } else if (!activeKind && uiState.monthlyReport) {
     activeKind = 'monthly';
     isCenter = true;
-  } else if (activeKind === 'donate' || activeKind === 'whatsNew') {
+  } else if (activeKind === 'donate' || activeKind === 'whatsNew' || activeKind === 'ngPlus' || activeKind === 'endingNewspaper') {
     isCenter = true;
   }
 
@@ -3033,8 +3038,126 @@ export function renderSheet(sheetEl, state, uiState) {
       }
       body.appendChild(logCard);
     }
+  } else if (activeKind === 'endingNewspaper') {
+    closeBtn.hidden = true;
+    const ending = state.endingReached || {};
+    const stats = ending.stats || {};
+    titleEl.textContent = 'หนังสือพิมพ์ซอย 9 ฉบับพิเศษ';
+    const paper = h('div', { class: ending.id === 'shutdown_bad' ? 'newspaper-sheet is-bad' : 'newspaper-sheet' });
+    const masthead = h('div', { class: 'newspaper-masthead' });
+    masthead.append(
+      h('div', { class: 'newspaper-brand' }, 'หนังสือพิมพ์ซอย 9 ฉบับพิเศษ'),
+      h('div', { class: 'newspaper-meta' }, `ฉบับพิเศษ สัปดาห์ที่ ${ending.week || state.week || 40} · บันทึกผลงานหอพัก`)
+    );
+    const badgeRow = h('div', { class: 'newspaper-badge-row' });
+    badgeRow.append(
+      h('span', { class: ending.id === 'shutdown_bad' ? 'newspaper-badge is-bad' : 'newspaper-badge' }, ending.badge || 'ฉบับพิเศษ'),
+      h('span', { class: 'newspaper-ending-name' }, ending.title || 'หอในฝันแห่งซอย 9')
+    );
+    const headline = h('h3', { class: 'newspaper-headline' }, ending.headline || '');
+    const summary = h('p', { class: 'newspaper-summary' }, ending.summary || '');
+
+    const statsTitle = h('div', { class: 'newspaper-section-title' }, 'สรุปผลงานตลอด 10 ปี');
+    const statsGrid = h('div', { class: 'newspaper-stats-grid' });
+    const statItems = [
+      { label: 'เงินหอสะสม', value: `${Math.round(stats.cash ?? state.cash ?? 0).toLocaleString()} บ.` },
+      { label: 'เรตติ้งแผนที่', value: `${Number(stats.mapRating ?? state.mapRating ?? 4.2).toFixed(2)} / 5.00` },
+      { label: 'สมุดตำนานซอย 9', value: `${stats.collectionUnlocked ?? 0}/${stats.collectionTotal ?? 54} (${stats.collectionPct ?? 0}%)` },
+      { label: 'ธีมตึก / พนักงาน', value: `${stats.unlockedThemes ?? 1} ธีม · ${stats.staffCount ?? 0}/3 คน` },
+    ];
+    for (const item of statItems) {
+      const cell = h('div', { class: 'newspaper-stat-cell' });
+      cell.append(
+        h('span', { class: 'newspaper-stat-label' }, item.label),
+        h('strong', { class: 'newspaper-stat-val' }, item.value)
+      );
+      statsGrid.appendChild(cell);
+    }
+
+    paper.append(masthead, badgeRow, headline, summary, statsTitle, statsGrid);
+    const activeMut = getMutatorMeta(state.mutator);
+    if (activeMut) {
+      const mutNote = h('div', { class: 'newspaper-mutator-note' });
+      mutNote.append(createUiIcon(activeMut.icon || 'warn', 15), document.createTextNode(` โหมดท้าทาย: ${activeMut.name}`));
+      paper.appendChild(mutNote);
+    }
+
+    const actions = h('div', { class: 'newspaper-actions' });
+    if (ending.id !== 'shutdown_bad') {
+      actions.appendChild(
+        hIcon('button', {
+          type: 'button',
+          class: 'btn-sage newspaper-btn',
+          'data-act': 'continueEndless',
+        }, 'play', 'เล่นต่อแบบ Endless', 16)
+      );
+    }
+    actions.appendChild(
+      hIcon('button', {
+        type: 'button',
+        class: 'btn-primary newspaper-btn',
+        'data-act': 'openNgPlus',
+      }, 'trophy', 'เริ่มใหม่ (โหมดท้าทาย New Game+)', 16)
+    );
+    body.append(paper, actions);
+  } else if (activeKind === 'ngPlus') {
+    titleEl.textContent = 'เริ่มใหม่ · โหมดท้าทาย New Game+';
+    const intro = h('p', { class: 'card-desc' }, 'เลือกกฎท้าทายพิเศษสำหรับรอบใหม่ หรือเลือกโหมดปกติเพื่อเริ่มต้นใหม่อีกครั้ง');
+    body.appendChild(intro);
+    const mutators = getMutatorsCatalog();
+    for (const mut of mutators) {
+      const isCurrent = state.mutator === mut.id;
+      const card = h('div', { class: isCurrent ? 'card-item ngplus-card is-active' : 'card-item ngplus-card' });
+      const headRow = h('div', { class: 'card-top' });
+      const titleWrap = hIcon('span', { class: 'card-title' }, mut.icon || 'warn', mut.name, 17);
+      headRow.appendChild(titleWrap);
+      if (isCurrent) {
+        headRow.appendChild(h('span', { class: 'tag' }, 'กำลังเล่น'));
+      }
+      card.append(
+        headRow,
+        h('p', { class: 'card-desc' }, mut.desc),
+        h('button', {
+          type: 'button',
+          class: 'btn-primary ngplus-start-btn',
+          'data-act': 'startMutatorGame',
+          'data-mutator-id': mut.id,
+        }, `เริ่มโหมด "${mut.shortName || mut.name}"`)
+      );
+      body.appendChild(card);
+    }
+    const normalCard = h('div', { class: !state.mutator ? 'card-item ngplus-card is-active' : 'card-item ngplus-card' });
+    const normalHead = h('div', { class: 'card-top' });
+    normalHead.appendChild(hIcon('span', { class: 'card-title' }, 'building', 'โหมดปกติ (มาตรฐานซอย 9)', 17));
+    if (!state.mutator) normalHead.appendChild(h('span', { class: 'tag' }, 'กำลังเล่น'));
+    normalCard.append(
+      normalHead,
+      h('p', { class: 'card-desc' }, 'บริหารหอพักซอย 9 ตามจังหวะปกติ ไม่มีเงื่อนไขท้าทายเพิ่มเติม'),
+      h('button', {
+        type: 'button',
+        class: 'btn-sage ngplus-start-btn',
+        'data-act': 'startMutatorGame',
+        'data-mutator-id': '',
+      }, 'เริ่มโหมดปกติ')
+    );
+    body.appendChild(normalCard);
   } else if (activeKind === 'settings') {
     titleEl.textContent = `ตั้งค่า & เสียง (v${GAME_VERSION})`;
+    const activeMut = getMutatorMeta(state.mutator);
+    const modeCard = h('div', { class: 'card-item mode-status-card' });
+    const modeTop = h('div', { class: 'card-top' });
+    modeTop.append(
+      hIcon('span', { class: 'card-title' }, activeMut ? (activeMut.icon || 'warn') : 'building', 'โหมดที่กำลังเล่น', 16),
+      h('span', { class: activeMut ? 'tag mutator-pill' : 'tag' }, activeMut ? activeMut.shortName : 'โหมดปกติ')
+    );
+    modeCard.appendChild(modeTop);
+    if (activeMut) {
+      modeCard.appendChild(h('p', { class: 'card-desc' }, activeMut.desc));
+    } else if (state.endlessMode) {
+      modeCard.appendChild(h('p', { class: 'card-desc' }, 'กำลังเล่นต่อแบบ Endless ไม่จำกัดเวลาหลังจบปีที่ 10'));
+    } else {
+      modeCard.appendChild(h('p', { class: 'card-desc' }, 'โหมดมาตรฐานซอย 9 (ปลดล็อกโหมดท้าทาย New Game+ ได้ด้านล่าง)'));
+    }
     const soundCard = h('div', { class: 'card-item' });
     const sRow = h('div', { class: 'rule-row' });
     const sInfo = h('div', {});
@@ -3069,8 +3192,10 @@ export function renderSheet(sheetEl, state, uiState) {
       h('button', { type: 'button', class: 'btn-primary', 'data-act': 'importSaveCode' }, 'นำเข้าเซฟ')
     );
     body.append(
+      modeCard,
       soundCard,
       saveCard,
+      hIcon('button', { type: 'button', class: 'btn-primary', 'data-act': 'openNgPlus' }, 'trophy', 'เริ่มเกมใหม่ / โหมดท้าทาย', 16),
       h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openWhatsNew' }, 'มีอะไรใหม่'),
       h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'restartTutorial' }, 'ดูบทสอน 6 ขั้นซ้ำ')
     );

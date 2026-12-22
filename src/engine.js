@@ -7,9 +7,111 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.3.1';
+export const GAME_VERSION = '1.0.0';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
+export const VALID_MUTATORS = Object.freeze(['permanent_flood', 'haunted_dorm', 'press_x2']);
+
+const DEFAULT_ENDINGS = Object.freeze([
+  {
+    id: 'shutdown_bad',
+    title: 'ปิดตำนานซอย 9',
+    badge: 'ฉากจบวิกฤต',
+    headline: 'ช็อกซอย 9! หอพักดังปิดตัวฟ้าผ่า หลังดราม่าถล่มหนักจนรับมือไม่ไหว',
+    summary: 'ทั้งเสียงบ่น เพจแฉ และวิกฤตการเงินถาโถมจนต้องแขวนป้ายปิดกิจการ ถึงเวลาตั้งหลักเริ่มบทใหม่',
+    canContinueEndless: false,
+  },
+  {
+    id: 'mu_empire',
+    title: 'อาณาจักรสายมูแห่งชาติ',
+    badge: 'ฉากจบพิเศษ · สายมู',
+    headline: 'ฮือฮาทั้งบาง! หอซอย 9 ผงาดแลนด์มาร์กสายมู คนแห่จองห้องข้ามปี',
+    summary: 'ศาลเจ้าบนดาดฟ้าและบารมีประจำตึกเปลี่ยนเรื่องชวนขนลุกให้กลายเป็นจุดขายสุดปังตลอด 10 ปี',
+    canContinueEndless: true,
+  },
+  {
+    id: 'shady_tycoon',
+    title: 'เจ้าพ่อหอสายเทา',
+    badge: 'ฉากจบพิเศษ · เจ้าพ่อซอย 9',
+    headline: 'เบื้องหลังเงินแสน! เจ้าของหอซอย 9 เดินเกมลับสุดเฉียบ รอดทุกด่านตรวจ',
+    summary: 'บริหารทั้งค่าเช่าและดีลลับใต้โต๊ะได้เนียนกริบ กอบโกยเงินหอทะลุเป้าโดยไม่มีใครเอาผิดได้',
+    canContinueEndless: true,
+  },
+  {
+    id: 'grand_family',
+    title: 'ตึกตระกูลใหญ่',
+    badge: 'ฉากจบพิเศษ · ครอบครัวข้ามรุ่น',
+    headline: 'อบอุ่นข้ามรุ่น! หอซอย 9 กลายเป็นบ้านใหญ่หลายชั่วอายุคน',
+    summary: 'จากห้องเช่าธรรมดาสู่ชุมชนครอบครัวใหญ่ที่ลูกหลานเติบโตและอยู่เคียงข้างกันครบหลายรุ่น',
+    canContinueEndless: true,
+  },
+  {
+    id: 'viral_legend',
+    title: 'หอไวรัลแตก',
+    badge: 'ฉากจบพิเศษ · ยอดฮิตติดเทรนด์',
+    headline: 'รีวิวพุ่งทะลุเพดาน! หอซอย 9 ครองแชมป์หอในฝันยอดฮิตติดเทรนด์',
+    summary: 'ชื่อเสียงระดับท็อปและเรื่องเล่าประจำซอยทำให้หอแห่งนี้กลายเป็นตำนานที่ใครก็อยากย้ายเข้ามา',
+    canContinueEndless: true,
+  },
+  {
+    id: 'dream_dorm',
+    title: 'หอในฝันแห่งซอย 9',
+    badge: 'ฉากจบมาตรฐาน · สายดี',
+    headline: '10 ปีแห่งความภูมิใจ! หอซอย 9 คว้ารางวัลหอพักน่าอยู่ประจำย่าน',
+    summary: 'บริหารด้วยใจ คุมบรรยากาศลงตัว ลูกบ้านอยู่เย็นเป็นสุขและพร้อมอยู่ต่ออีกยาวนาน',
+    canContinueEndless: true,
+  },
+]);
+
+const DEFAULT_MUTATORS = Object.freeze([
+  {
+    id: 'permanent_flood',
+    name: 'ซอยน้ำท่วมถาวร',
+    shortName: 'ซอยน้ำท่วมถาวร',
+    icon: 'rainy',
+    desc: 'ฝนตกชุก น้ำท่วมซอย 9 บ่อยขึ้น 2 เท่า พร้อมค่าบำรุงส่วนกลางบานปลาย +20%',
+  },
+  {
+    id: 'haunted_dorm',
+    name: 'หอผีดุ',
+    shortName: 'หอผีดุ',
+    icon: 'candle',
+    desc: 'เรื่องลี้ลับประจำห้องเด้งถี่ทุก 2 สัปดาห์ และลูกบ้านใหม่เปิดฉากมาใจหวิว (-6 อารมณ์)',
+  },
+  {
+    id: 'press_x2',
+    name: 'นักข่าวจ้องจับผิด x2',
+    shortName: 'นักข่าว x2',
+    icon: 'press',
+    desc: 'เพจแฉจับตาทุกฝีก้าว ทุกเหตุการณ์ที่เพิ่มกระแสเพจแฉจะแรงขึ้นเป็น 2 เท่า',
+  },
+]);
+
+export function getEndingsCatalog() {
+  const list = Array.isArray(activeData.catalog?.ENDINGS) && activeData.catalog.ENDINGS.length > 0
+    ? activeData.catalog.ENDINGS
+    : DEFAULT_ENDINGS;
+  return list;
+}
+
+export function getMutatorsCatalog() {
+  const list = Array.isArray(activeData.catalog?.MUTATORS) && activeData.catalog.MUTATORS.length > 0
+    ? activeData.catalog.MUTATORS
+    : DEFAULT_MUTATORS;
+  return list;
+}
+
+export function getMutatorMeta(mutatorId) {
+  if (!mutatorId) return null;
+  return getMutatorsCatalog().find((m) => m && m.id === mutatorId) || null;
+}
+
+export function applyPageRiskDelta(state, delta) {
+  const d = safeNum(delta, 0);
+  const scaled = (d > 0 && state?.mutator === 'press_x2') ? d * 2 : d;
+  state.pageRisk = clamp(Math.round((safeNum(state.pageRisk, 0) + scaled) * 10) / 10, 0, 100);
+  return state.pageRisk;
+}
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
 export const FURN_SLOTS = Object.freeze(['bed', 'cooling', 'decor', 'security']);
@@ -22,13 +124,20 @@ export const SEASONS = Object.freeze({
   cool: { id: 'cool', name: 'หน้าหนาว', icon: 'cool', desc: 'อารมณ์ดีขึ้น · จีบ/แต่งงานไว +35% · เคานต์ดาวน์ & วาเลนไทน์' },
 });
 
-export function getSeasonInfo(week = 1) {
+export function getSeasonInfo(week = 1, mutator = null) {
   const w = Math.max(1, Math.floor(safeNum(week, 1)));
   const weekInYear = ((w - 1) % 48) + 1;
   let base;
-  if (weekInYear <= 16) base = SEASONS.summer;
-  else if (weekInYear <= 32) base = SEASONS.rainy;
-  else base = SEASONS.cool;
+  if (mutator === 'permanent_flood') {
+    // 2x rainy weeks (32/48 weeks instead of 16/48)
+    if (weekInYear <= 8) base = SEASONS.summer;
+    else if (weekInYear <= 40) base = SEASONS.rainy;
+    else base = SEASONS.cool;
+  } else {
+    if (weekInYear <= 16) base = SEASONS.summer;
+    else if (weekInYear <= 32) base = SEASONS.rainy;
+    else base = SEASONS.cool;
+  }
 
   let festivalId = null;
   let festivalName = '';
@@ -407,7 +516,12 @@ function makeEmptyUpgrades() {
   return { thick_wall: false, seal_door: false, sound_floor: false };
 }
 
-export function createInitialState(seed = 20261221) {
+export function createInitialState(seedOrOpts = 20261221) {
+  const isOpts = seedOrOpts && typeof seedOrOpts === 'object';
+  const rawSeed = isOpts ? seedOrOpts.seed : seedOrOpts;
+  const seed = (Number(rawSeed) || 20261221) >>> 0;
+  const rawMutator = isOpts ? seedOrOpts.mutator : null;
+  const mutator = VALID_MUTATORS.includes(rawMutator) ? rawMutator : null;
   const rand = createRand(seed);
   const hr = createHrRng(seed);
   const baseW = Math.max(5, Math.floor(safeNum(activeData.catalog.BUILDING.baseSlotsPerFloor, 5)));
@@ -415,7 +529,7 @@ export function createInitialState(seed = 20261221) {
     v: SAVE_VERSION,
     gameVersion: GAME_VERSION,
     mode: 'endless',
-    seed: (Number(seed) || 20261221) >>> 0,
+    seed,
     rngState: rand.getState(),
     hrRngState: hr.getState(),
     seq: 10,
@@ -445,6 +559,9 @@ export function createInitialState(seed = 20261221) {
     lastEavesdropWeek: 0,
     eavesdropWeekCount: 0,
     lastMoleEavesdropWeek: 0,
+    endingReached: null,
+    endlessMode: false,
+    mutator,
     collection: {
       tenants: {},
       events: {},
@@ -1930,7 +2047,7 @@ export function acceptApplicant(state, applicantId, roomId) {
       depositPaid: safeNum(app.depositOffer, 0),
       secretTrait: app.secretTrait || null,
       hiddenRevealed: false,
-      mood: 76,
+      mood: next.mutator === 'haunted_dorm' ? 70 : 76,
       relationToHead: 'head',
       householdId: hhId,
       partnerId: null,
@@ -2396,7 +2513,7 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
         && (a.traits || []).includes('romantic') && (b.traits || []).includes('romantic')) {
         chance *= 1.35;
       }
-      const season = getSeasonInfo(state.week);
+      const season = getSeasonInfo(state.week, state.mutator);
       if (season.id === 'cool') chance *= 1.35;
       if (season.festivalId === 'valentine') chance *= 1.4;
       if (safeNum(state.bigEventLastWeek?.mookata, 0) > 0 && state.week - state.bigEventLastWeek.mookata <= 8) {
@@ -2545,7 +2662,7 @@ function applyChoiceEffects(next, choice, targetRoomId = null, hrRng = null, lif
   }
 
   if (Number.isFinite(choice.heat)) next.heat = clamp(next.heat + choice.heat, 0, 100);
-  if (Number.isFinite(choice.pageRisk)) next.pageRisk = clamp(next.pageRisk + choice.pageRisk, 0, 100);
+  if (Number.isFinite(choice.pageRisk)) applyPageRiskDelta(next, choice.pageRisk);
   if (Number.isFinite(choice.mood)) {
     for (const p of Object.values(next.persons)) {
       if (p.status === 'active') p.mood = clamp(p.mood + choice.mood, 0, 100);
@@ -3775,7 +3892,7 @@ export function manageMapReview(state, mode) {
   next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - cost));
   if (mode === 'boost') {
     next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.4);
-    next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 4, 0, 100);
+    applyPageRiskDelta(next, 4);
     pushLog(next, `จ้างหน้าม้าปั่นรีวิว 5 ดาว (-1,200 บาท · เรตติ้งแผนที่เป็น ${next.mapRating.toFixed(2)}, เพจแฉ +4%)`, 'event');
   } else {
     next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
@@ -3849,12 +3966,12 @@ export function resolveMajorEvent(state, choiceId) {
         ? 'ช่างประจำหอช่วยติดตั้งเครื่องสูบน้ำราคาพิเศษ (1,200 บาท) หอรอดพ้นน้ำท่วมปลอดภัย'
         : 'ซื้อเครื่องสูบน้ำ (2,500 บาท) สูบน้ำออกทันเวลา หอรอดพ้นความเสียหาย';
     } else if (choiceId === 'evacuate') {
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 3, 0, 100);
+      applyPageRiskDelta(next, 3);
       next.heat = clamp(safeNum(next.heat, 0) + 2, 0, 100);
       summary = 'อพยพรถขึ้นหน้าซอยกันวุ่นวาย (เพจแฉ +3%, เพ่งเล็ง +2%)';
     } else {
       for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) - 8, 0, 100);
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 4, 0, 100);
+      applyPageRiskDelta(next, 4);
       summary = 'ปล่อยน้ำขังจนลูกบ้านเดือดร้อนทั่วตึก (อารมณ์ -8 ทั้งตึก, เพจแฉ +4%)';
     }
   } else if (ev.id === 'youtuber_raid') {
@@ -3867,12 +3984,12 @@ export function resolveMajorEvent(state, choiceId) {
         next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
         summary = 'คลิปออกมาดีเกินคาด! หอติดกระแสไวรัล 4 สัปดาห์ (ค่าเช่า +20%, เรตติ้งแผนที่ +0.3)';
       } else {
-        next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 10, 0, 100);
+        applyPageRiskDelta(next, 10);
         next.heat = clamp(safeNum(next.heat, 0) + 5, 0, 100);
         summary = 'ทีมกล้องจับพิรุธลับในหอได้ โดนทำคลิปแฉสนั่นซอย (เพจแฉ +10%, เพ่งเล็ง +5%)';
       }
     } else if (choiceId === 'decline') {
-      next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 2, 0, 100);
+      applyPageRiskDelta(next, 2);
       summary = 'ปฏิเสธการถ่ายทำอย่างสุภาพ แต่ช่องแอบแซะเล็กน้อย (เพจแฉ +2%)';
     } else {
       next.heat = clamp(safeNum(next.heat, 0) + 4, 0, 100);
@@ -3905,7 +4022,7 @@ export function resolveMajorEvent(state, choiceId) {
         next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.3);
         summary = 'สายข่าวสืบจุดอ่อนหอคู่แข่งสำเร็จ ชื่อเสียงหอเราพุ่งขึ้น (เรตติ้งแผนที่ +0.3)';
       } else {
-        next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 4, 0, 100);
+        applyPageRiskDelta(next, 4);
         summary = 'สายข่าวโดนจับได้ หอคู่แข่งเอาไปโพสต์แฉกลับ (เพจแฉ +4%)';
       }
     }
@@ -4542,7 +4659,7 @@ export function resolveBuildingEvent(state, choiceIndex) {
   }
   if (safeNum(choice.pageRisk, 0) !== 0) {
     const adjRisk = choice.pageRisk > 0 ? Math.round(choice.pageRisk * outageMitigation) : choice.pageRisk;
-    next.pageRisk = clamp(next.pageRisk + adjRisk, 0, 100);
+    applyPageRiskDelta(next, adjRisk);
   }
   if (choice.bonusApplicant) {
     const hrRng = createHrRng(next.hrRngState);
@@ -4596,7 +4713,7 @@ export function computeMonthlyUpkeep(state) {
   const repairCost = safeNum(cfg.monthlyRepairBase, 350)
     + roomCount * safeNum(cfg.monthlyRepairPerRoom, 140)
     + extraCols * 180;
-  const season = getSeasonInfo(state.week);
+  const season = getSeasonInfo(state.week, state.mutator);
   const seasonSurcharge = season.id === 'summer' ? Math.round((floorUpkeep + roomUpkeep) * 0.12) : 0;
   const themeUpkeepMult = state.buildingTheme === 'minimal'
     ? 1.15
@@ -4604,12 +4721,14 @@ export function computeMonthlyUpkeep(state) {
   const relicUpkeepPct = clamp(safeNum(getEquippedRelicBonuses(state).upkeepPct, 0), -0.45, 0.5);
   const adjFloorUpkeep = Math.max(0, Math.round(floorUpkeep * themeUpkeepMult));
   const rawTotal = adjFloorUpkeep + roomUpkeep + repairCost + seasonSurcharge;
-  const total = Math.max(0, Math.round(rawTotal * (1 + relicUpkeepPct)));
+  const mutatorSurcharge = state.mutator === 'permanent_flood' ? Math.round(rawTotal * 0.2) : 0;
+  const total = Math.max(0, Math.round((rawTotal + mutatorSurcharge) * (1 + relicUpkeepPct)));
   return {
     floorUpkeep: adjFloorUpkeep,
     roomUpkeep,
     repairCost,
     seasonSurcharge,
+    mutatorSurcharge,
     total,
   };
 }
@@ -4734,7 +4853,7 @@ export function tickWeek(state) {
   const roomOutputs = {};
   const lifeNotices = [];
   const weeksPerYear = getWeeksPerAgeYear();
-  const season = getSeasonInfo(next.week);
+  const season = getSeasonInfo(next.week, next.mutator);
 
   // 0.5 Rotate Soi 9 Market Trend every 6-10 weeks
   if (!next.marketTrend || next.week >= safeNum(next.marketTrend.untilWeek, 0)) {
@@ -4848,7 +4967,7 @@ export function tickWeek(state) {
     }
   }
   if (weeklyChemPageRisk !== 0) {
-    next.pageRisk = clamp(next.pageRisk + clamp(weeklyChemPageRisk, -1.5, 1.8), 0, 100);
+    applyPageRiskDelta(next, clamp(weeklyChemPageRisk, -1.5, 1.8));
   }
 
   const chatTemplates = activeData.chats || {};
@@ -4903,7 +5022,7 @@ export function tickWeek(state) {
       if (!escalatedPenaltyApplied) {
         escalatedPenaltyApplied = true;
         const sealMult = srcRoom?.upgrades?.seal_door ? 0.5 : 1;
-        next.pageRisk = clamp(next.pageRisk + 1.5 * sealMult, 0, 100);
+        applyPageRiskDelta(next, 1.5 * sealMult);
       }
       pushChat(next, {
         kind: 'complaint',
@@ -4948,7 +5067,7 @@ export function tickWeek(state) {
       const victimRoom = rand.pick(vulnerableRooms);
       const vMems = getRoomActiveMembers(next, victimRoom);
       for (const m of vMems) m.mood = clamp(m.mood - 10, 0, 100);
-      next.pageRisk = clamp(next.pageRisk + 6, 0, 100);
+      applyPageRiskDelta(next, 6);
       const vHead = vMems[0];
       const tpl = chatTemplates.complaints?.theft?.normal || 'นิติ! ของหน้าห้อง {reporterRoom} หายไปเฉยเลย';
       pushChat(next, {
@@ -5109,9 +5228,9 @@ export function tickWeek(state) {
       if (!tm) continue;
       if (tm.moodDelta) moodDelta += tm.moodDelta * 0.5;
       if (tm.pageRiskDelta && tm.pageRiskDelta > 0 && rand.chance(0.16)) {
-        next.pageRisk = clamp(next.pageRisk + tm.pageRiskDelta, 0, 100);
+        applyPageRiskDelta(next, tm.pageRiskDelta);
       } else if (tm.pageRiskDelta && tm.pageRiskDelta < 0) {
-        next.pageRisk = clamp(next.pageRisk + tm.pageRiskDelta, 0, 100);
+        applyPageRiskDelta(next, tm.pageRiskDelta);
       }
       // Wire superstitious.amuletBonus (+5) & amuletPageReduce when decor_amulet is installed!
       if (tm.amuletBonus && room?.furniture?.decor === 'decor_amulet') {
@@ -5150,7 +5269,7 @@ export function tickWeek(state) {
             next.stats.totalBribeCollected = safeNum(next.stats.totalBribeCollected, 0) + offer;
             const heatGain = safeNum(sm.heatPerWeek, 3) * (isCrackdown ? 2 : 1);
             next.heat = clamp(next.heat + heatGain, 0, 100);
-            next.pageRisk = clamp(next.pageRisk + safeNum(sm.pageRiskPerWeek, 1.5), 0, 100);
+            applyPageRiskDelta(next, safeNum(sm.pageRiskPerWeek, 1.5));
             room.lastClueWeek = next.week;
             roomOutputs[room.id] = { label: `+${offer} สินบน`, kind: 'dirty' };
           }
@@ -5163,7 +5282,7 @@ export function tickWeek(state) {
           room.wearScore = Number((safeNum(room.wearScore, 0) + sm.wearPerWeek).toFixed(1));
         }
         if (sm.pageRiskPerWeek && rand.chance(0.4)) {
-          next.pageRisk = clamp(next.pageRisk + sm.pageRiskPerWeek, 0, 100);
+          applyPageRiskDelta(next, sm.pageRiskPerWeek);
         }
         const isPetAllowed = p.secretTrait === 'secret_pet' && Boolean(next.dormRules?.allowPets);
         if (!isPetAllowed && rand.chance(clueChance * 0.7)) {
@@ -5381,7 +5500,7 @@ export function tickWeek(state) {
           m.mood = clamp(safeNum(m.mood, 50) + effMoodDelta, 0, 100);
         }
         if (effRiskDelta) {
-          next.pageRisk = clamp(safeNum(next.pageRisk, 0) + effRiskDelta, 0, 100);
+          applyPageRiskDelta(next, effRiskDelta);
         }
         if (chosen.heatDelta) {
           next.heat = clamp(safeNum(next.heat, 0) + safeNum(chosen.heatDelta, 0), 0, 100);
@@ -5487,7 +5606,7 @@ export function tickWeek(state) {
             roomLegacy: lRm.legacy || 'history',
           },
         });
-        next.legacyEventCooldown = 4;
+        next.legacyEventCooldown = next.mutator === 'haunted_dorm' ? 2 : 4;
         next.stats.legacyDramaCount = safeNum(next.stats.legacyDramaCount, 0) + 1;
         unlockCollectionItem(next, 'events', 'e_room_history');
         const relicChance = next.buildingTheme === 'retro90' ? 0.75 : 0.45;
@@ -5516,7 +5635,7 @@ export function tickWeek(state) {
             legacyType: 'cross_gen',
           },
         });
-        next.legacyEventCooldown = 4;
+        next.legacyEventCooldown = next.mutator === 'haunted_dorm' ? 2 : 4;
         next.stats.legacyDramaCount = safeNum(next.stats.legacyDramaCount, 0) + 1;
         unlockCollectionItem(next, 'events', 'e_cross_gen');
         pushLog(next, `ดราม่าข้ามรุ่น: ครอบครัวของ ${personA.name} ทักแชทนิติเรื่องฝากกุญแจข้ามห้อง`, 'life');
@@ -5572,6 +5691,9 @@ export function tickWeek(state) {
       if (def.id === 'rooftop_festival' && next.week < 96 && !hasR) continue;
       weightedPool.push(def);
       if (def.id === 'flood_soi9' && (season.isRainy || hasB1)) weightedPool.push(def);
+      if (def.id === 'flood_soi9' && next.mutator === 'permanent_flood') {
+        weightedPool.push(def, def);
+      }
     }
     const pickedMajor = rand.pick(weightedPool.length > 0 ? weightedPool : majorDefs);
     if (pickedMajor) {
@@ -5880,6 +6002,13 @@ export function tickWeek(state) {
   // 7. Keep applicants topped up
   ensureApplicantsForVacancy(next);
 
+  // 8. v1.0.0: Evaluate 6 Endings (Bad Ending every week; 5 Main Endings at Year 10 / week >= 40)
+  const triggeredEnding = evaluateEnding(next);
+  if (triggeredEnding) {
+    next.endingReached = triggeredEnding;
+    pushLog(next, `หนังสือพิมพ์ซอย 9 ฉบับพิเศษ: ${triggeredEnding.title}`, 'event');
+  }
+
   next.rngState = rand.getState();
   next.hrRngState = hrRng.getState();
 
@@ -5893,8 +6022,120 @@ export function tickWeek(state) {
       lifeNotices,
       monthlyReport,
       pendingEvent: next.pendingEvent,
+      endingReached: triggeredEnding,
     },
   };
+}
+
+/**
+ * v1.0.0: Start a new game with an optional New Game+ challenge mutator.
+ */
+export function startNewGameWithMutator(mutatorId = null, seed = Date.now()) {
+  const validMut = VALID_MUTATORS.includes(mutatorId) ? mutatorId : null;
+  return createInitialState({ seed, mutator: validMut });
+}
+
+/**
+ * v1.0.0: Evaluate 6 Endings (1 Bad Ending checked every week + 5 Year-10 Endings at week >= 40).
+ * Pure read-only evaluation (does NOT mutate state or consume RNG).
+ */
+export function evaluateEnding(state) {
+  if (!state || typeof state !== 'object') return null;
+  if (state.endlessMode || state.endingReached) return null;
+
+  const catalog = getEndingsCatalog();
+  const findEnding = (id) => catalog.find((e) => e && e.id === id) || DEFAULT_ENDINGS.find((e) => e.id === id);
+
+  const activePersons = Object.values(state.persons || {}).filter((p) => p && p.status === 'active');
+  const activeTenants = activePersons.length;
+  const avgMood = activeTenants > 0
+    ? Math.round(activePersons.reduce((sum, p) => sum + safeNum(p.mood, 70), 0) / activeTenants)
+    : 70;
+  const colProg = getCollectionProgress(state);
+  const famRes = buildFamilyTrees(state);
+  const multiGenTrees = (famRes.trees || []).filter((t) => safeNum(t.generationCount, 0) >= 2).length;
+  const staffCount = ['guard', 'maid', 'tech'].filter((k) => Boolean(state.staff?.[k])).length;
+  const unlockedThemes = Array.isArray(state.unlockedThemes) ? state.unlockedThemes.length : 1;
+
+  const buildPayload = (endingId) => {
+    const meta = findEnding(endingId) || DEFAULT_ENDINGS[DEFAULT_ENDINGS.length - 1];
+    return {
+      id: meta.id,
+      title: meta.title,
+      badge: meta.badge || 'ฉบับพิเศษครบรอบ 10 ปี',
+      headline: meta.headline,
+      summary: meta.summary,
+      canContinueEndless: meta.id === 'shutdown_bad' ? false : Boolean(meta.canContinueEndless !== false),
+      week: Math.max(1, Math.floor(safeNum(state.week, 1))),
+      stats: {
+        cash: Math.round(safeNum(state.cash, 0)),
+        mapRating: Math.round(clamp(safeNum(state.mapRating, 4.2), 1.0, 5.0) * 100) / 100,
+        collectionUnlocked: safeNum(colProg.unlockedCount, 0),
+        collectionTotal: safeNum(colProg.totalCount, 54),
+        collectionPct: safeNum(colProg.pct, 0),
+        unlockedThemes,
+        staffCount,
+        activeTenants,
+        familyTrees: multiGenTrees,
+        avgMood,
+        heat: Math.round(safeNum(state.heat, 0)),
+        pageRisk: Math.round(safeNum(state.pageRisk, 0)),
+      },
+    };
+  };
+
+  // 1. Bad Ending (checked every week when !endlessMode)
+  const heat = safeNum(state.heat, 0);
+  const pageRisk = safeNum(state.pageRisk, 0);
+  const cash = safeNum(state.cash, 0);
+  if (heat >= 100 || pageRisk >= 100 || cash <= -10000) {
+    return buildPayload('shutdown_bad');
+  }
+
+  // 2..6. Year-10 Main Endings (week >= 40, strict priority order)
+  if (safeNum(state.week, 1) < 40) return null;
+
+  const hasShrineOnR = Array.isArray(state.communal?.R) && state.communal.R.some((it) => it && it.id === 'shrine');
+  const legacyCount = safeNum(state.stats?.legacyDramaCount, 0);
+  if (hasShrineOnR && (state.buildingTheme === 'mu_gold' || legacyCount >= 2)) {
+    return buildPayload('mu_empire');
+  }
+
+  const shadyActivity = safeNum(state.stats?.totalBribeCollected, 0) > 0
+    || safeNum(state.stats?.shadyReveals, 0) >= 2
+    || safeNum(state.eavesdropCount, 0) >= 2;
+  if (cash >= 250000 && shadyActivity && heat < 100) {
+    return buildPayload('shady_tycoon');
+  }
+
+  if (multiGenTrees >= 1 && activeTenants >= 4) {
+    return buildPayload('grand_family');
+  }
+
+  const mapRating = safeNum(state.mapRating, 4.2);
+  const hasViral = safeNum(state.viralWeeks, 0) > 0;
+  if ((mapRating >= 4.7 || hasViral) && safeNum(colProg.pct, 0) >= 40) {
+    return buildPayload('viral_legend');
+  }
+
+  // 6. Default Good Ending (Year-10 stability)
+  return buildPayload('dream_dorm');
+}
+
+/**
+ * v1.0.0: Continue playing endlessly after a Year-10 ending (disables future ending triggers).
+ * Does NOT consume hrRngState or rngState.
+ */
+export function continueEndlessMode(state) {
+  if (!state || typeof state !== 'object') return { ok: false, error: 'INVALID_STATE', state };
+  if (state.endingReached?.id === 'shutdown_bad') {
+    return { ok: false, error: 'CANNOT_CONTINUE_SHUTDOWN', state };
+  }
+  const next = cloneState(state);
+  next.endlessMode = true;
+  next.endingReached = null;
+  pushLog(next, 'เลือกบริหารหอพักต่อแบบไม่จำกัดเวลา (Endless Mode)', 'event');
+  return { ok: true, state: next };
 }
 
 /**
