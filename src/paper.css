@@ -2883,9 +2883,9 @@ dialog#sheet[open] #toast.show {
 .gift-badge-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 4px;
-  padding-top: 8px;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 10px;
   border-top: 1px dashed var(--line);
 }
 
@@ -2894,23 +2894,67 @@ dialog#sheet[open] #toast.show {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  min-width: 0;
+}
+
+.gift-badge-item + .gift-badge-item {
+  padding-top: 8px;
+  border-top: 1px dotted rgba(20, 35, 60, 0.18);
 }
 
 .gift-badge-pill {
   font-size: 14px;
   padding: 4px 10px;
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.35;
 }
 
 .newspaper-commemorative-note {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font-size: 14px;
   font-weight: 700;
+  line-height: 1.45;
   color: var(--navy);
   background: #FFF6DC;
   border: 1.5px solid #C99A2E;
   border-radius: 6px;
   padding: 7px 10px;
   margin-top: 8px;
+}
+
+.newspaper-commemorative-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.newspaper-commemorative-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.event-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  text-align: center;
+  line-height: 1.35;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.event-choice-title {
+  display: block;
+  font-weight: 800;
+}
+
+.event-choice-sub {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0.92;
 }

@@ -213,7 +213,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.11');
+  assert.equal(GAME_VERSION, '0.3.12');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4535,13 +4535,13 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.11');
+  assert.equal(GAME_VERSION, '0.3.12');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
   assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
-  assert.equal(shouldNotifyVersionChange('0.3.10', '0.3.11'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.11', '0.3.11'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.11', '0.3.12'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.12', '0.3.12'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -4933,4 +4933,98 @@ test('v0.3.11: Soi 9 gift code (SOI9BOOM), commemorative badge, NLFH1 persistenc
   assert.equal(resB.state.pageRisk, 19);
   assert.ok(resB.state.applicants.length >= Math.min(6, appsBefore + 1), 'Choice B must add a bonus applicant');
   assert.equal(resB.state.pendingEvent, null);
+});
+
+test('v0.3.12: BOTHKLON1K gift code, dual badges + NLFH1 persistence, neutral placeholder & server_boom button wrap', () => {
+  const codes = getGiftCodesCatalog();
+  assert.ok(codes.some((c) => c.code === 'SOI9BOOM'), 'SOI9BOOM must remain in GIFT_CODES');
+  assert.ok(codes.some((c) => c.code === 'BOTHKLON1K'), 'BOTHKLON1K must exist in GIFT_CODES');
+  assert.equal(normalizeGiftCode('  bothklon1k \t\n'), 'BOTHKLON1K');
+
+  // 1. Standalone BOTHKLON1K redemption ("bothklon1k ") -> +1,000 cash & monthlyF1Income, heat/pageRisk -10% clamped >= 0, badge, anti-dup
+  let s1 = createInitialState(312001);
+  s1.cash = 4000;
+  s1.heat = 14;
+  s1.pageRisk = 6;
+  const rng1 = s1.rngState;
+  const hrRng1 = s1.hrRngState;
+  const f1Before1 = s1.monthlyF1Income;
+
+  const r1 = redeemGiftCode(s1, 'bothklon1k ');
+  assert.equal(r1.ok, true);
+  assert.equal(r1.code, 'BOTHKLON1K');
+  assert.equal(r1.state.cash, 5000);
+  assert.equal(r1.state.monthlyF1Income, f1Before1 + 1000);
+  assert.equal(r1.state.heat, 4);
+  assert.equal(r1.state.pageRisk, 0, 'pageRisk must clamp >= 0');
+  assert.equal(r1.state.rngState, rng1);
+  assert.equal(r1.state.hrRngState, hrRng1);
+  assert.equal(r1.message, 'ขอบคุณที่อยู่ด้วยกันจนครบ 1,000 ผู้ติดตาม รับขวัญถุง 1,000 บาท และตราที่ระลึกเรียบร้อยแล้ว');
+  const b1 = getCommemorativeBadges(r1.state);
+  assert.equal(b1.length, 1);
+  assert.equal(b1[0].name, 'ทีมบุกเบิก Bothklon 1K');
+
+  const dup1 = redeemGiftCode(r1.state, 'BOTHKLON1K');
+  assert.equal(dup1.ok, false);
+  assert.equal(dup1.error, 'ALREADY_REDEEMED');
+  assert.equal(dup1.state.cash, 5000);
+  assert.equal(dup1.state.rngState, rng1);
+  assert.equal(dup1.state.hrRngState, hrRng1);
+
+  // 2. Same save redeems BOTH SOI9BOOM + BOTHKLON1K -> +4,500 total, 2 badges, NLFH1. persistence, RNG unchanged, Legend Book stays 54
+  let s2 = createInitialState(312002);
+  s2.cash = 3000;
+  s2.heat = 25;
+  s2.pageRisk = 25;
+  const rng2 = s2.rngState;
+  const hrRng2 = s2.hrRngState;
+  const f1Before2 = s2.monthlyF1Income;
+
+  const stepA = redeemGiftCode(s2, 'soi9boom');
+  assert.equal(stepA.ok, true);
+  const stepB = redeemGiftCode(stepA.state, ' bothklon1k ');
+  assert.equal(stepB.ok, true);
+  assert.equal(stepB.state.cash, 7500, 'Combined cash delta must be +4,500');
+  assert.equal(stepB.state.monthlyF1Income, f1Before2 + 4500, 'Combined monthlyF1Income delta must be +4,500');
+  assert.equal(stepB.state.heat, 5);
+  assert.equal(stepB.state.pageRisk, 5);
+  assert.equal(stepB.state.rngState, rng2);
+  assert.equal(stepB.state.hrRngState, hrRng2);
+  assert.deepEqual(stepB.state.redeemedCodes, ['SOI9BOOM', 'BOTHKLON1K']);
+
+  const dualBadges = getCommemorativeBadges(stepB.state);
+  assert.equal(dualBadges.length, 2);
+  assert.deepEqual(
+    dualBadges.map((b) => b.name),
+    ['รุ่นบุกเบิกซอย 9 เว็บล่ม', 'ทีมบุกเบิก Bothklon 1K']
+  );
+
+  const saveCode = exportSaveCode(stepB.state);
+  assert.ok(saveCode.startsWith('NLFH1.'));
+  const imp = importSaveCode(saveCode);
+  assert.equal(imp.ok, true);
+  assert.deepEqual(imp.state.redeemedCodes, ['SOI9BOOM', 'BOTHKLON1K']);
+  assert.equal(getCommemorativeBadges(imp.state).length, 2);
+  assert.equal(redeemGiftCode(imp.state, 'SOI9BOOM').error, 'ALREADY_REDEEMED');
+  assert.equal(redeemGiftCode(imp.state, 'BOTHKLON1K').error, 'ALREADY_REDEEMED');
+  assert.equal(imp.state.rngState, rng2);
+  assert.equal(imp.state.hrRngState, hrRng2);
+
+  const colProg = getCollectionProgress(imp.state);
+  assert.equal(colProg.totalCount, 54, 'Legend Book totalCount must remain 54');
+  assert.equal(colProg.unlockedCount, 0, 'Commemorative badges must not inflate Legend Book');
+
+  // 3. Neutral #gift-code-input placeholder (must not leak code names) & server_boom structured two-line choice labels
+  const uiCode = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  const placeholderMatch = uiCode.match(/id:\s*'gift-code-input'[\s\S]*?placeholder:\s*'([^']+)'/);
+  assert.ok(placeholderMatch, 'gift-code-input placeholder must be present in src/ui.js');
+  assert.equal(placeholderMatch[1], 'กรอกรหัสของขวัญซอย 9');
+  assert.ok(!placeholderMatch[1].includes('SOI9BOOM'), 'placeholder must not reveal SOI9BOOM');
+  assert.ok(!placeholderMatch[1].includes('BOTHKLON1K'), 'placeholder must not reveal BOTHKLON1K');
+
+  const boomPayload = buildBuildingEventPayload('server_boom', s2);
+  assert.equal(boomPayload.choices[0].title, 'เรียกช่างขยายตู้ไฟด่วน');
+  assert.equal(boomPayload.choices[0].subLabel, '(-2,400 · อารมณ์ +8 · เพจแฉ -5%)');
+  assert.equal(boomPayload.choices[1].title, 'ติดป้ายขอโทษ + แจกลูกชิ้นทอด');
+  assert.equal(boomPayload.choices[1].subLabel, '(-650 · อารมณ์ +4 · ได้ผู้สมัครเพิ่ม)');
 });

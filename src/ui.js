@@ -700,13 +700,31 @@ export function renderSheet(sheetEl, state, uiState) {
               : (isAward ? 'ackAnnualAward' : 'pickBubbleChoice')))));
     choices.forEach((ch, idx) => {
       const canPick = (isDeposit || isAward || isBuildingEv) ? true : (anyAffordable ? getChoiceAvailability(state, ch) : idx === 0);
+      let choiceTitle = typeof ch.title === 'string' && ch.title.trim() ? ch.title.trim() : '';
+      let choiceSub = typeof ch.subLabel === 'string' && ch.subLabel.trim() ? ch.subLabel.trim() : '';
+      if (!choiceTitle && !choiceSub && isBuildingEv && typeof ch.label === 'string') {
+        const m = ch.label.match(/^(.+?)\s+(\([^)]+\))$/);
+        if (m) {
+          choiceTitle = m[1].trim();
+          choiceSub = m[2].trim();
+        }
+      }
+      const baseClass = idx === 0 ? 'btn-primary' : (idx === 1 && isDeposit ? 'btn-sage' : 'btn-ghost');
       const btn = h('button', {
         type: 'button',
-        class: idx === 0 ? 'btn-primary' : (idx === 1 && isDeposit ? 'btn-sage' : 'btn-ghost'),
+        class: (choiceTitle && choiceSub) ? `${baseClass} event-choice-btn` : baseClass,
         'data-act': actName,
         'data-idx': idx,
         disabled: !canPick,
-      }, ch.label);
+      });
+      if (choiceTitle && choiceSub) {
+        btn.append(
+          h('span', { class: 'event-choice-title' }, choiceTitle),
+          h('span', { class: 'event-choice-sub' }, choiceSub)
+        );
+      } else {
+        btn.textContent = ch.label;
+      }
       body.appendChild(btn);
     });
   } else if (activeKind === 'lifeNotice') {
@@ -3176,10 +3194,8 @@ export function renderSheet(sheetEl, state, uiState) {
     const endingBadges = getCommemorativeBadges(state);
     if (endingBadges.length > 0) {
       const bNote = h('div', { class: 'newspaper-commemorative-note' });
-      bNote.append(
-        createUiIcon('trophy', 15),
-        document.createTextNode(` ตราที่ระลึก: ${endingBadges.map((b) => b.name).join(' · ')}`)
-      );
+      const bText = h('span', { class: 'newspaper-commemorative-text' }, `ตราที่ระลึก: ${endingBadges.map((b) => b.name).join(' · ')}`);
+      bNote.append(createUiIcon('trophy', 15), bText);
       paper.appendChild(bNote);
     }
 
@@ -3384,8 +3400,8 @@ export function renderSheet(sheetEl, state, uiState) {
         autocomplete: 'off',
         autocapitalize: 'characters',
         spellcheck: 'false',
-        placeholder: 'กรอกโค้ดของขวัญ เช่น SOI9BOOM',
-        'aria-label': 'กรอกโค้ดของขวัญซอย 9',
+        placeholder: 'กรอกรหัสของขวัญซอย 9',
+        'aria-label': 'กรอกรหัสของขวัญซอย 9',
       }),
       h('button', {
         type: 'button',

@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.11';
+export const GAME_VERSION = '0.3.12';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -4959,6 +4959,17 @@ const DEFAULT_GIFT_CODES = Object.freeze([
     badgeDesc: 'ที่ระลึกช่วงคนแห่เข้าซอย 9 จนระบบจองห้องแทบแตก',
     toast: 'ขอบคุณที่แห่เข้าซอย 9 จนระบบจองห้องแทบแตก รับขวัญถุง 3,500 บาท และตราที่ระลึกเรียบร้อยแล้ว',
   },
+  {
+    id: 'BOTHKLON1K',
+    code: 'BOTHKLON1K',
+    cash: 1000,
+    heatReduce: 10,
+    pageRiskReduce: 10,
+    badgeId: 'bothklon_1k_pioneer',
+    badgeName: 'ทีมบุกเบิก Bothklon 1K',
+    badgeDesc: 'ที่ระลึกฉลองเพจ Bothklon ครบ 1,000 ผู้ติดตาม',
+    toast: 'ขอบคุณที่อยู่ด้วยกันจนครบ 1,000 ผู้ติดตาม รับขวัญถุง 1,000 บาท และตราที่ระลึกเรียบร้อยแล้ว',
+  },
 ]);
 
 export function normalizeGiftCode(rawCode) {
@@ -5077,8 +5088,23 @@ export function buildBuildingEventPayload(bEvType, state = null) {
       title: 'ซอย 9 คนแน่นจนตู้ไฟล่ม',
       text: 'เพจรีวิวหอเพิ่งลงโพสต์แนะนำซอย 9 ไปหยก ๆ คนแห่ทักแชทจองห้องจนระบบจองแทบแตก แถมตู้ไฟชั้นล่างโหลดหนักจนตัดพรึ่บ ช่างกำลังรีบวิ่งเข้ามาขยายระบบให้',
       choices: [
-        { label: 'เรียกช่างขยายตู้ไฟด่วน (-2,400 · อารมณ์ +8 · เพจแฉ -5%)', cash: -2400, mood: 8, pageRisk: -5 },
-        { label: 'ติดป้ายขอโทษ + แจกลูกชิ้นทอด (-650 · อารมณ์ +4 · ได้ผู้สมัครเพิ่ม)', cash: -650, mood: 4, pageRisk: -1, bonusApplicant: true },
+        {
+          label: 'เรียกช่างขยายตู้ไฟด่วน (-2,400 · อารมณ์ +8 · เพจแฉ -5%)',
+          title: 'เรียกช่างขยายตู้ไฟด่วน',
+          subLabel: '(-2,400 · อารมณ์ +8 · เพจแฉ -5%)',
+          cash: -2400,
+          mood: 8,
+          pageRisk: -5,
+        },
+        {
+          label: 'ติดป้ายขอโทษ + แจกลูกชิ้นทอด (-650 · อารมณ์ +4 · ได้ผู้สมัครเพิ่ม)',
+          title: 'ติดป้ายขอโทษ + แจกลูกชิ้นทอด',
+          subLabel: '(-650 · อารมณ์ +4 · ได้ผู้สมัครเพิ่ม)',
+          cash: -650,
+          mood: 4,
+          pageRisk: -1,
+          bonusApplicant: true,
+        },
       ],
     };
   }
