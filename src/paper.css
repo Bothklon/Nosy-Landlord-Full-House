@@ -1522,14 +1522,57 @@ dialog#sheet[open] #toast.show {
   gap: 8px;
 }
 
+.support-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.support-qr-frame {
+  background: #FFFFFF;
+  padding: 12px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  width: 100%;
+  max-width: 240px;
+  margin: 4px auto;
+  box-sizing: border-box;
+}
+
 .donate-img {
   width: 100%;
   max-width: 240px;
   height: auto;
+  object-fit: contain;
   display: block;
   margin: 0 auto;
-  border-radius: 8px;
-  border: 2px solid var(--line);
+  border-radius: 6px;
+}
+
+.support-mobile-hint {
+  text-align: center;
+  font-size: 14px;
+}
+
+.support-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.support-download-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+  border-radius: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  text-align: center;
 }
 
 @media (max-height: 620px) {

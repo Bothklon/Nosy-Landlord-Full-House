@@ -604,7 +604,7 @@ export function renderSheet(sheetEl, state, uiState) {
   } else if (!activeKind && uiState.monthlyReport) {
     activeKind = 'monthly';
     isCenter = true;
-  } else if (activeKind === 'donate' || activeKind === 'whatsNew' || activeKind === 'ngPlus' || activeKind === 'endingNewspaper' || activeKind === 'confirmNewGame') {
+  } else if (activeKind === 'donate' || activeKind === 'support' || activeKind === 'whatsNew' || activeKind === 'ngPlus' || activeKind === 'endingNewspaper' || activeKind === 'confirmNewGame') {
     isCenter = true;
   }
 
@@ -3109,6 +3109,13 @@ export function renderSheet(sheetEl, state, uiState) {
         'data-act': 'openNgPlus',
       }, 'trophy', 'เริ่มใหม่ (โหมดท้าทาย New Game+)', 16)
     );
+    actions.appendChild(
+      hIcon('button', {
+        type: 'button',
+        class: 'btn-ghost newspaper-btn',
+        'data-act': 'openSupport',
+      }, 'heart', 'เลี้ยงกาแฟผู้สร้าง', 16)
+    );
     body.append(paper, actions);
   } else if (activeKind === 'ngPlus') {
     titleEl.textContent = 'โหมดท้าทาย (NG+)';
@@ -3225,6 +3232,7 @@ export function renderSheet(sheetEl, state, uiState) {
       body.appendChild(hIcon('button', { type: 'button', class: 'btn-ghost', 'data-act': 'returnToTitle' }, 'building', 'กลับหน้าไตเติ้ล', 16));
     }
     body.appendChild(h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'resetGame' }, 'เริ่มเกมใหม่ทั้งหมด'));
+    body.appendChild(hIcon('button', { type: 'button', class: 'btn-sage', 'data-act': 'openSupport' }, 'heart', 'เลี้ยงกาแฟผู้สร้าง', 16));
     body.appendChild(h('p', {
       class: 'card-desc settings-copyright',
       style: 'text-align:center;font-size:14px;opacity:0.75;margin:4px 0 0;',
@@ -3302,18 +3310,29 @@ export function renderSheet(sheetEl, state, uiState) {
       h('button', { type: 'button', class: 'btn-danger confirm-btn', 'data-act': 'confirmExecuteNewGame' }, 'ยืนยันเริ่มใหม่ (ล้างเซฟเดิม)')
     );
     body.append(warnCard, btnRow);
-  } else if (activeKind === 'donate') {
-    titleEl.textContent = 'สนับสนุนผู้พัฒนา';
-    const card = h('div', { class: 'card-item' });
-    card.appendChild(h('p', { class: 'card-desc' }, 'เกมนี้เล่นฟรีไม่มีโฆษณา ถ้าชอบหอนี้มีเรื่อง สแกนเลี้ยงกาแฟได้เลย'));
+  } else if (activeKind === 'support' || activeKind === 'donate') {
+    titleEl.textContent = 'เลี้ยงกาแฟผู้สร้าง';
+    const card = h('div', { class: 'card-item support-card' });
+    card.appendChild(h('p', { class: 'card-desc' }, 'เกมนี้เปิดให้เล่นฟรีครบทุกโหมด หากถูกใจหอนี้มีเรื่อง สามารถเลี้ยงกาแฟสนับสนุนได้ตามสะดวก'));
+    const qrFrame = h('div', { class: 'support-qr-frame' });
     const img = h('img', {
       class: 'donate-img',
       src: './assets/donate-qr.jpg',
-      alt: 'QR สนับสนุนผู้พัฒนา',
-      loading: 'lazy',
+      alt: 'QR PromptPay เลี้ยงกาแฟผู้สร้าง Bothklon',
+      loading: 'eager',
     });
-    card.appendChild(img);
-    body.appendChild(card);
+    qrFrame.appendChild(img);
+    card.appendChild(qrFrame);
+    card.appendChild(h('p', { class: 'card-desc support-mobile-hint' }, 'หากเล่นบนมือถือ ให้กดปุ่มด้านล่างหรือกดค้างที่รูปเพื่อบันทึก QR แล้วเปิดแอปธนาคารสแกนจากอัลบั้ม'));
+    const btnRow = h('div', { class: 'support-actions' });
+    const saveLink = h('a', {
+      class: 'btn-primary support-download-btn',
+      href: './assets/donate-qr.jpg',
+      download: 'nosy-landlord-promptpay-qr.jpg',
+    }, 'บันทึกรูป QR');
+    const closeSupportBtn = h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'closeModal' }, 'ปิด');
+    btnRow.append(saveLink, closeSupportBtn);
+    body.append(card, btnRow);
   } else if (activeKind === 'whatsNew') {
     const wn = data.whatsNew || {};
     titleEl.textContent = wn.title || `อัปเดต v${state.gameVersion}`;

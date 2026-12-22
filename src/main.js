@@ -876,8 +876,8 @@ function handleAction(target) {
     renderAll();
     return;
   }
-  if (act === 'openDonate') {
-    uiState.modal = { kind: 'donate' };
+  if (act === 'openDonate' || act === 'openSupport') {
+    uiState.modal = { kind: 'support' };
     renderAll();
     return;
   }
