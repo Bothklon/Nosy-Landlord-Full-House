@@ -416,12 +416,14 @@ function handleAction(target) {
     const replyAct = target.dataset.replyAct;
     const res = replyJuristicChat(state, target.dataset.chatId, replyAct);
     if (!res.ok) {
-      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอส่งสลิปปลอบใจ (300 บาท)');
+      if (res.error === 'INSUFFICIENT_CASH') {
+        return showToast(replyAct === 'investigate' ? 'เงินหอไม่พอสืบต้นตอ (150 บาท)' : 'เงินหอไม่พอส่งสลิปปลอบใจ (300 บาท)');
+      }
       if (res.error === 'THREAD_ALREADY_RESOLVED') return showToast('เธรดนี้เคลียร์เรียบร้อยแล้ว');
       if (res.error === 'MAX_REPLY_TURNS') return showToast('โต้ตอบเธรดนี้ครบ 3 รอบแล้ว');
       return showToast('ตอบกลับเธรดนี้ไม่ได้');
     }
-    audioSfx.play(replyAct === 'voucher' ? 'coin' : 'click', { force: true });
+    audioSfx.play((replyAct === 'voucher' || replyAct === 'investigate') ? 'coin' : 'click', { force: true });
     const statusLabel = res.threadStatus === 'resolved' ? 'เคลียร์แล้ว' : 'ตึงต่อ';
     commit(res.state, `ลูกบ้านตอบกลับ (${res.tenantBubble?.badge || 'ตอบกลับ'} · ${statusLabel})`);
     return;

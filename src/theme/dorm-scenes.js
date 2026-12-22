@@ -1589,10 +1589,10 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
 
   // Outer concrete/navy basement shell
   gBack.appendChild(paperShape(RR(bX, b1Y, buildingW, b1H, 4), '#1B2B42', { shadow: 3, rim: true, rimColor: '#3A5373' }));
-  // Left B1 access ramp / stairwell core
+  // Left B1 access ramp / stairwell core (v0.2.8: center 'ทางลง' at size 10 clear of diagonal ramp line)
   gBack.appendChild(paperShape(RR(bX + 4, b1Y + 4, DIM.core - 8, b1H - 8, 2), '#263952', { shadow: 1 }));
-  gBack.appendChild(l(`M${bX + 12} ${b1Y + 20}L${bX + DIM.core - 12} ${b1Y + 70}`, '#6D85A1', 3));
-  gBack.appendChild(thaiLabel(bX + DIM.core / 2, b1Y + 48, 'ทางลง', { size: 11, fill: '#D7E3F0', weight: 700 }));
+  gBack.appendChild(l(`M${bX + 12} ${b1Y + 34}L${bX + DIM.core - 12} ${b1Y + 78}`, '#6D85A1', 3));
+  gBack.appendChild(thaiLabel(bX + DIM.core / 2, b1Y + 22, 'ทางลง', { size: 10, fill: '#E4EEF8', weight: 700 }));
 
   // B1 Left Pillar Badge (clear of elevator shaft & F1 edge)
   gFront.appendChild(paperShape(RR(bX - 24, b1Y + 10, 28, 20, 4), P.tealDark, { shadow: 2, rim: true, rimColor: P.mustard }));

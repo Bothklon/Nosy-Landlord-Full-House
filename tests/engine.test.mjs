@@ -37,6 +37,7 @@ import {
   resolveRentDeferChat,
   replyJuristicChat,
   CHAT_VOUCHER_COST,
+  CHAT_INVESTIGATE_COST,
   CHAT_MAX_REPLY_TURNS,
   resolveDepositDrama,
   resolveBuildingEvent,
@@ -143,7 +144,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.7.2');
+  assert.equal(GAME_VERSION, '0.2.8');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -2903,4 +2904,179 @@ test('v0.2.7.2: Chat replyTurns cap (max 3), quest chat reply, communal B1/R con
   const norm271 = normalizeState(oldV0271);
   assert.equal(hasAnyNaN(norm271), false);
   assert.equal(norm271.chats[0].replyTurns, 1);
+});
+
+test('v0.2.8: Zone drama events (B1/F1/R), investigate + witness chat, legacy_drama + shrine & v0.2.7.2 save normalization', () => {
+  // 1. zone_drama MUST NOT occur when no B1/F1/R matching zones are installed
+  let sNoZone = createInitialState(28001);
+  sNoZone.cash = 100000;
+  sNoZone = buildStairs(sNoZone, 2).state;
+  const nr1 = buildRoom(sNoZone, 2, 0, 1);
+  sNoZone = nr1.state;
+  sNoZone = acceptApplicant(sNoZone, sNoZone.applicants[0].id, nr1.roomId).state;
+  for (let i = 0; i < 40; i += 1) {
+    sNoZone = tickWeek(sNoZone).state;
+    sNoZone.pendingEvent = null;
+  }
+  assert.equal(
+    (sNoZone.chats || []).some((c) => c.kind === 'zone_drama'),
+    false,
+    'zone_drama must NOT trigger when no matching B1/F1/R zones are installed'
+  );
+  assert.equal(sNoZone.stats.zoneDramaCount, 0);
+
+  // 1b. zone_drama DOES occur when B1/F1/R zones ARE installed, and sets zoneDramaCooldown = 3
+  let sWithZones = createInitialState(28002);
+  sWithZones.cash = 150000;
+  sWithZones = buildStairs(sWithZones, 2).state;
+  const zr1 = buildRoom(sWithZones, 2, 0, 1);
+  sWithZones = zr1.state;
+  sWithZones = acceptApplicant(sWithZones, sWithZones.applicants[0].id, zr1.roomId).state;
+  sWithZones.communal = {
+    B1: [{ id: 'parking', startSlot: 0, slots: 3, level: 1 }],
+    R: [{ id: 'drying_deck', startSlot: 0, slots: 2, level: 1 }],
+  };
+  sWithZones.floors[0].amenities[0] = 'parcel_locker';
+
+  let firstZoneMsg = null;
+  for (let i = 0; i < 45; i += 1) {
+    sWithZones = tickWeek(sWithZones).state;
+    sWithZones.pendingEvent = null;
+    const found = (sWithZones.chats || []).find((c) => c.kind === 'zone_drama');
+    if (found) {
+      firstZoneMsg = found;
+      break;
+    }
+  }
+  assert.ok(firstZoneMsg, 'zone_drama must trigger when B1/F1/R zones are installed');
+  assert.ok(['B1', 'F1', 'R'].includes(firstZoneMsg.zoneId), 'zone_drama must include valid zoneId');
+  assert.equal(sWithZones.zoneDramaCooldown, 3, 'zoneDramaCooldown must be set to 3 right after zone_drama');
+  assert.ok(sWithZones.stats.zoneDramaCount >= 1);
+
+  // 2. replyJuristicChat(..., 'investigate'): deducts 150, does not touch hrRngState/rngState, reveals hiddenRevealed, respects turn cap
+  let sInv = createInitialState(28003);
+  sInv.cash = 50000;
+  sInv.pageRisk = 20;
+  sInv.heat = 20;
+  sInv = buildStairs(sInv, 2).state;
+  const ir1 = buildRoom(sInv, 2, 0, 1);
+  sInv = ir1.state;
+  const ir2 = buildRoom(sInv, 2, 1, 1);
+  sInv = ir2.state;
+  const ir3 = buildRoom(sInv, 2, 2, 1);
+  sInv = ir3.state;
+  const ia1 = acceptApplicant(sInv, sInv.applicants[0].id, ir1.roomId);
+  sInv = ia1.state;
+  const ia2 = acceptApplicant(sInv, sInv.applicants[0].id, ir2.roomId);
+  sInv = ia2.state;
+  const ia3 = acceptApplicant(sInv, sInv.applicants[0].id, ir3.roomId);
+  sInv = ia3.state;
+
+  // Give target room (ir1) a hidden secretTrait
+  sInv.persons[ia1.personId].secretTrait = 'secret_gamble';
+  sInv.persons[ia1.personId].hiddenRevealed = false;
+  sInv.chats = [{
+    id: 'msg_inv_shady',
+    week: sInv.week,
+    kind: 'complaint',
+    senderName: sInv.persons[ia2.personId].name,
+    roomId: ir2.roomId,
+    sourceRoomId: ir1.roomId,
+    text: 'ห้องข้างๆ มีคนแปลกหน้าเดินเข้าออกทั้งคืน',
+    read: false,
+    escalated: false,
+    actionState: null,
+    threadStatus: 'pending',
+    replyTurns: 0,
+    replies: [],
+    meta: { personId: ia2.personId },
+  }];
+  sInv.chatNotices = sInv.chats;
+
+  const hrBefore = sInv.hrRngState;
+  const rngBefore = sInv.rngState;
+  const cashBefore = sInv.cash;
+  const invRes = replyJuristicChat(sInv, 'msg_inv_shady', 'investigate');
+  assert.equal(invRes.ok, true);
+  assert.equal(invRes.state.cash, cashBefore - CHAT_INVESTIGATE_COST, 'investigate must deduct 150 cash');
+  assert.equal(invRes.state.hrRngState, hrBefore, 'investigate must NOT consume hrRngState');
+  assert.equal(invRes.state.rngState, rngBefore, 'investigate must NOT consume rngState');
+  assert.equal(invRes.state.persons[ia1.personId].hiddenRevealed, true, 'investigate must reveal secretTrait');
+  assert.equal(invRes.threadStatus, 'resolved');
+  assert.equal(invRes.tenantBubble.badge, 'จับมือปล่อยข่าวได้');
+  assert.equal(invRes.state.heat, 18);
+
+  // 3. Witness bubble (senderRole === 'witness') injected when a 3rd active room exists (ir3)
+  assert.ok(invRes.witnessBubble, 'Witness bubble must be injected when a 3rd active room exists on complaint');
+  assert.equal(invRes.witnessBubble.senderRole, 'witness');
+  assert.equal(invRes.witnessBubble.roomId, ir3.roomId);
+  assert.ok(['พยานข้างห้อง', 'สายข่าว'].includes(invRes.witnessBubble.badge));
+  assert.equal(invRes.state.chats[0].replies.some((r) => r.senderRole === 'witness'), true);
+
+  // Insufficient cash & turn cap guard for investigate
+  const poorState = structuredClone(sInv);
+  poorState.cash = 100;
+  assert.equal(replyJuristicChat(poorState, 'msg_inv_shady', 'investigate').error, 'INSUFFICIENT_CASH');
+  const cappedState = structuredClone(sInv);
+  cappedState.chats[0].replyTurns = CHAT_MAX_REPLY_TURNS;
+  assert.equal(replyJuristicChat(cappedState, 'msg_inv_shady', 'investigate').error, 'MAX_REPLY_TURNS');
+
+  // 3b. Old v0.2.7.2 save normalizes cleanly with zero NaN (including witness role & new cooldowns)
+  const oldV0272 = {
+    v: 1,
+    gameVersion: '0.2.7.2',
+    week: 18,
+    cash: 25000,
+    chats: [{
+      id: 'msg_old_272',
+      week: 17,
+      kind: 'zone_drama',
+      zoneId: 'B1',
+      text: 'ลานจอดเสียงดัง',
+      replies: [
+        { senderRole: 'juristic', text: 'รับทราบ' },
+        { senderRole: 'tenant', text: 'ขอโทษ' },
+        { senderRole: 'witness', text: 'เห็นเหตุการณ์ตลอด', badge: 'พยานข้างห้อง' },
+      ],
+    }],
+  };
+  const norm272 = normalizeState(oldV0272);
+  assert.equal(hasAnyNaN(norm272), false);
+  assert.equal(norm272.zoneDramaCooldown, 0);
+  assert.equal(norm272.legacyEventCooldown, 0);
+  assert.equal(norm272.chats[0].zoneId, 'B1');
+  assert.equal(norm272.chats[0].replies[2].senderRole, 'witness');
+
+  // 4. legacy_drama tied to room.legacy & shrine softens mood impact (-1 instead of -3)
+  const runLegacyCheck = (withShrine) => {
+    let sLeg = createInitialState(28004);
+    sLeg.cash = 100000;
+    sLeg = buildStairs(sLeg, 2).state;
+    const lr1 = buildRoom(sLeg, 2, 0, 1);
+    sLeg = lr1.state;
+    const la1 = acceptApplicant(sLeg, sLeg.applicants[0].id, lr1.roomId);
+    sLeg = la1.state;
+    sLeg.rooms[lr1.roomId].legacy = 'haunted';
+    if (withShrine) {
+      sLeg.communal = { B1: [], R: [{ id: 'shrine', startSlot: 0, slots: 1, level: 1 }] };
+    }
+    for (let i = 0; i < 45; i += 1) {
+      sLeg.persons[la1.personId].mood = 70;
+      sLeg = tickWeek(sLeg).state;
+      sLeg.pendingEvent = null;
+      const legMsg = (sLeg.chats || []).find((c) => c.kind === 'legacy_drama');
+      if (legMsg) {
+        return { msg: legMsg, moodAfter: sLeg.persons[la1.personId].mood, cooldown: sLeg.legacyEventCooldown };
+      }
+    }
+    return null;
+  };
+
+  const legNoShrine = runLegacyCheck(false);
+  const legWithShrine = runLegacyCheck(true);
+  assert.ok(legNoShrine, 'legacy_drama must trigger for room with room.legacy');
+  assert.ok(legWithShrine, 'legacy_drama must trigger for room with room.legacy and shrine');
+  assert.equal(legNoShrine.cooldown, 4, 'legacyEventCooldown must be set to 4');
+  assert.ok(legWithShrine.msg.text.includes('ศาลเจ้าบนดาดฟ้า'), 'Shrine legacy_drama must mention rooftop shrine');
+  assert.ok(legWithShrine.moodAfter > legNoShrine.moodAfter, 'Shrine on R must soften mood penalty on legacy_drama');
 });

@@ -1887,6 +1887,18 @@ dialog#sheet[open] #toast.show {
   border-color: #C8B899;
 }
 
+.gc-row.gc-witness .gc-bubble {
+  background: #FFF7E8;
+  border-color: #C78F2A;
+  border-radius: 4px 10px 10px 10px;
+}
+
+.tag.tag-witness {
+  background: #F4E1B8;
+  color: #5E3B08;
+  border-color: #C78F2A;
+}
+
 .gc-effect-note {
   align-self: flex-start;
   font-size: 13px;
@@ -1899,13 +1911,17 @@ dialog#sheet[open] #toast.show {
 }
 
 .chat-juristic-actions {
-  margin-top: 2px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 .chat-juristic-actions button {
   min-height: 44px;
   font-size: 14px;
   padding: 6px 8px;
+  width: 100%;
 }
 
 .chat-jump-actions button {

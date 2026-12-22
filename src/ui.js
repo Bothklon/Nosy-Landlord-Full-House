@@ -929,6 +929,8 @@ export function renderSheet(sheetEl, state, uiState) {
       crisis: { label: 'ด่วน', icon: 'warn' },
       quest: { label: 'คำขอพิเศษ', icon: 'quest' },
       alumni_visit: { label: 'ศิษย์เก่าแวะเยี่ยม', icon: 'alumni' },
+      zone_drama: { label: 'เหตุเฉพาะโซน', icon: 'warn' },
+      legacy_drama: { label: 'ความทรงจำห้อง', icon: 'quest' },
     };
 
     if (activeChatTab === 'feed') {
@@ -961,7 +963,7 @@ export function renderSheet(sheetEl, state, uiState) {
         for (const th of threads) {
           const primary = th.msgs[0];
           const hasEsc = th.msgs.some((x) => x.escalated);
-          const threadStatus = primary.threadStatus || (['complaint', 'gossip', 'move_threat', 'reveal', 'crisis'].includes(primary.kind) ? 'pending' : null);
+          const threadStatus = primary.threadStatus || (['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(primary.kind) ? 'pending' : null);
           const extraCls = threadStatus === 'resolved'
             ? ' resolved'
             : (hasEsc || threadStatus === 'tense'
@@ -970,7 +972,7 @@ export function renderSheet(sheetEl, state, uiState) {
                 ? ' gossip'
                 : (primary.kind === 'praise' || primary.kind === 'alumni_visit'
                   ? ' praise'
-                  : (primary.kind === 'quest' ? ' quest' : ''))));
+                  : (primary.kind === 'quest' || primary.kind === 'legacy_drama' ? ' quest' : ''))));
           const threadBox = h('div', { class: `chat-thread${extraCls}`, 'data-thread-id': primary.id });
 
           const replyTurns = Math.max(0, Math.floor(Number(primary.replyTurns) || 0));
@@ -995,7 +997,9 @@ export function renderSheet(sheetEl, state, uiState) {
             const sender = m.senderName ? `${m.senderName} · ส.${m.week}` : `สัปดาห์ที่ ${m.week}`;
             const bMeta = m.escalated
               ? { label: 'เหวี่ยงรอบสอง!', icon: 'warn' }
-              : (kindBadgeMeta[m.kind] || { label: 'แจ้งเตือน', icon: 'chat' });
+              : (m.kind === 'zone_drama' && m.zoneId
+                ? { label: `โซน ${m.zoneId}`, icon: 'warn' }
+                : (kindBadgeMeta[m.kind] || { label: 'แจ้งเตือน', icon: 'chat' }));
             headRow.append(
               h('span', { class: 'gc-sender' }, sender),
               hIcon('span', { class: `tag${m.escalated ? ' shady' : ''}` }, bMeta.icon, bMeta.label, 12)
@@ -1051,6 +1055,24 @@ export function renderSheet(sheetEl, state, uiState) {
                   jBub.append(jHead, h('p', { class: 'card-desc' }, rep.text));
                   jRow.append(jAvatar, jBub);
                   threadBox.appendChild(jRow);
+                } else if (rep.senderRole === 'witness') {
+                  const wPerson = rep.personId && state.persons?.[rep.personId] ? state.persons[rep.personId] : null;
+                  const wMood = rep.tone === 'stir' ? 'angry' : 'happy';
+                  const wRow = h('div', { class: 'gc-row gc-witness' });
+                  const wBust = h('div', { class: 'bust-frame bust-chat' });
+                  wBust.appendChild(createBustSvg(wPerson?.look || null, wMood, wPerson ? wPerson.age < 15 : false));
+                  const wBub = h('div', { class: 'gc-bubble' });
+                  const wHead = h('div', { class: 'gc-head' });
+                  wHead.append(
+                    h('span', { class: 'gc-sender' }, rep.senderName || 'พยานข้างห้อง'),
+                    h('span', { class: 'tag tag-witness' }, rep.badge ? `พยาน · ${rep.badge}` : 'พยาน')
+                  );
+                  wBub.append(wHead, h('p', { class: 'card-desc' }, rep.text));
+                  if (rep.effectNote) {
+                    wBub.appendChild(h('span', { class: 'gc-effect-note' }, rep.effectNote));
+                  }
+                  wRow.append(wBust, wBub);
+                  threadBox.appendChild(wRow);
                 } else {
                   const repPerson = rep.personId && state.persons?.[rep.personId] ? state.persons[rep.personId] : null;
                   const repMood = rep.tone === 'defiant' || rep.tone === 'scrutiny' ? 'angry' : (rep.tone === 'accept' ? 'happy' : 'main');
@@ -1175,7 +1197,15 @@ export function renderSheet(sheetEl, state, uiState) {
                 'data-chat-id': primary.id,
                 'data-reply-act': 'voucher',
                 disabled: state.cash < 300,
-              }, 'สลิปปลอบใจ (300)')
+              }, 'สลิปปลอบใจ (300)'),
+              h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                'data-act': 'replyJuristicChat',
+                'data-chat-id': primary.id,
+                'data-reply-act': 'investigate',
+                disabled: state.cash < 150,
+              }, 'สืบต้นตอ (150)')
             );
             threadBox.appendChild(cmdRow);
           }

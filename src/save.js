@@ -90,6 +90,8 @@ export function normalizeState(raw) {
     heat: clamp(safeNum(raw.heat, 0), 0, 100),
     pageRisk: clamp(safeNum(raw.pageRisk, 0), 0, 100),
     ratingPenaltyWeeks: Math.max(0, Math.floor(safeNum(raw.ratingPenaltyWeeks, 0))),
+    zoneDramaCooldown: Math.max(0, Math.floor(safeNum(raw.zoneDramaCooldown, 0))),
+    legacyEventCooldown: Math.max(0, Math.floor(safeNum(raw.legacyEventCooldown, 0))),
     dormRules: {
       allowPets: Boolean(raw.dormRules?.allowPets),
       quietHours: Boolean(raw.dormRules?.quietHours),
@@ -232,6 +234,7 @@ export function normalizeState(raw) {
         lastInspectedWeek: Math.max(0, Math.floor(safeNum(r.lastInspectedWeek, 0))),
         wearScore: Math.max(0, safeNum(r.wearScore, 0)),
         legacy: ['blessed', 'haunted'].includes(r.legacy) ? r.legacy : null,
+        hadPriorTenant: Boolean(r.hadPriorTenant),
         blessedEvents: Math.max(0, Math.floor(safeNum(r.blessedEvents, 0))),
         questRentBonus: Math.max(0, Math.round(safeNum(r.questRentBonus, 0))),
       };
@@ -368,12 +371,13 @@ export function normalizeState(raw) {
   out.chats = rawChats.slice(0, 30).map((m) => {
     const kind = String(m?.kind || 'info');
     const validStatuses = ['pending', 'resolved', 'tense'];
-    const defaultStatus = ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis'].includes(kind) ? 'pending' : null;
+    const defaultStatus = ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(kind) ? 'pending' : null;
     const rawReplies = Array.isArray(m?.replies) ? m.replies : [];
     return {
       id: String(m?.id || `msg_${out.seq += 1}`),
       week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
       kind,
+      zoneId: ['B1', 'F1', 'R'].includes(m?.zoneId) ? m.zoneId : null,
       senderName: typeof m?.senderName === 'string' ? m.senderName : '',
       roomId: typeof m?.roomId === 'string' ? m.roomId : null,
       sourceRoomId: typeof m?.sourceRoomId === 'string' ? m.sourceRoomId : null,
@@ -384,9 +388,9 @@ export function normalizeState(raw) {
       actionState: typeof m?.actionState === 'string' ? m.actionState : null,
       threadStatus: validStatuses.includes(m?.threadStatus) ? m.threadStatus : defaultStatus,
       replyTurns: Math.max(0, Math.min(3, Math.floor(safeNum(m?.replyTurns, Math.floor(rawReplies.length / 2))))),
-      replies: rawReplies.slice(-6).map((r) => ({
+      replies: rawReplies.slice(-8).map((r) => ({
         id: String(r?.id || `rep_${out.seq += 1}`),
-        senderRole: r?.senderRole === 'juristic' ? 'juristic' : 'tenant',
+        senderRole: ['juristic', 'witness', 'tenant'].includes(r?.senderRole) ? r.senderRole : 'tenant',
         senderName: typeof r?.senderName === 'string' ? r.senderName : '',
         personId: typeof r?.personId === 'string' ? r.personId : null,
         roomId: typeof r?.roomId === 'string' ? r.roomId : null,

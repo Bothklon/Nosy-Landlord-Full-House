@@ -29,6 +29,7 @@ import {
   resolveBuildingEvent,
   resolveAnnualAward,
   resolveRentDeferChat,
+  replyJuristicChat,
   acceptTenantQuest,
   hostBigEvent,
   getMilestonesStatus,
@@ -64,6 +65,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   let communalBuilt = 0;
   let totalFamilyTrees = 0;
   let familyCycleRuns = 0;
+  let zoneDramaCount = 0;
+  let legacyDramaCount = 0;
+  let chatInvestigateCount = 0;
 
   function hasFamilyCycle(stateObj, famResult) {
     const persons = stateObj.persons || {};
@@ -124,7 +128,7 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         if (res.ok) s = res.state;
       }
 
-      // Reply to pending rent_defer & quest chats
+      // Reply to pending rent_defer, quest, and interactive juristic chats
       for (const chat of s.chats || []) {
         if (chat.kind === 'rent_defer' && chat.actionState === 'pending') {
           const rRes = resolveRentDeferChat(s, chat.id, botRng.chance(0.6) ? 'defer' : 'fine');
@@ -134,6 +138,14 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
         if (chat.kind === 'quest' && chat.actionState === 'pending') {
           const qRes = acceptTenantQuest(s, chat.id);
           if (qRes.ok) s = qRes.state;
+          break;
+        }
+        if (['zone_drama', 'legacy_drama', 'complaint'].includes(chat.kind) && chat.threadStatus !== 'resolved' && (chat.replyTurns || 0) < 3) {
+          const act = (s.cash >= 150 && botRng.chance(0.35))
+            ? 'investigate'
+            : (botRng.chance(0.55) ? 'mediate' : 'warn');
+          const cRes = replyJuristicChat(s, chat.id, act);
+          if (cRes.ok) s = cRes.state;
           break;
         }
       }
@@ -342,6 +354,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
     totalPoliceRaids += s.stats.policeRaids;
     totalPageExposes += s.stats.pageExposes;
     totalShadyReveals += s.stats.shadyReveals;
+    zoneDramaCount += s.stats.zoneDramaCount || 0;
+    legacyDramaCount += s.stats.legacyDramaCount || 0;
+    chatInvestigateCount += s.stats.chatInvestigateCount || 0;
     maxHeatSum += peakHeat;
   }
 
@@ -355,8 +370,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset) {
   console.log(`Life Cycle:      marriages=${totalMarriages} (${(totalMarriages / runs).toFixed(2)}/run) | births=${totalBirths} (${(totalBirths / runs).toFixed(2)}/run)`);
   console.log(`Age 20 / 70:     age20 stay=${totalAge20Stay} / rent_local=${totalAge20Rent} / queued=${totalAge20Queued} / move_out=${totalAge20Out} | passedAway(70)=${totalPassed70}`);
   console.log(`Elevators/Trees: elevatorsBuilt=${elevatorsBuilt} | communalBuilt=${communalBuilt}${weeksPerRun >= 240 ? ` | familyTrees=${totalFamilyTrees} | familyCycles=${familyCycleRuns}` : ''}`);
+  console.log(`v0.2.8 Events:   zoneDramaCount=${zoneDramaCount} | legacyDramaCount=${legacyDramaCount} | chatInvestigateCount=${chatInvestigateCount}`);
 
-  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns };
+  return { nanRuns, softlockRuns, elevatorsBuilt, communalBuilt, totalFamilyTrees, familyCycleRuns, zoneDramaCount, legacyDramaCount, chatInvestigateCount };
 }
 
 const s60 = runSuite('Standard Suite (60 Weeks)', 500, 60, 10000);
