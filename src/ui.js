@@ -952,17 +952,36 @@ export function renderSheet(sheetEl, state, uiState) {
           }
         }
 
+        const statusMetaMap = {
+          pending: { label: 'รอผล', cls: 'status-pending' },
+          resolved: { label: 'เคลียร์แล้ว', cls: 'status-resolved' },
+          tense: { label: 'ตึงต่อ', cls: 'status-tense' },
+        };
+
         for (const th of threads) {
           const primary = th.msgs[0];
           const hasEsc = th.msgs.some((x) => x.escalated);
-          const extraCls = hasEsc
-            ? ' escalated'
-            : (primary.kind === 'gossip'
-              ? ' gossip'
-              : (primary.kind === 'praise' || primary.kind === 'alumni_visit'
-                ? ' praise'
-                : (primary.kind === 'quest' ? ' quest' : '')));
-          const threadBox = h('div', { class: `chat-thread${extraCls}` });
+          const threadStatus = primary.threadStatus || (['complaint', 'gossip', 'move_threat', 'reveal', 'crisis'].includes(primary.kind) ? 'pending' : null);
+          const extraCls = threadStatus === 'resolved'
+            ? ' resolved'
+            : (hasEsc || threadStatus === 'tense'
+              ? ' escalated'
+              : (primary.kind === 'gossip'
+                ? ' gossip'
+                : (primary.kind === 'praise' || primary.kind === 'alumni_visit'
+                  ? ' praise'
+                  : (primary.kind === 'quest' ? ' quest' : ''))));
+          const threadBox = h('div', { class: `chat-thread${extraCls}`, 'data-thread-id': primary.id });
+
+          if (threadStatus && statusMetaMap[threadStatus]) {
+            const stMeta = statusMetaMap[threadStatus];
+            const stBar = h('div', { class: 'chat-thread-bar' });
+            stBar.append(
+              h('span', { class: 'chat-thread-label' }, `เธรดสัปดาห์ที่ ${primary.week}`),
+              h('span', { class: `chat-status-pill ${stMeta.cls}`, 'data-thread-status': threadStatus }, stMeta.label)
+            );
+            threadBox.appendChild(stBar);
+          }
 
           for (const m of th.msgs) {
             const senderInfo = resolveSenderInfo(m);
@@ -983,8 +1002,9 @@ export function renderSheet(sheetEl, state, uiState) {
             row.append(bust, bubble);
             threadBox.appendChild(row);
 
-            // Short neighbor reply bubble for complaint threads pointing at an occupied sourceRoomId
-            if (m.kind === 'complaint' && m.sourceRoomId && state.rooms?.[m.sourceRoomId]?.householdId) {
+            // Short neighbor reply bubble for complaint threads pointing at an occupied sourceRoomId (before interactive replies)
+            const hasInteractiveReplies = Array.isArray(m.replies) && m.replies.length > 0;
+            if (!hasInteractiveReplies && m.kind === 'complaint' && m.sourceRoomId && state.rooms?.[m.sourceRoomId]?.householdId) {
               const srcRoom = state.rooms[m.sourceRoomId];
               const srcHh = state.households?.[srcRoom.householdId];
               const srcHead = srcHh ? state.persons?.[srcHh.memberIds[0]] : null;
@@ -1010,6 +1030,45 @@ export function renderSheet(sheetEl, state, uiState) {
                 }
                 replyRow.append(rBust, rBub);
                 threadBox.appendChild(replyRow);
+              }
+            }
+
+            // v0.2.7.1: Render interactive Juristic <-> Tenant reply loop bubbles
+            if (hasInteractiveReplies) {
+              for (const rep of m.replies) {
+                if (rep.senderRole === 'juristic') {
+                  const jRow = h('div', { class: 'gc-row gc-juristic' });
+                  const jAvatar = h('div', { class: 'gc-juristic-avatar', 'aria-hidden': 'true' });
+                  jAvatar.appendChild(createUiIcon('shield', 20));
+                  const jBub = h('div', { class: 'gc-bubble' });
+                  const jHead = h('div', { class: 'gc-head' });
+                  jHead.append(
+                    h('span', { class: 'gc-sender' }, rep.senderName || 'นิติหอพัก'),
+                    h('span', { class: 'tag tag-juristic' }, 'นิติ')
+                  );
+                  jBub.append(jHead, h('p', { class: 'card-desc' }, rep.text));
+                  jRow.append(jAvatar, jBub);
+                  threadBox.appendChild(jRow);
+                } else {
+                  const repPerson = rep.personId && state.persons?.[rep.personId] ? state.persons[rep.personId] : null;
+                  const repMood = rep.tone === 'defiant' || rep.tone === 'scrutiny' ? 'angry' : (rep.tone === 'accept' ? 'happy' : 'main');
+                  const tRow = h('div', { class: 'gc-row gc-tenant-reply' });
+                  const tBust = h('div', { class: 'bust-frame bust-chat' });
+                  tBust.appendChild(createBustSvg(repPerson?.look || null, repMood, repPerson ? repPerson.age < 15 : false));
+                  const tBub = h('div', { class: 'gc-bubble' });
+                  const tHead = h('div', { class: 'gc-head' });
+                  const tagCls = rep.tone === 'defiant' || rep.tone === 'scrutiny' ? 'tag shady' : 'tag';
+                  tHead.append(
+                    h('span', { class: 'gc-sender' }, rep.senderName || 'ลูกบ้าน'),
+                    h('span', { class: tagCls }, rep.badge || 'ตอบกลับ')
+                  );
+                  tBub.append(tHead, h('p', { class: 'card-desc' }, rep.text));
+                  if (rep.effectNote) {
+                    tBub.appendChild(h('span', { class: 'gc-effect-note' }, rep.effectNote));
+                  }
+                  tRow.append(tBust, tBub);
+                  threadBox.appendChild(tRow);
+                }
               }
             }
 
@@ -1088,15 +1147,46 @@ export function renderSheet(sheetEl, state, uiState) {
             }
           }
 
-          // Quick jump buttons attached to bottom of thread
+          // v0.2.7.1: Primary Juristic reply commands per thread (when not resolved and not dedicated pending action)
+          const isDedicatedPending = (primary.kind === 'rent_defer' || primary.kind === 'quest') && primary.actionState === 'pending';
+          if (!isDedicatedPending && threadStatus !== 'resolved') {
+            const cmdRow = h('div', { class: 'chat-actions chat-juristic-actions' });
+            cmdRow.append(
+              h('button', {
+                type: 'button',
+                class: 'btn-sage',
+                'data-act': 'replyJuristicChat',
+                'data-chat-id': primary.id,
+                'data-reply-act': 'mediate',
+              }, 'ไกล่เกลี่ย'),
+              h('button', {
+                type: 'button',
+                class: 'btn-primary',
+                'data-act': 'replyJuristicChat',
+                'data-chat-id': primary.id,
+                'data-reply-act': 'warn',
+              }, 'ออกใบเตือน'),
+              h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                'data-act': 'replyJuristicChat',
+                'data-chat-id': primary.id,
+                'data-reply-act': 'voucher',
+                disabled: state.cash < 300,
+              }, 'สลิปปลอบใจ (300)')
+            );
+            threadBox.appendChild(cmdRow);
+          }
+
+          // Secondary quick jump buttons attached to bottom of thread
           const firstSource = th.msgs.find((x) => x.sourceRoomId && state.rooms?.[x.sourceRoomId])?.sourceRoomId || null;
           const firstCaller = th.msgs.find((x) => x.roomId && state.rooms?.[x.roomId] && x.roomId !== firstSource)?.roomId || null;
-          if ((primary.kind === 'complaint' || primary.kind === 'gossip') && (firstSource || firstCaller)) {
-            const jumpRow = h('div', { class: 'chat-actions' });
+          if (firstSource || firstCaller) {
+            const jumpRow = h('div', { class: 'chat-actions chat-jump-actions' });
             if (firstSource) {
               jumpRow.appendChild(h('button', {
                 type: 'button',
-                class: 'btn-primary',
+                class: 'btn-ghost',
                 'data-act': 'openRoom',
                 'data-room-id': firstSource,
               }, 'ไปดูห้องต้นเรื่อง'));
@@ -1107,7 +1197,7 @@ export function renderSheet(sheetEl, state, uiState) {
                 class: 'btn-ghost',
                 'data-act': 'openRoom',
                 'data-room-id': firstCaller,
-              }, primary.kind === 'gossip' ? 'ไปดูห้องสายข่าว' : 'ไปดูห้องคนฟ้อง'));
+              }, primary.kind === 'gossip' ? 'ไปดูห้องสายข่าว' : 'ไปดูห้อง'));
             }
             threadBox.appendChild(jumpRow);
           }
@@ -1789,7 +1879,7 @@ export function renderSheet(sheetEl, state, uiState) {
 
     const activeBuildTab = modal.tab === 'communal' ? 'communal' : 'structure';
     titleEl.textContent = activeBuildTab === 'communal'
-      ? 'ส่วนกลางหอพัก (B1 / F1 / R)'
+      ? 'ส่วนกลาง B1/F1/R'
       : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`;
 
     const bTabBar = h('div', { class: 'tab-bar' });
@@ -1821,8 +1911,13 @@ export function renderSheet(sheetEl, state, uiState) {
           'data-act': 'selectCommunalZone',
           'data-zone': z,
         });
-        if (!zs.unlocked) zBtn.appendChild(createUiIcon('lock', 13));
-        zBtn.appendChild(document.createTextNode(`${zoneLabels[z]} (${zs.usedSlots}/${zs.maxSlots})`));
+        const topLine = h('span', { class: 'communal-zone-name' });
+        if (!zs.unlocked) topLine.appendChild(createUiIcon('lock', 13));
+        topLine.appendChild(document.createTextNode(zoneLabels[z]));
+        zBtn.append(
+          topLine,
+          h('span', { class: 'communal-zone-count' }, `${zs.usedSlots}/${zs.maxSlots} ช่อง`)
+        );
         zoneBar.appendChild(zBtn);
       }
       body.appendChild(zoneBar);
@@ -2380,8 +2475,13 @@ export function renderSheet(sheetEl, state, uiState) {
         for (const tree of trees) {
           const tCard = h('div', { class: 'card-item family-tree-card' });
           const tTop = h('div', { class: 'card-top' });
+          const tTitle = h('span', { class: 'card-title family-tree-heading', title: `ตระกูล ${tree.surname}` });
+          tTitle.append(
+            createUiIcon('house', 16),
+            h('span', { class: 'family-tree-title-text' }, `ตระกูล ${tree.surname}`)
+          );
           tTop.append(
-            hIcon('span', { class: 'card-title' }, 'house', `ตระกูล ${tree.surname}`, 16),
+            tTitle,
             h('span', { class: 'tag' }, `${tree.generationCount} รุ่น · ${tree.size} คน`)
           );
           tCard.appendChild(tTop);

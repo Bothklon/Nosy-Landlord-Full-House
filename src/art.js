@@ -37,6 +37,8 @@ import {
   drawEmptyF1Slot,
   drawCommunalBasementB1,
   drawCommunalRooftopR,
+  B1_GROUND_GAP,
+  B1_HEIGHT,
 } from './theme/dorm-scenes.js';
 
 export { applyShadowboxTod };
@@ -67,7 +69,7 @@ export function getWorldBounds(state) {
   const buildingW = DIM.core + maxSlots * DIM.slot;
   const width = buildingW + DIM.padX * 2;
   const hasB1 = (state?.communal?.B1?.length || 0) > 0 || getUnlockStatus(state, 'zone_B1').unlocked;
-  const b1Extra = hasB1 ? 104 : 0;
+  const b1Extra = hasB1 ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.street + 24)) : 0;
   const height = DIM.roof + floorsCount * DIM.floor + DIM.street + 24 + b1Extra;
   return { width, height, buildingW, floorsCount, maxSlots, minX: -48, hasB1 };
 }
@@ -80,7 +82,7 @@ export function getBuildingBakeBox(state) {
   const bX = DIM.padX;
   const bTop = DIM.roofH + 10;
   const buildingH = bounds.floorsCount * DIM.floorH;
-  const b1Extra = bounds.hasB1 ? 104 : 0;
+  const b1Extra = bounds.hasB1 ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.streetH + 24)) : 0;
   return {
     x: bX - 76,
     y: bTop - DIM.roofH - 12,

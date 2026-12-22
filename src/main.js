@@ -31,6 +31,7 @@ import {
   negotiateApplicantDeposit,
   markChatNoticesRead,
   resolveRentDeferChat,
+  replyJuristicChat,
   acceptTenantQuest,
   declineTenantQuest,
   hostBigEvent,
@@ -409,6 +410,19 @@ function handleAction(target) {
     const res = resolveRentDeferChat(state, target.dataset.chatId, target.dataset.rentAct);
     if (!res.ok) return showToast('ตอบกลับข้อความนี้ไปแล้ว');
     commit(res.state, 'ตอบกลับลูกบ้านในแชทนิติแล้ว');
+    return;
+  }
+  if (act === 'replyJuristicChat') {
+    const replyAct = target.dataset.replyAct;
+    const res = replyJuristicChat(state, target.dataset.chatId, replyAct);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอส่งสลิปปลอบใจ (300 บาท)');
+      if (res.error === 'THREAD_ALREADY_RESOLVED') return showToast('เธรดนี้เคลียร์เรียบร้อยแล้ว');
+      return showToast('ตอบกลับเธรดนี้ไม่ได้');
+    }
+    audioSfx.play(replyAct === 'voucher' ? 'coin' : 'click', { force: true });
+    const statusLabel = res.threadStatus === 'resolved' ? 'เคลียร์แล้ว' : 'ตึงต่อ';
+    commit(res.state, `ลูกบ้านตอบกลับ (${res.tenantBubble?.badge || 'ตอบกลับ'} · ${statusLabel})`);
     return;
   }
   if (act === 'openMoveSelect') {

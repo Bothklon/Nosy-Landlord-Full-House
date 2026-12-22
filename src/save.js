@@ -365,20 +365,39 @@ export function normalizeState(raw) {
     ? Array.from(new Set(raw.discoveredChemistries.filter((x) => typeof x === 'string')))
     : [];
   const rawChats = Array.isArray(raw.chats) ? raw.chats : (Array.isArray(raw.chatNotices) ? raw.chatNotices : []);
-  out.chats = rawChats.slice(0, 30).map((m) => ({
-    id: String(m?.id || `msg_${out.seq += 1}`),
-    week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
-    kind: String(m?.kind || 'info'),
-    senderName: typeof m?.senderName === 'string' ? m.senderName : '',
-    roomId: typeof m?.roomId === 'string' ? m.roomId : null,
-    sourceRoomId: typeof m?.sourceRoomId === 'string' ? m.sourceRoomId : null,
-    chemId: typeof m?.chemId === 'string' ? m.chemId : null,
-    text: String(m?.text || ''),
-    read: Boolean(m?.read),
-    escalated: Boolean(m?.escalated),
-    actionState: typeof m?.actionState === 'string' ? m.actionState : null,
-    meta: m?.meta && typeof m.meta === 'object' ? { ...m.meta } : null,
-  }));
+  out.chats = rawChats.slice(0, 30).map((m) => {
+    const kind = String(m?.kind || 'info');
+    const validStatuses = ['pending', 'resolved', 'tense'];
+    const defaultStatus = ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis'].includes(kind) ? 'pending' : null;
+    const rawReplies = Array.isArray(m?.replies) ? m.replies : [];
+    return {
+      id: String(m?.id || `msg_${out.seq += 1}`),
+      week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
+      kind,
+      senderName: typeof m?.senderName === 'string' ? m.senderName : '',
+      roomId: typeof m?.roomId === 'string' ? m.roomId : null,
+      sourceRoomId: typeof m?.sourceRoomId === 'string' ? m.sourceRoomId : null,
+      chemId: typeof m?.chemId === 'string' ? m.chemId : null,
+      text: String(m?.text || ''),
+      read: Boolean(m?.read),
+      escalated: Boolean(m?.escalated),
+      actionState: typeof m?.actionState === 'string' ? m.actionState : null,
+      threadStatus: validStatuses.includes(m?.threadStatus) ? m.threadStatus : defaultStatus,
+      replies: rawReplies.slice(-6).map((r) => ({
+        id: String(r?.id || `rep_${out.seq += 1}`),
+        senderRole: r?.senderRole === 'juristic' ? 'juristic' : 'tenant',
+        senderName: typeof r?.senderName === 'string' ? r.senderName : '',
+        personId: typeof r?.personId === 'string' ? r.personId : null,
+        roomId: typeof r?.roomId === 'string' ? r.roomId : null,
+        text: String(r?.text || ''),
+        week: Math.max(1, Math.floor(safeNum(r?.week, out.week))),
+        badge: typeof r?.badge === 'string' ? r.badge : '',
+        tone: typeof r?.tone === 'string' ? r.tone : 'accept',
+        effectNote: typeof r?.effectNote === 'string' ? r.effectNote : '',
+      })),
+      meta: m?.meta && typeof m.meta === 'object' ? { ...m.meta } : null,
+    };
+  });
   out.chatNotices = out.chats;
   out.milestones = {
     claimed: Array.isArray(raw.milestones?.claimed)

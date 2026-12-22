@@ -8,6 +8,7 @@
  */
 
 import { getUnlockStatus } from './engine.js';
+import { B1_GROUND_GAP } from './theme/dorm-scenes.js';
 import {
   DIM,
   floorTopY,
@@ -60,7 +61,8 @@ export function computeStructureKey(state, tutorialTarget) {
       .map((it) => `${it.id}:${it.startSlot}:${it.slots}:${it.level || 1}`)
       .join(',');
     const unlocked = getUnlockStatus(state, `zone_${z}`).unlocked ? 1 : 0;
-    return `${z}:${unlocked}:${items}`;
+    const gapTag = z === 'B1' ? `:gap${B1_GROUND_GAP}` : '';
+    return `${z}:${unlocked}${gapTag}:${items}`;
   }).join('|');
   const activeIds = Object.values(state.persons || {})
     .filter((p) => p.status === 'active')

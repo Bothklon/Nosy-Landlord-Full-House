@@ -35,6 +35,8 @@ import {
   evaluateMoveRequest,
   executeRoomMove,
   resolveRentDeferChat,
+  replyJuristicChat,
+  CHAT_VOUCHER_COST,
   resolveDepositDrama,
   resolveBuildingEvent,
   resolveAnnualAward,
@@ -140,7 +142,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.7');
+  assert.equal(GAME_VERSION, '0.2.7.1');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -2692,4 +2694,75 @@ test('v0.2.7: Progressive unlocks (room tiers + B1/F1/R), 5-slot cap, demolish r
   const norm = normalizeState(oldSave);
   assert.equal(hasAnyNaN(norm), false);
   assert.deepEqual(norm.communal, { B1: [], R: [] });
+});
+
+test('v0.2.7.1: Interactive Juristic chat reply loop, B1 ground separation key & old save normalization', () => {
+  let s = createInitialState(7788);
+  s.cash = 120000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1);
+  s = r2.state;
+  const a1 = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = a1.state;
+  const a2 = acceptApplicant(s, s.applicants[0].id, r2.roomId);
+  s = a2.state;
+
+  // Inject a complaint thread pointing from r2 to r1 (escalated so mediate yields tense, then voucher resolves)
+  const chatId = 'msg_test_loop_1';
+  s.chats = [{
+    id: chatId,
+    week: s.week,
+    kind: 'complaint',
+    senderName: s.persons[a2.personId].name,
+    roomId: r2.roomId,
+    sourceRoomId: r1.roomId,
+    text: 'ห้องข้าง ๆ เปิดเสียงดังตอนดึก รบกวนนิติช่วยดูให้หน่อย',
+    read: false,
+    escalated: true,
+    actionState: null,
+    threadStatus: 'pending',
+    replies: [],
+    meta: { personId: a2.personId },
+  }];
+  s.chatNotices = s.chats;
+
+  const hrBefore = s.hrRngState;
+  const rngBefore = s.rngState;
+  const rMed = replyJuristicChat(s, chatId, 'mediate');
+  assert.equal(rMed.ok, true);
+  assert.equal(rMed.state.hrRngState, hrBefore, 'Interactive chat reply must NOT consume hrRngState');
+  assert.equal(rMed.state.rngState, rngBefore, 'Interactive chat reply must NOT consume rngState');
+  assert.equal(rMed.threadStatus, 'tense', 'Escalated complaint mediated softly should stay tense');
+  assert.equal(rMed.state.chats[0].replies.length, 2, 'Must append Juristic bubble + Tenant follow-up bubble');
+  assert.equal(rMed.state.chats[0].replies[0].senderRole, 'juristic');
+  assert.equal(rMed.state.chats[0].replies[1].senderRole, 'tenant');
+  assert.equal(hasAnyNaN(rMed.state), false);
+
+  // Follow up with voucher -> deducts 300 cash and resolves thread
+  const cashBefore = rMed.state.cash;
+  const rVou = replyJuristicChat(rMed.state, chatId, 'voucher');
+  assert.equal(rVou.ok, true);
+  assert.equal(rVou.threadStatus, 'resolved');
+  assert.equal(rVou.state.cash, cashBefore - CHAT_VOUCHER_COST);
+  assert.equal(rVou.state.chats[0].replies.length, 4);
+  assert.equal(replyJuristicChat(rVou.state, chatId, 'warn').error, 'THREAD_ALREADY_RESOLVED');
+
+  // B1 ground separation key in computeStructureKey
+  const structKey = computeStructureKey(rVou.state, null);
+  assert.ok(structKey.includes('gap108'), 'computeStructureKey must encode B1 ground separation gap');
+
+  // Old v0.2.7 save without threadStatus/replies normalizes cleanly with zero NaN
+  const oldSaveV027 = {
+    v: 1,
+    gameVersion: '0.2.7',
+    week: 10,
+    cash: 30000,
+    chats: [{ id: 'msg_legacy_1', week: 9, kind: 'complaint', text: 'เสียงดังจากชั้นบน', read: false }],
+  };
+  const norm = normalizeState(oldSaveV027);
+  assert.equal(hasAnyNaN(norm), false);
+  assert.equal(norm.chats[0].threadStatus, 'pending');
+  assert.deepEqual(norm.chats[0].replies, []);
 });

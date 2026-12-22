@@ -1535,25 +1535,68 @@ export function drawEmptyF1Slot(parent, ax, fy, slotW, floorH, slotIdx) {
 }
 
 /**
- * v0.2.7: Underground B1 Communal Zone (5 real slots, rendered cleanly below streetY)
+ * v0.2.7.1: Underground B1 Communal Zone (5 real slots)
+ * Clearly separated from F1 by sidewalk (40px) + asphalt road (52px) + earth-cut strata (16px) = 108px gap.
  * Supports multi-slot zones (parking = 3 slots, storage = 1 slot, waste = 1 slot).
  */
+export const B1_GROUND_GAP = 108;
+export const B1_HEIGHT = 92;
+
 export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, buildingW, b1Items, slotLeftX, DIM) {
-  const b1Y = streetY + 14;
-  const b1H = 88;
-  const gBack = el('g', { class: 'layer-b1-back', 'data-communal-zone': 'B1' });
+  const b1Y = streetY + B1_GROUND_GAP;
+  const b1H = B1_HEIGHT;
+  const gBack = el('g', {
+    class: 'layer-b1-back',
+    'data-communal-zone': 'B1',
+    'data-street-y': String(streetY),
+    'data-b1-y': String(b1Y),
+  });
   const gFront = el('g', { class: 'layer-b1-front' });
+
+  // Ground-cut strata divider between road bottom (streetY + 92) and B1 ceiling (streetY + 108)
+  const cutY = streetY + 92;
+  const cutH = Math.max(12, B1_GROUND_GAP - 92);
+  gBack.appendChild(el('rect', {
+    class: 'b1-ground-curb',
+    x: bX - 30,
+    y: cutY,
+    width: buildingW + 60,
+    height: 4,
+    fill: '#60738A',
+  }));
+  gBack.appendChild(el('rect', {
+    class: 'b1-earth-cut',
+    x: bX - 30,
+    y: cutY + 4,
+    width: buildingW + 60,
+    height: cutH - 4,
+    fill: '#3B2F27',
+  }));
+  // Subtle papercut strata diagonal ticks & soil highlight along the earth cut
+  let strataD = '';
+  for (let sx = bX - 18; sx < bX + buildingW + 20; sx += 26) {
+    strataD += `M${sx} ${cutY + cutH - 1}l8 -${Math.max(6, cutH - 6)}`;
+  }
+  gBack.appendChild(l(strataD, '#57463A', 1.4));
+  gBack.appendChild(el('rect', {
+    x: bX - 8,
+    y: b1Y - 3,
+    width: buildingW + 16,
+    height: 4,
+    rx: 1.5,
+    fill: '#475D7A',
+  }));
 
   // Outer concrete/navy basement shell
   gBack.appendChild(paperShape(RR(bX, b1Y, buildingW, b1H, 4), '#1B2B42', { shadow: 3, rim: true, rimColor: '#3A5373' }));
   // Left B1 access ramp / stairwell core
   gBack.appendChild(paperShape(RR(bX + 4, b1Y + 4, DIM.core - 8, b1H - 8, 2), '#263952', { shadow: 1 }));
-  gBack.appendChild(l(`M${bX + 12} ${b1Y + 20}L${bX + DIM.core - 12} ${b1Y + 68}`, '#6D85A1', 3));
-  gBack.appendChild(thaiLabel(bX + DIM.core / 2, b1Y + 46, 'ทางลง', { size: 11, fill: '#D7E3F0', weight: 700 }));
+  gBack.appendChild(l(`M${bX + 12} ${b1Y + 20}L${bX + DIM.core - 12} ${b1Y + 70}`, '#6D85A1', 3));
+  gBack.appendChild(thaiLabel(bX + DIM.core / 2, b1Y + 48, 'ทางลง', { size: 11, fill: '#D7E3F0', weight: 700 }));
 
-  // B1 Left Pillar Badge
-  gFront.appendChild(paperShape(RR(bX - 18, b1Y + 6, 26, 18, 4), P.tealDark, { shadow: 2, rim: true, rimColor: P.mustard }));
-  gFront.appendChild(thaiLabel(bX - 5, b1Y + 19, 'B1', { size: 11, fill: P.paperWhite, weight: 800 }));
+  // B1 Left Pillar Badge (clear of elevator shaft & F1 edge)
+  gFront.appendChild(paperShape(RR(bX - 24, b1Y + 10, 28, 20, 4), P.tealDark, { shadow: 2, rim: true, rimColor: P.mustard }));
+  gFront.appendChild(thaiLabel(bX - 10, b1Y + 24, 'B1', { size: 12, fill: P.paperWhite, weight: 800 }));
 
   const occupied = new Set();
   for (const item of b1Items || []) {
