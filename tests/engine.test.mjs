@@ -39,6 +39,7 @@ import {
   getMarketTrendInfo,
   getF1AmenityTier,
   computeDormIdentity,
+  pickContextualThaiName,
   evictHousehold,
   getMilestonesStatus,
   claimMilestone,
@@ -132,7 +133,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.2.5');
+  assert.equal(GAME_VERSION, '0.2.5.1');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -2342,7 +2343,7 @@ test('v0.2.5: UX/UI Overhaul structural contracts (dual-pill time, 2-card HUD, s
   // Top-left dual-pill time controls + Auto-Pause "พัก"
   assert.ok(uiSrc.includes('hud-time-pill'), 'HUD must include top-left dual-pill time controls');
   assert.ok(uiSrc.includes("data-act': 'togglePause'") || uiSrc.includes("'data-act': 'togglePause'"), 'HUD must include togglePause action');
-  assert.ok(uiSrc.includes("isAutoPaused ? 'พัก'"), 'HUD time button must show พัก when Auto-Paused');
+  assert.ok(uiSrc.includes("playBtn.textContent = 'พัก'"), 'HUD time button must show พัก when Auto-Paused');
   assert.ok(mainSrc.includes("act === 'togglePause'"), 'main.js must handle togglePause');
 
   // 2-card HUD (เงินหอ + โดนเพ่งเล็ง) & Unified Scrutiny modal
@@ -2361,4 +2362,53 @@ test('v0.2.5: UX/UI Overhaul structural contracts (dual-pill time, 2-card HUD, s
   assert.ok(cssSrc.includes('.card-top .tag') && cssSrc.includes('white-space: nowrap') && cssSrc.includes('flex-shrink: 0'), 'Card badges must not wrap mid-word');
   assert.ok(cssSrc.includes('#app.is-modal-open #zoom'), 'Floating zoom controls must hide when modal is open');
   assert.ok(mainSrc.includes("appEl.classList.toggle('is-modal-open'"), 'main.js must toggle is-modal-open class');
+});
+
+test('v0.2.5.1: Zero-Emoji Discipline, Title Screen, Group-Chat Juristic Feed & Thai Name Pools', () => {
+  const emojiRe = /[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u23E9-\u23FA\u25B6\u2605]/u;
+  const filesToScan = [
+    'index.html',
+    'src/ui.js',
+    'src/ui-icons.js',
+    'src/engine.js',
+    'src/theme/dorm-scenes.js',
+    'data/whatsNew.json',
+  ];
+  for (const rel of filesToScan) {
+    const content = readFileSync(resolve(rootDir, rel), 'utf8');
+    const match = content.match(emojiRe);
+    assert.equal(match, null, `Zero-Emoji Violation in ${rel}: found "${match?.[0]}"`);
+  }
+
+  // Title screen & SVG icon kit & group-chat contracts
+  const uiSrc = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  const mainSrc = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
+  const htmlSrc = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
+  assert.ok(htmlSrc.includes('id="title-screen"'), 'index.html must include #title-screen');
+  assert.ok(uiSrc.includes('export function renderTitleScreen'), 'ui.js must export renderTitleScreen');
+  assert.ok(uiSrc.includes("createUiIcon('building'"), 'Title screen must use SVG papercraft icon');
+  assert.ok(mainSrc.includes("act === 'continueGame'") && mainSrc.includes("act === 'returnToTitle'"), 'main.js must support continueGame & returnToTitle');
+  assert.ok(mainSrc.includes("appEl.classList.remove('is-modal-open'"), 'main.js must clear is-modal-open when leaving title/returning to title');
+  assert.ok(uiSrc.includes('chat-thread') && uiSrc.includes('bust-chat') && uiSrc.includes("activeChatTab === 'records'"), 'Juristic chat must use group-chat threads with bust() and records sub-tab');
+
+  // Thai name pools: tone separation, deduplication against active + alumni, and surname inheritance
+  const pools = data.catalog.NAMES.pools;
+  assert.ok(pools?.everyday?.first?.length >= 20 && pools?.funny?.first?.length >= 8 && pools?.mystic_vip?.first?.length >= 8);
+  const s = createInitialState(2510);
+  const pickEveryday = pickContextualThaiName(s, 0.1, 0.2, { forcedTone: 'everyday' });
+  const pickVip = pickContextualThaiName(s, 0.1, 0.2, { forcedTone: 'mystic_vip' });
+  assert.ok(pools.everyday.last.includes(pickEveryday.last), 'Everyday pool must pair with everyday surname');
+  assert.ok(pools.mystic_vip.last.includes(pickVip.last), 'VIP pool must pair with mystic_vip surname');
+
+  // Deduplication against existing residents & alumni
+  s.persons.p_dup = { id: 'p_dup', name: pickEveryday.name, status: 'active' };
+  s.alumni.push({ personId: 'p_old', name: pickVip.name });
+  const pickEveryday2 = pickContextualThaiName(s, 0.1, 0.2, { forcedTone: 'everyday' });
+  const pickVip2 = pickContextualThaiName(s, 0.1, 0.2, { forcedTone: 'mystic_vip' });
+  assert.notEqual(pickEveryday2.name, pickEveryday.name, 'Must not duplicate an active resident name');
+  assert.notEqual(pickVip2.name, pickVip.name, 'Must not duplicate an alumni name');
+
+  // Surname inheritance for children
+  const childPick = pickContextualThaiName(s, 0.3, 0.4, { forcedTone: 'everyday', inheritSurname: 'วงศ์ไพศาล' });
+  assert.ok(childPick.name.endsWith(' วงศ์ไพศาล'), 'Child name must inherit parent surname');
 });

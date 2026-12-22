@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.2.5';
+export const GAME_VERSION = '0.2.5.1';
 export const SAVE_VERSION = 1;
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
@@ -16,9 +16,9 @@ export const ROOM_UPGRADE_KEYS = Object.freeze(['thick_wall', 'seal_door', 'soun
 
 /** 3-Season Calendar (1 in-game year = 48 weeks = 12 months, 16 weeks per season) */
 export const SEASONS = Object.freeze({
-  summer: { id: 'summer', name: 'หน้าร้อน', icon: '☀', desc: 'ห้องไม่มีแอร์/พัดลมอารมณ์ตกไว · ค่าไฟส่วนกลางเพิ่ม +12% · สงกรานต์' },
-  rainy: { id: 'rainy', name: 'หน้าฝน', icon: '🌧', desc: 'ชั้นบนสุดเสี่ยงฝ้ารั่วซึม/อับชื้น · โซนซักอบ F1 โบนัส +30%' },
-  cool: { id: 'cool', name: 'หน้าหนาว', icon: '❄', desc: 'อารมณ์ดีขึ้น · จีบ/แต่งงานไว +35% · เคานต์ดาวน์ & วาเลนไทน์' },
+  summer: { id: 'summer', name: 'หน้าร้อน', icon: 'summer', desc: 'ห้องไม่มีแอร์/พัดลมอารมณ์ตกไว · ค่าไฟส่วนกลางเพิ่ม +12% · สงกรานต์' },
+  rainy: { id: 'rainy', name: 'หน้าฝน', icon: 'rainy', desc: 'ชั้นบนสุดเสี่ยงฝ้ารั่วซึม/อับชื้น · โซนซักอบ F1 โบนัส +30%' },
+  cool: { id: 'cool', name: 'หน้าหนาว', icon: 'cool', desc: 'อารมณ์ดีขึ้น · จีบ/แต่งงานไว +35% · เคานต์ดาวน์ & วาเลนไทน์' },
 });
 
 export function getSeasonInfo(week = 1) {
@@ -202,7 +202,7 @@ export function computeDormIdentity(state) {
     return {
       id: 'shady_legend',
       name: 'หอสีเทาในตำนาน',
-      icon: '🕶',
+      icon: 'shades',
       desc: 'ชื่อเสียงเลื่องลือในวงการสายดึก ดึงดูดผู้สมัครเงินหนาและสายเทาเข้าหอมากขึ้น',
     };
   }
@@ -210,7 +210,7 @@ export function computeDormIdentity(state) {
     return {
       id: 'mystic_hub',
       name: 'หอสายมูประจำซอย',
-      icon: '🧿',
+      icon: 'amulet',
       desc: 'ยันต์แน่นทุกชั้น ดึงดูดลูกบ้านสายมูและช่วยกันดราม่าเพจแฉได้ดีกว่าปกติ',
     };
   }
@@ -218,7 +218,7 @@ export function computeDormIdentity(state) {
     return {
       id: 'warm_family',
       name: 'หอครอบครัวอบอุ่น',
-      icon: '🏡',
+      icon: 'house',
       desc: 'บรรยากาศเป็นกันเอง ดึงดูดผู้สมัครรักสงบ/โรแมนติก และลูกบ้านอารมณ์ดีขึ้น',
     };
   }
@@ -226,14 +226,14 @@ export function computeDormIdentity(state) {
     return {
       id: 'premium_soi',
       name: 'หอพรีเมียมปากซอย',
-      icon: '✨',
+      icon: 'sparkle',
       desc: 'ระบบความปลอดภัยและส่วนกลางจัดเต็ม ดึงดูดผู้สมัครรายได้ดีและจ่ายค่าเช่าตรงเวลา',
     };
   }
   return {
     id: 'new_dorm',
     name: 'หอพักน้องใหม่ซอย 9',
-    icon: '🏠',
+    icon: 'building',
     desc: 'กำลังสร้างชื่อในซอย 9 พัฒนาตึกและสไตล์การบริหารเพื่อปลดล็อกฉายาเฉพาะตัว',
   };
 }
@@ -1093,23 +1093,89 @@ function pickFirstImpression(traits, secretTrait) {
   return map.default || 'แต่งตัวเรียบร้อย ยืนรอคุยรายละเอียดสัญญาอย่างใจเย็น';
 }
 
+function collectUsedFullNames(state) {
+  const used = new Set();
+  for (const p of Object.values(state?.persons || {})) {
+    if (p?.name) used.add(p.name.trim());
+  }
+  for (const al of state?.alumni || []) {
+    if (al?.name) used.add(al.name.trim());
+  }
+  for (const app of state?.applicants || []) {
+    if (app?.name) used.add(app.name.trim());
+  }
+  return used;
+}
+
+export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null, inheritSurname = null } = {}) {
+  const names = activeData.catalog.NAMES || { first: ['ต้น'], last: ['สุขใจ'] };
+  const pools = names.pools || null;
+  const used = collectUsedFullNames(state);
+
+  let poolKey = forcedTone;
+  if (!poolKey && pools) {
+    const roll = Math.abs(Number(seedA) || 0) % 1;
+    const wEvery = safeNum(pools.everyday?.weight, 0.74);
+    const wFunny = safeNum(pools.funny?.weight, 0.12);
+    if (roll < wEvery) poolKey = 'everyday';
+    else if (roll < wEvery + wFunny) poolKey = 'funny';
+    else poolKey = 'mystic_vip';
+  }
+  const activePool = (pools && poolKey && pools[poolKey]) ? pools[poolKey] : null;
+  const firstList = (activePool?.first?.length ? activePool.first : names.first) || ['ต้น'];
+  const lastList = (activePool?.last?.length ? activePool.last : names.last) || ['สุขใจ'];
+
+  const fStart = Math.floor(Math.abs(Number(seedA) || 0) * firstList.length) % firstList.length;
+  const lStart = Math.floor(Math.abs(Number(seedB) || 0) * lastList.length) % lastList.length;
+
+  if (inheritSurname) {
+    const cleanSur = String(inheritSurname).trim();
+    for (let i = 0; i < firstList.length; i += 1) {
+      const f = firstList[(fStart + i) % firstList.length];
+      const candidate = `${f} ${cleanSur}`;
+      if (!used.has(candidate)) {
+        return { name: candidate, tone: poolKey || 'everyday', first: f, last: cleanSur };
+      }
+    }
+    return { name: `${firstList[fStart]} ${cleanSur}`, tone: poolKey || 'everyday', first: firstList[fStart], last: cleanSur };
+  }
+
+  const maxTries = Math.min(firstList.length * lastList.length, 48);
+  for (let t = 0; t < maxTries; t += 1) {
+    const f = firstList[(fStart + t) % firstList.length];
+    const l = lastList[(lStart + Math.floor(t / 2)) % lastList.length];
+    const candidate = `${f} ${l}`;
+    if (!used.has(candidate)) {
+      return { name: candidate, tone: poolKey || 'everyday', first: f, last: l };
+    }
+  }
+  return {
+    name: `${firstList[fStart]} ${lastList[lStart]}`,
+    tone: poolKey || 'everyday',
+    first: firstList[fStart],
+    last: lastList[lStart],
+  };
+}
+
 function generateApplicant(state, hrRng, opts = {}) {
-  const names = activeData.catalog.NAMES;
-  const first = hrRng.pick(names.first) || 'ต้น';
-  const last = hrRng.pick(names.last) || 'สุขใจ';
+  // Consume exactly 2 hrRng steps (same cadence as v0.2.4/v0.2.5 so sim remains deterministic)
+  const nameSeedA = hrRng.next();
+  const nameSeedB = hrRng.next();
+  const basePick = pickContextualThaiName(state, nameSeedA, nameSeedB);
   const allNormal = activeData.traits.traits || [];
   const habits = allNormal.filter((t) => t.layer === 'roomHabit');
   const socials = allNormal.filter((t) => t.layer === 'socialTrait');
   const rules = state.dormRules || {};
   const identity = computeDormIdentity(state);
 
-  // Rare VIP Applicant (~7% chance unless forced)
+  // Rare VIP Applicant (~7% chance unless forced) — always matches mystic_vip tone pool
   if (!opts.referredBy && (opts.forceVip || hrRng.chance(0.07))) {
     const vip = hrRng.pick(VIP_PROFILES);
     if (vip) {
+      const vipPick = pickContextualThaiName(state, nameSeedA, nameSeedB, { forcedTone: 'mystic_vip' });
       return {
         id: nextId(state, 'app'),
-        name: `${first} ${last}`,
+        name: vipPick.name,
         age: hrRng.int(24, 38),
         jobId: vip.jobId,
         shift: vip.shift,
@@ -1134,6 +1200,8 @@ function generateApplicant(state, hrRng, opts = {}) {
       };
     }
   }
+  const first = basePick.first;
+  const last = basePick.last;
 
   // Word-of-Mouth referral (20% chance when there is a happy resident mood >= 75)
   const happyResidents = Object.values(state.persons || {}).filter((p) => p && p.status === 'active' && p.mood >= 75);
@@ -1980,13 +2048,19 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
 
     if (hrRng.chance(0.055)) {
       const childId = nextId(state, 'p');
-      const first = hrRng.pick(activeData.catalog.NAMES.first) || 'ต้นกล้า';
-      const surname = (head.name.split(' ')[1]) || 'สุขใจ';
+      const childSeed = hrRng.next();
+      const headSur = (head.name || '').trim().split(/\s+/)[1] || 'สุขใจ';
+      const partnerSur = (partner.name || '').trim().split(/\s+/)[1] || headSur;
+      const inheritedSurname = (headSur !== partnerSur && childSeed > 0.65) ? partnerSur : headSur;
+      const childNamePick = pickContextualThaiName(state, childSeed, childSeed, {
+        forcedTone: 'everyday',
+        inheritSurname: inheritedSurname,
+      });
       const { traits, secretTrait } = inheritTraits(head, partner, activeData.traits, hrRng);
       const look = inheritLook(head, partner, hrRng);
       state.persons[childId] = {
         id: childId,
-        name: `${first} ${surname}`,
+        name: childNamePick.name,
         age: 0,
         ageWeeks: 0,
         birthWeek: state.week,
@@ -2016,7 +2090,7 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
         room.legacy = 'blessed';
         pushLog(state, `ห้อง ${formatRoomTag(room)} กลายเป็น "ห้องมงคล" (ค่าเช่า +8%)!`, 'life');
       }
-      const msg = `ยินดีด้วย! ห้องชั้น ${room.floor} มีสมาชิกใหม่ชื่อ น้อง${first}`;
+      const msg = `ยินดีด้วย! ห้องชั้น ${room.floor} มีสมาชิกใหม่ชื่อ น้อง${childNamePick.first}`;
       pushLog(state, msg, 'life');
       if (Array.isArray(lifeNotices)) lifeNotices.push({ kind: 'birth', text: msg });
 
@@ -3736,7 +3810,7 @@ export function tickWeek(state) {
     let award = {
       year: awardYear,
       id: 'people_choice',
-      icon: '⭐',
+      icon: 'star',
       title: 'หอขวัญใจชาวซอย',
       summary: `บริหารหอครบปีที่ ${awardYear} มีห้องเช่า ${occCount} ห้อง บรรยากาศน่าอยู่จนคนทั้งซอยพูดถึง`,
       bonus: 2000,
@@ -3745,7 +3819,7 @@ export function tickWeek(state) {
       award = {
         year: awardYear,
         id: 'notorious_dorm',
-        icon: '🔥',
+        icon: 'flame',
         title: 'หอสุดฉาวประจำปี',
         summary: `ปีที่ ${awardYear} เรื่องเดือดแน่นทั้งซอย แต่ยังยืนหยัดเปิดตึกต่อได้อย่างเหนือชั้น`,
         bonus: 1800,
@@ -3754,7 +3828,7 @@ export function tickWeek(state) {
       award = {
         year: awardYear,
         id: 'cupid_dorm',
-        icon: '🏆',
+        icon: 'trophy',
         title: 'หอกามเทพดีเด่น',
         summary: `ปีที่ ${awardYear} สร้างคู่รักและครอบครัวใหม่ในตึกอย่างอบอุ่น`,
         bonus: 2500,
@@ -3763,7 +3837,7 @@ export function tickWeek(state) {
       award = {
         year: awardYear,
         id: 'safe_dorm',
-        icon: '🛡',
+        icon: 'shield',
         title: 'หอปลอดภัยไร้โจร',
         summary: `ปีที่ ${awardYear} รักษาความปลอดภัยและชื่อเสียงหอพักได้ยอดเยี่ยมไร้ที่ติ`,
         bonus: 2400,
@@ -3777,7 +3851,7 @@ export function tickWeek(state) {
         type: 'annual_award',
         title: `ประกาศรางวัลหอพักประจำปีที่ ${awardYear}`,
         award,
-        text: `${award.icon} ${award.title} — ${award.summary} (รับเงินรางวัล +${award.bonus.toLocaleString()} บาท และเก็บถ้วยเข้าหน้าทะเบียนหอแล้ว)`,
+        text: `${award.title}: ${award.summary} (รับเงินรางวัล +${award.bonus.toLocaleString()} บาท และเก็บถ้วยเข้าหน้าทะเบียนหอแล้ว)`,
         choices: [{ label: 'รับถ้วยรางวัลและเงินโบนัส' }],
       };
     }

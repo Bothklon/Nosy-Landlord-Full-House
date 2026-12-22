@@ -1313,7 +1313,7 @@ export function drawF1AmenityOverlayL5(parent, amenityId, ax, fy, slotW, floorH,
     g.appendChild(thaiLabel(cx + 34, cy + 23, lv >= 3 ? 'คาเฟ่' : 'สั่งเลย', { size: 12, fill: P.coralDark, weight: 800 }));
     g.appendChild(paperShape(`M${cx + 8} ${cy - 8}h9l-1.5 8h-6z`, P.paperWhite, { shadow: 1 }));
     g.appendChild(el('rect', { x: cx + 8.5, y: cy - 5, width: 8, height: 2.5, fill: P.coral }));
-    const signText = lv === 3 ? 'คาเฟ่ 24 ชม. ★3' : (lv === 2 ? 'มินิมาร์ท Lv.2' : '24 ชม. · บะหมี่');
+    const signText = lv === 3 ? 'คาเฟ่ 24 ชม. Lv.3' : (lv === 2 ? 'มินิมาร์ท Lv.2' : '24 ชม. · บะหมี่');
     g.appendChild(paperSign(14, 4, 120, 19, signText, {
       frameFill: lv >= 3 ? P.navyDeep : P.coralDark,
       innerFill: P.creamCore,
@@ -1324,7 +1324,7 @@ export function drawF1AmenityOverlayL5(parent, amenityId, ax, fy, slotW, floorH,
     g.appendChild(paperShape(`M112 ${h - 24}h26l-3 18h-20z`, P.woodLight, { shadow: 2, thickness: 1.4, thickColor: P.woodDark }));
     g.appendChild(paperShape(`M115 ${h - 24}q5-7 10-3 6-4 10 3z`, P.peach, { shadow: 1 }));
     g.appendChild(paperShape(RR(14, h - 10, 92, 6, 2), lv >= 3 ? P.navyDeep : P.tealDark, { shadow: 2, rim: true, rimColor: lv >= 3 ? P.mustard : P.rimFrame }));
-    const signText = lv === 3 ? 'ศูนย์ซักอบ ★3' : (lv === 2 ? 'ซักอบด่วน Lv.2' : 'ซักอบ 24 ชม.');
+    const signText = lv === 3 ? 'ศูนย์ซักอบ Lv.3' : (lv === 2 ? 'ซักอบด่วน Lv.2' : 'ซักอบ 24 ชม.');
     g.appendChild(paperSign(14, 4, 120, 19, signText, {
       frameFill: lv >= 3 ? P.navyDeep : P.tealDark,
       innerFill: P.paperWhite,
@@ -1338,7 +1338,7 @@ export function drawF1AmenityOverlayL5(parent, amenityId, ax, fy, slotW, floorH,
     g.appendChild(paperShape(RR(cx - 2, cy, 88, 7, 2), P.woodLight, { shadow: 2, thickness: 1.5, thickColor: P.woodDark }));
     g.appendChild(paperShape(RR(cx + 19, cy + 11, 46, 15, 2), P.creamCore, { shadow: 1 }));
     g.appendChild(thaiLabel(cx + 42, cy + 23, lv >= 2 ? 'ล็อกเกอร์' : 'พัสดุ', { size: 12, fill: P.coralDark, weight: 800 }));
-    const signText = lv === 3 ? 'นิติอัจฉริยะ ★3' : (lv === 2 ? 'นิติ·ล็อกเกอร์' : 'รับฝากพัสดุ');
+    const signText = lv === 3 ? 'นิติอัจฉริยะ Lv.3' : (lv === 2 ? 'นิติ·ล็อกเกอร์' : 'รับฝากพัสดุ');
     g.appendChild(paperSign(14, 4, 120, 19, signText, {
       frameFill: P.navyDeep,
       innerFill: P.creamCore,

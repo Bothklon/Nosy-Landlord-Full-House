@@ -79,6 +79,7 @@ import {
   renderStageBubbles,
   spawnFloatBadge,
   renderTutorialCard,
+  renderTitleScreen,
   renderSheet,
 } from './ui.js';
 
@@ -92,6 +93,7 @@ const dockEl = document.getElementById('dock');
 const toastEl = document.getElementById('toast');
 const sheetEl = document.getElementById('sheet');
 const tutorialCardEl = document.getElementById('tutorial-card');
+const titleScreenEl = document.getElementById('title-screen');
 const noticeBarEl = document.getElementById('notice-bar');
 const appEl = document.getElementById('app');
 
@@ -123,6 +125,9 @@ if (typeof window !== 'undefined') {
 }
 
 const uiState = {
+  showTitle: true,
+  hasSavedGame: false,
+  soundMuted: false,
   modal: null,
   monthlyReport: null,
   lifeNotice: null,
@@ -207,7 +212,7 @@ function getTutorialTargetKey() {
 }
 
 function syncPauseFlags() {
-  timeCtrl.setPauseFlag('modalOpen', Boolean(uiState.modal || uiState.lifeNotice));
+  timeCtrl.setPauseFlag('modalOpen', Boolean(uiState.showTitle || uiState.modal || uiState.lifeNotice));
   timeCtrl.setPauseFlag('eventPending', Boolean(state?.pendingEvent));
   timeCtrl.setPauseFlag('monthlyReportOpen', Boolean(uiState.monthlyReport));
   timeCtrl.setPauseFlag('tutorialOpen', Boolean(uiState.tutorialStep && uiState.tutorialStep !== 'start_time'));
@@ -221,9 +226,11 @@ function renderAll(forceWorld = false) {
   const snap = timeCtrl.getSnapshot();
   stageEl.dataset.tod = snap.timeOfDay;
   stageEl.classList.toggle('is-paused', !timeCtrl.isRunning());
+  appEl.classList.toggle('is-title-open', Boolean(uiState.showTitle));
   renderHud(hudEl, state, snap, uiState);
   renderDock(dockEl, state, snap, uiState);
-  renderStageBubbles(bubblesEl, uiState.activeBubble);
+  renderStageBubbles(bubblesEl, uiState.showTitle ? null : uiState.activeBubble);
+  renderTitleScreen(titleScreenEl, state, uiState);
   renderTutorialCard(tutorialCardEl, uiState);
   renderSheet(sheetEl, state, uiState);
   appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
@@ -259,6 +266,55 @@ function handleAction(target) {
   const act = target.dataset.act;
   if (!act || !state) return;
 
+  if (act === 'continueGame') {
+    uiState.showTitle = false;
+    uiState.modal = null;
+    uiState.hasSavedGame = true;
+    appEl.classList.remove('is-modal-open', 'is-title-open');
+    renderAll();
+    fitCamera(cameraMode);
+    return;
+  }
+  if (act === 'newGameFromTitle') {
+    clearLocal();
+    uiState.showTitle = false;
+    uiState.hasSavedGame = true;
+    uiState.modal = null;
+    uiState.monthlyReport = null;
+    uiState.activeBubble = null;
+    uiState.tutorialStep = 'build_stairs';
+    state = createInitialState(Date.now());
+    saveLocal(state);
+    actorMotion.reset();
+    appEl.classList.remove('is-modal-open', 'is-title-open');
+    fitCamera('play');
+    renderAll(true);
+    showToast('เปิดหอใหม่เรียบร้อย เริ่มสร้างบันไดชั้น 2 ได้เลย');
+    return;
+  }
+  if (act === 'openSettingsFromTitle') {
+    uiState.modal = { kind: 'settings', fromTitle: true };
+    renderAll();
+    return;
+  }
+  if (act === 'returnToTitle') {
+    uiState.modal = null;
+    uiState.hasSavedGame = true;
+    uiState.showTitle = true;
+    if (sheetEl.open) sheetEl.close();
+    appEl.classList.remove('is-modal-open');
+    renderAll();
+    return;
+  }
+  if (act === 'toggleSound') {
+    uiState.soundMuted = !uiState.soundMuted;
+    const meta = loadMeta();
+    meta.soundMuted = uiState.soundMuted;
+    saveMeta(meta);
+    showToast(uiState.soundMuted ? 'ปิดเสียงเอฟเฟกต์แล้ว' : 'เปิดเสียงเอฟเฟกต์แล้ว');
+    renderAll();
+    return;
+  }
   if (act === 'closeModal') {
     uiState.modal = null;
     renderAll();
@@ -306,7 +362,7 @@ function handleAction(target) {
       state = res.state;
       saveLocal(state);
     }
-    uiState.modal = { kind: 'chat' };
+    uiState.modal = { kind: 'chat', tab: target.dataset.tab || 'feed' };
     renderAll();
     return;
   }
@@ -888,9 +944,11 @@ async function boot() {
   const saved = loadLocal();
   if (saved) {
     state = saved;
+    uiState.hasSavedGame = true;
   } else {
     state = createInitialState(Date.now());
     saveLocal(state);
+    uiState.hasSavedGame = false;
   }
 
   let seenTutorial = false;
@@ -900,8 +958,9 @@ async function boot() {
   }
 
   const meta = loadMeta();
+  uiState.soundMuted = Boolean(meta.soundMuted);
   if (meta.lastSeenVersion && meta.lastSeenVersion !== GAME_VERSION) {
-    uiState.modal = { kind: 'whatsNew' };
+    uiState.showTitle = true;
   }
   meta.lastSeenVersion = GAME_VERSION;
   saveMeta(meta);

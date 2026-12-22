@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#14233C">
-  <meta name="app-version" content="0.2.5">
-  <title>หอนี้มีเรื่อง: Full House v0.2.5 — Nosy Landlord</title>
+  <meta name="app-version" content="0.2.5.1">
+  <title>หอนี้มีเรื่อง: Full House v0.2.5.1 — Nosy Landlord</title>
   <link rel="stylesheet" href="./src/core/paper-base.css">
   <link rel="stylesheet" href="./src/paper.css">
   <script>
@@ -32,12 +32,13 @@
       <div id="stage-bubbles" aria-live="polite"></div>
       <div id="stage-floats" aria-hidden="true"></div>
       <div id="zoom" aria-label="ควบคุมการซูม">
-        <button type="button" data-act="zoomOut" aria-label="ซูมออก">−</button>
-        <button type="button" data-act="zoomReset" aria-label="สลับมุมมองปกติและเห็นทั้งตึก">⌂</button>
-        <button type="button" data-act="zoomIn" aria-label="ซูมเข้า">+</button>
+        <button type="button" data-act="zoomOut" aria-label="ซูมออก"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="5" y="10.8" width="14" height="2.4" rx="1.2" fill="currentColor"/></svg></button>
+        <button type="button" data-act="zoomReset" aria-label="สลับมุมมองปกติและเห็นทั้งตึก"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><polygon points="12,4 20.5,11 18.5,11 18.5,19.5 5.5,19.5 5.5,11 3.5,11" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><rect x="10.2" y="13.5" width="3.6" height="6" fill="currentColor"/></svg></button>
+        <button type="button" data-act="zoomIn" aria-label="ซูมเข้า"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="5" y="10.8" width="14" height="2.4" rx="1.2" fill="currentColor"/><rect x="10.8" y="5" width="2.4" height="14" rx="1.2" fill="currentColor"/></svg></button>
       </div>
     </main>
     <nav id="dock" aria-label="เมนูควบคุมหลัก"></nav>
+    <div id="title-screen" class="title-overlay" hidden></div>
     <div id="toast" role="status" aria-live="polite"></div>
   </div>
   <div id="tutorial-card" class="tutorial-guide-card" hidden></div>
