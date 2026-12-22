@@ -32,6 +32,7 @@ export const AVATAR_SKIN_PALETTES = Object.freeze([
 ]);
 
 const DEFAULT_LOOK = Object.freeze({
+  gender: 'm',
   skin: 0,
   head: 'oval',
   hair: 'short',
@@ -160,9 +161,9 @@ function appendHandProp(parent, propId) {
   parent.appendChild(g);
 }
 
-function appendFace(parent, mood, skinShade, tell = null) {
+function appendFace(parent, mood, skinShade, tell = null, gender = null) {
   const g = el('g', { class: `avatar-face mood-${mood}${tell ? ` tell-${tell}` : ''}` });
-  const blushOp = mood === 'happy' || tell === 'awkward' ? 0.58 : 0.4;
+  const blushOp = mood === 'happy' || tell === 'awkward' ? 0.58 : (gender === 'f' ? 0.48 : 0.36);
   g.appendChild(el('ellipse', { cx: 35.5, cy: 56.5, rx: 4.8, ry: 2.9, fill: '#F08A8A', opacity: blushOp }));
   g.appendChild(el('ellipse', { cx: 64.5, cy: 56.5, rx: 4.8, ry: 2.9, fill: '#F08A8A', opacity: blushOp }));
   g.appendChild(f('M50 51.5L52.2 56.4Q50 57.6 47.8 56.4Z', skinShade, { opacity: 0.65 }));
@@ -175,6 +176,10 @@ function appendFace(parent, mood, skinShade, tell = null) {
     g.appendChild(el('ellipse', { cx, cy: 47.5, rx: 4.0, ry: 3.3, fill: CREAM }));
     g.appendChild(circle(cx + 0.3 + eyeShiftX, 47.8, 2.7, FACE_INK));
     g.appendChild(circle(cx + 1.2 + eyeShiftX * 0.6, 46.6, 0.95, CREAM));
+    if (gender === 'f') {
+      const dir = cx < 50 ? -1 : 1;
+      g.appendChild(l(`M${cx + dir * 3.5} 45.8L${cx + dir * 5.2} 44.6`, FACE_INK, 1.3));
+    }
   };
 
   if (tell === 'awkward') {
@@ -349,7 +354,7 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false, tell = 
   }));
   // Inner paper shadow cast by front hair bangs onto forehead
   root.appendChild(f('M28 33c10-6 34-6 44 0v5c-12-4-32-4-44 0z', SHADOW_INK, { opacity: 0.12 }));
-  appendFace(root, mood, dark, tell);
+  appendFace(root, mood, dark, tell, p.gender || null);
 
   // Layer 9: Front Hair + highlight + Head Accessories + Glasses
   root.appendChild(f(frontD, hc));

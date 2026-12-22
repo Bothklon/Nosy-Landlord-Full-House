@@ -75,6 +75,9 @@ import {
   getF1AmenityTier,
   computeDormIdentity,
   pickContextualThaiName,
+  inferGenderFromName,
+  refreshApplicants,
+  VIP_PROFILES,
   buildFamilyTrees,
   evictHousehold,
   getMilestonesStatus,
@@ -128,6 +131,8 @@ import {
   HAIR_BACK,
   HEAD_ACCS,
   PROPS,
+  isLookConsistentWithGender,
+  generateRandomLook,
   inheritLook,
   inheritTraits,
 } from '../src/genetics.js';
@@ -181,7 +186,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.5');
+  assert.equal(GAME_VERSION, '0.3.6');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4241,7 +4246,158 @@ test('v0.3.5: index.html metadata (viewport-fit=cover, OG tags, favicon, GoatCou
   assert.ok(html.includes('bothklon.goatcounter.com/count'));
 
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
-  assert.equal(wn.version, '0.3.5');
+  assert.equal(wn.version, GAME_VERSION);
   assert.ok(Array.isArray(wn.highlights) && wn.highlights.length >= 1);
   assert.equal(/normalizeState|computeStructureKey|hrRngState/.test(JSON.stringify(wn)), false);
+});
+
+test('v0.3.6: 500 applicants + 500 newborn children + VIP profiles have 0 gender mismatches across name, gender & look', () => {
+  let mismatches = 0;
+
+  // 1. 500 random applicants (includes natural VIP rolls & normal applicants)
+  let s = createInitialState(360001);
+  s = buildStairs(s, 2).state || s;
+  s = buildRoom(s, 2, 0, 1).state || s;
+  let checkedApps = 0;
+  let checkedVips = 0;
+  while (checkedApps < 500) {
+    const res = refreshApplicants(s);
+    assert.equal(res.ok, true);
+    s = res.state;
+    for (const app of s.applicants || []) {
+      if (checkedApps >= 500) break;
+      checkedApps += 1;
+      if (app.vipId) checkedVips += 1;
+      const g = app.gender;
+      const nameTag = inferGenderFromName(app.name);
+      const nameOk = (nameTag === 'u' || nameTag === g);
+      const lookOk = isLookConsistentWithGender(app.look, g);
+      if ((g !== 'm' && g !== 'f') || !nameOk || !lookOk) mismatches += 1;
+    }
+  }
+  assert.equal(checkedApps, 500);
+  assert.ok(checkedVips >= 10, `expected VIP samples among 500 applicants, got ${checkedVips}`);
+  assert.ok(VIP_PROFILES.length >= 3);
+
+  // 2. 500 newborn children (pickContextualThaiName + inheritLook with childGender)
+  const rng = createHrRng(360002);
+  const dad = { id: 'dad', name: 'ต้น สุขใจ', gender: 'm', look: generateRandomLook(rng, 'm') };
+  const mom = { id: 'mom', name: 'มิ้นท์ ใจดี', gender: 'f', look: generateRandomLook(rng, 'f') };
+  for (let i = 0; i < 500; i += 1) {
+    const childGender = rng.chance(0.5) ? 'f' : 'm';
+    const seedA = rng.next();
+    const seedB = rng.next();
+    const pick = pickContextualThaiName(s, seedA, seedB, {
+      forcedTone: 'everyday',
+      inheritSurname: 'สุขใจ',
+      gender: childGender,
+    });
+    const childLook = inheritLook(dad, mom, rng, childGender);
+    const nameTag = inferGenderFromName(pick.name);
+    const nameOk = (nameTag === 'u' || nameTag === childGender);
+    const lookOk = isLookConsistentWithGender(childLook, childGender);
+    if (!nameOk || !lookOk || pick.gender !== childGender) mismatches += 1;
+  }
+
+  // 3. Also test all 56 catalog names directly in genderTags
+  const genderTags = data.catalog.NAMES?.genderTags || {};
+  assert.equal(Object.keys(genderTags).length, 56, 'all 56 unique catalog names must be tagged');
+  for (const [fn, tag] of Object.entries(genderTags)) {
+    assert.ok(['m', 'f', 'u'].includes(tag), `invalid gender tag for ${fn}`);
+    assert.equal(inferGenderFromName(`${fn} สุขใจ`), tag);
+  }
+
+  assert.equal(mismatches, 0, 'must have 0 gender mismatches across 500 applicants + 500 children');
+});
+
+test('v0.3.6: normalizeState repairs legacy gender-mismatched looks without renaming or mutating RNG', () => {
+  const base = createInitialState(360009);
+  base.persons = {
+    p_fem_legacy: {
+      id: 'p_fem_legacy',
+      name: 'เจ๊เปิ้ล ปากซอย',
+      age: 34,
+      status: 'active',
+      look: {
+        gender: 'm',
+        skin: 1,
+        head: 'oval',
+        hair: 'spiky',
+        back: 'none',
+        hc: '#2c221e',
+        top: '#356b6e',
+        bottom: '#384659',
+        skirt: 0,
+        glasses: 0,
+        acc: 'cap',
+        prop: 'none',
+        facialHair: 'beard',
+      },
+    },
+    p_male_legacy: {
+      id: 'p_male_legacy',
+      name: 'ลุงช้าง ซอยเก้า',
+      age: 48,
+      status: 'active',
+      look: {
+        gender: 'f',
+        skin: 2,
+        head: 'round',
+        hair: 'fringe',
+        back: 'long',
+        hc: '#4b3428',
+        top: '#b86b82',
+        bottom: '#4a413a',
+        skirt: 1,
+        glasses: 1,
+        acc: 'bow',
+        prop: 'bag',
+      },
+    },
+  };
+  base.applicants = [
+    {
+      id: 'app_fem_legacy',
+      name: 'มิ้นท์ สุขใจ',
+      age: 26,
+      look: { skin: 0, head: 'oval', hair: 'spiky', back: 'none', hc: '#2c221e', top: '#d95d47', bottom: '#384659', skirt: 0, glasses: 0, acc: 'none', prop: 'none' },
+    },
+  ];
+
+  const rngBefore = base.rngState;
+  const hrRngBefore = base.hrRngState;
+  const norm = normalizeState(base);
+
+  assert.equal(norm.rngState, rngBefore, 'normalizeState must not mutate rngState');
+  assert.equal(norm.hrRngState, hrRngBefore, 'normalizeState must not mutate hrRngState');
+  assert.equal(hasAnyNaN(norm), false);
+
+  const fem = norm.persons.p_fem_legacy;
+  assert.equal(fem.name, 'เจ๊เปิ้ล ปากซอย', 'must preserve legacy female name');
+  assert.equal(fem.gender, 'f');
+  assert.equal(fem.look.gender, 'f');
+  assert.equal('facialHair' in fem.look, false, 'must strip facialHair from female look');
+  assert.equal(isLookConsistentWithGender(fem.look, 'f'), true);
+
+  const male = norm.persons.p_male_legacy;
+  assert.equal(male.name, 'ลุงช้าง ซอยเก้า', 'must preserve legacy male name');
+  assert.equal(male.gender, 'm');
+  assert.equal(male.look.gender, 'm');
+  assert.equal(male.look.skirt, 0, 'must remove skirt from male look');
+  assert.equal(male.look.back, 'none', 'must remove long back hair from male look');
+  assert.equal(male.look.acc, 'none', 'must remove bow from male look');
+  assert.equal(isLookConsistentWithGender(male.look, 'm'), true);
+
+  const appFem = norm.applicants[0];
+  assert.equal(appFem.name, 'มิ้นท์ สุขใจ');
+  assert.equal(appFem.gender, 'f');
+  assert.equal(isLookConsistentWithGender(appFem.look, 'f'), true);
+
+  // Also verify v0.3.5 -> 0.3.6 update check & legacy saves
+  assert.equal(shouldNotifyVersionChange('0.3.5', '0.3.6'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.6', '0.3.6'), false);
+  for (const ver of ['0.2.1', '0.3.1', '0.3.4', '0.3.5', '1.0.0']) {
+    const legacy = normalizeState({ v: 1, gameVersion: ver, week: 48, cash: 95000 });
+    assert.equal(hasAnyNaN(legacy), false);
+  }
 });

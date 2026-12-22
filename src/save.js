@@ -15,9 +15,12 @@ import {
   DECADE_MILESTONE_YEARS,
   createInitialState,
   getWeeksPerAgeYear,
+  inferGenderFromName,
+  chatStableHash,
   safeNum,
   clamp,
 } from './engine.js';
+import { sanitizeLookForGender } from './genetics.js';
 import { fnv1aHex } from './rng.js';
 
 export const STORAGE_PREFIX = 'nlfh_';
@@ -426,15 +429,30 @@ export function normalizeState(raw) {
       const revealedTraits = Array.isArray(p.revealedTraits)
         ? p.revealedTraits.filter((x) => typeof x === 'string')
         : [];
+      const personId = typeof p.id === 'string' ? p.id : pid;
+      const personName = typeof p.name === 'string' ? p.name : 'ลูกบ้าน';
+      const idHash = chatStableHash(personId);
+      const nameTag = inferGenderFromName(personName);
+      const resolvedGender = (nameTag === 'm' || nameTag === 'f')
+        ? nameTag
+        : ((p.gender === 'm' || p.gender === 'f')
+          ? p.gender
+          : ((p.look?.gender === 'm' || p.look?.gender === 'f')
+            ? p.look.gender
+            : (idHash % 2 === 0 ? 'm' : 'f')));
+      const normalizedLook = p.look && typeof p.look === 'object'
+        ? sanitizeLookForGender(p.look, resolvedGender, idHash)
+        : null;
       out.persons[pid] = {
-        id: typeof p.id === 'string' ? p.id : pid,
-        name: typeof p.name === 'string' ? p.name : 'ลูกบ้าน',
+        id: personId,
+        name: personName,
+        gender: resolvedGender,
         age: clamp(Math.floor(safeNum(p.age, 24)), 0, 120),
         ageWeeks: clamp(Math.floor(safeNum(p.ageWeeks, 0)), 0, maxAgeWeeks),
         birthWeek: Math.floor(safeNum(p.birthWeek, 1)),
         jobId: typeof p.jobId === 'string' ? p.jobId : null,
         shift: ['morning', 'evening', 'night'].includes(p.shift) ? p.shift : 'morning',
-        look: p.look && typeof p.look === 'object' ? { ...p.look } : null,
+        look: normalizedLook,
         traits,
         revealedTraits,
         interviewNotes: Array.isArray(p.interviewNotes) ? p.interviewNotes.filter((x) => typeof x === 'string') : [],
@@ -484,13 +502,28 @@ export function normalizeState(raw) {
   out.applicants = Array.isArray(raw.applicants) ? raw.applicants
     .filter((a) => a && typeof a === 'object')
     .map((a) => {
+      const appId = typeof a.id === 'string' && a.id ? a.id : `app_${out.seq += 1}`;
+      const appName = typeof a.name === 'string' ? a.name : 'ผู้สมัครเช่า';
+      const appHash = chatStableHash(appId);
+      const appNameTag = inferGenderFromName(appName);
+      const appGender = (appNameTag === 'm' || appNameTag === 'f')
+        ? appNameTag
+        : ((a.gender === 'm' || a.gender === 'f')
+          ? a.gender
+          : ((a.look?.gender === 'm' || a.look?.gender === 'f')
+            ? a.look.gender
+            : (appHash % 2 === 0 ? 'm' : 'f')));
+      const appLook = a.look && typeof a.look === 'object'
+        ? sanitizeLookForGender(a.look, appGender, appHash)
+        : null;
       const baseApp = {
-        id: typeof a.id === 'string' && a.id ? a.id : `app_${out.seq += 1}`,
-        name: typeof a.name === 'string' ? a.name : 'ผู้สมัครเช่า',
+        id: appId,
+        name: appName,
+        gender: appGender,
         age: clamp(Math.floor(safeNum(a.age, 24)), 18, 120),
         jobId: typeof a.jobId === 'string' ? a.jobId : null,
         shift: ['morning', 'evening', 'night'].includes(a.shift) ? a.shift : 'morning',
-        look: a.look && typeof a.look === 'object' ? { ...a.look } : null,
+        look: appLook,
         traits: Array.isArray(a.traits) ? a.traits.filter((x) => typeof x === 'string') : [],
         revealedTraits: Array.isArray(a.revealedTraits) ? a.revealedTraits.filter((x) => typeof x === 'string') : [],
         secretTrait: typeof a.secretTrait === 'string' ? a.secretTrait : null,

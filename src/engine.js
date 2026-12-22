@@ -5,9 +5,9 @@
  */
 
 import { createRand, createHrRng } from './rng.js';
-import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
+import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.5';
+export const GAME_VERSION = '0.3.6';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 export const WEEKS_PER_YEAR = 4;
@@ -1595,10 +1595,50 @@ function collectUsedFullNames(state) {
   return used;
 }
 
-export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null, inheritSurname = null } = {}) {
+const FEMALE_NAME_PREFIXES = Object.freeze(['เจ๊', 'ป้า', 'แม่', 'นางสาว', 'นาง', 'สาว', 'คุณหญิง']);
+const MALE_NAME_PREFIXES = Object.freeze(['เฮีย', 'ป๋า', 'ลุง', 'เสี่ย', 'นาย', 'หนุ่ม', 'ขุน', 'อาจารย์']);
+
+/**
+ * v0.3.6: Infer gender tag ('m' | 'f' | 'u' | null) from a Thai character name.
+ * Checks catalog genderTags, pools.*.firstByGender, and gendered Thai honorific prefixes.
+ */
+export function inferGenderFromName(fullName, namesCatalog = activeData?.catalog?.NAMES) {
+  const raw = String(fullName || '').trim();
+  if (!raw) return null;
+  const firstToken = raw.split(/\s+/)[0] || '';
+  if (!firstToken) return null;
+
+  const lookup = (tok) => {
+    if (!tok || !namesCatalog) return null;
+    const direct = namesCatalog.genderTags?.[tok];
+    if (direct === 'm' || direct === 'f' || direct === 'u') return direct;
+    const pools = namesCatalog.pools || {};
+    for (const pool of Object.values(pools)) {
+      const fbg = pool?.firstByGender;
+      if (!fbg) continue;
+      if (Array.isArray(fbg.f) && fbg.f.includes(tok)) return 'f';
+      if (Array.isArray(fbg.m) && fbg.m.includes(tok)) return 'm';
+      if (Array.isArray(fbg.u) && fbg.u.includes(tok)) return 'u';
+    }
+    return null;
+  };
+
+  const found = lookup(firstToken);
+  if (found) return found;
+  if (firstToken.startsWith('น้อง') && firstToken.length > 4) {
+    const stripped = lookup(firstToken.slice(4));
+    if (stripped) return stripped;
+  }
+  if (FEMALE_NAME_PREFIXES.some((pre) => firstToken.startsWith(pre))) return 'f';
+  if (MALE_NAME_PREFIXES.some((pre) => firstToken.startsWith(pre))) return 'm';
+  return null;
+}
+
+export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null, inheritSurname = null, gender = null } = {}) {
   const names = activeData.catalog.NAMES || { first: ['ต้น'], last: ['สุขใจ'] };
   const pools = names.pools || null;
   const used = collectUsedFullNames(state);
+  const targetGender = (gender === 'm' || gender === 'f') ? gender : null;
 
   let poolKey = forcedTone;
   if (!poolKey && pools) {
@@ -1610,11 +1650,33 @@ export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null,
     else poolKey = 'mystic_vip';
   }
   const activePool = (pools && poolKey && pools[poolKey]) ? pools[poolKey] : null;
-  const firstList = (activePool?.first?.length ? activePool.first : names.first) || ['ต้น'];
+  let firstList = (activePool?.first?.length ? activePool.first : names.first) || ['ต้น'];
+  if (targetGender) {
+    const fbg = activePool?.firstByGender;
+    if (fbg && (Array.isArray(fbg[targetGender]) || Array.isArray(fbg.u))) {
+      const merged = [
+        ...(Array.isArray(fbg[targetGender]) ? fbg[targetGender] : []),
+        ...(Array.isArray(fbg.u) ? fbg.u : []),
+      ];
+      if (merged.length > 0) firstList = merged;
+    } else {
+      const filtered = firstList.filter((fn) => {
+        const tag = inferGenderFromName(fn, names);
+        return !tag || tag === 'u' || tag === targetGender;
+      });
+      if (filtered.length > 0) firstList = filtered;
+    }
+  }
   const lastList = (activePool?.last?.length ? activePool.last : names.last) || ['สุขใจ'];
 
   const fStart = Math.floor(Math.abs(Number(seedA) || 0) * firstList.length) % firstList.length;
   const lStart = Math.floor(Math.abs(Number(seedB) || 0) * lastList.length) % lastList.length;
+  const resolveGenderForFirst = (fn) => {
+    if (targetGender) return targetGender;
+    const tag = inferGenderFromName(fn, names);
+    if (tag === 'm' || tag === 'f') return tag;
+    return 'm';
+  };
 
   if (inheritSurname) {
     const cleanSur = String(inheritSurname).trim();
@@ -1622,10 +1684,10 @@ export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null,
       const f = firstList[(fStart + i) % firstList.length];
       const candidate = `${f} ${cleanSur}`;
       if (!used.has(candidate)) {
-        return { name: candidate, tone: poolKey || 'everyday', first: f, last: cleanSur };
+        return { name: candidate, tone: poolKey || 'everyday', first: f, last: cleanSur, gender: resolveGenderForFirst(f) };
       }
     }
-    return { name: `${firstList[fStart]} ${cleanSur}`, tone: poolKey || 'everyday', first: firstList[fStart], last: cleanSur };
+    return { name: `${firstList[fStart]} ${cleanSur}`, tone: poolKey || 'everyday', first: firstList[fStart], last: cleanSur, gender: resolveGenderForFirst(firstList[fStart]) };
   }
 
   const maxFunnyLen = 18;
@@ -1637,7 +1699,7 @@ export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null,
     const l = lastList[(lStart + Math.floor(t / 2)) % lastList.length];
     const candidate = `${f} ${l}`;
     if (!used.has(candidate) && withinCap(candidate)) {
-      return { name: candidate, tone: poolKey || 'everyday', first: f, last: l };
+      return { name: candidate, tone: poolKey || 'everyday', first: f, last: l, gender: resolveGenderForFirst(f) };
     }
   }
   if (poolKey === 'funny') {
@@ -1648,6 +1710,7 @@ export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null,
       tone: 'funny',
       first: shortFirst,
       last: shortLast,
+      gender: resolveGenderForFirst(shortFirst),
     };
   }
   return {
@@ -1655,32 +1718,35 @@ export function pickContextualThaiName(state, seedA, seedB, { forcedTone = null,
     tone: poolKey || 'everyday',
     first: firstList[fStart],
     last: lastList[lStart],
+    gender: resolveGenderForFirst(firstList[fStart]),
   };
 }
 
 function generateApplicant(state, hrRng, opts = {}) {
-  // Consume exactly 2 hrRng steps (same cadence as v0.2.4/v0.2.5 so sim remains deterministic)
+  // v0.3.6: Single Source of Truth — pick gender first, then sync both Thai name and look
+  const gender = normalizeGender(opts.gender, hrRng.chance(0.5) ? 'f' : 'm');
   const nameSeedA = hrRng.next();
   const nameSeedB = hrRng.next();
-  const basePick = pickContextualThaiName(state, nameSeedA, nameSeedB);
+  const basePick = pickContextualThaiName(state, nameSeedA, nameSeedB, { gender });
   const allNormal = activeData.traits.traits || [];
   const habits = allNormal.filter((t) => t.layer === 'roomHabit');
   const socials = allNormal.filter((t) => t.layer === 'socialTrait');
   const rules = state.dormRules || {};
   const identity = computeDormIdentity(state);
 
-  // Rare VIP Applicant (~7% chance unless forced) — always matches mystic_vip tone pool
+  // Rare VIP Applicant (~7% chance unless forced) — always matches mystic_vip tone pool & gender
   if (!opts.referredBy && (opts.forceVip || hrRng.chance(0.07))) {
     const vip = hrRng.pick(VIP_PROFILES);
     if (vip) {
-      const vipPick = pickContextualThaiName(state, nameSeedA, nameSeedB, { forcedTone: 'mystic_vip' });
+      const vipPick = pickContextualThaiName(state, nameSeedA, nameSeedB, { forcedTone: 'mystic_vip', gender });
       return {
         id: nextId(state, 'app'),
         name: vipPick.name,
+        gender,
         age: hrRng.int(24, 38),
         jobId: vip.jobId,
         shift: vip.shift,
-        look: generateRandomLook(hrRng),
+        look: generateRandomLook(hrRng, gender),
         traits: [...vip.traits],
         revealedTraits: [vip.traits[0]],
         secretTrait: null,
@@ -1782,10 +1848,11 @@ function generateApplicant(state, hrRng, opts = {}) {
   return {
     id: nextId(state, 'app'),
     name: `${first} ${last}`,
+    gender,
     age: hrRng.int(21, 42),
     jobId: job.id,
     shift: job.shift,
-    look: generateRandomLook(hrRng),
+    look: generateRandomLook(hrRng, gender),
     traits,
     revealedTraits,
     secretTrait,
@@ -2045,15 +2112,21 @@ export function acceptApplicant(state, applicantId, roomId) {
     next.stats.age20RentedLocal = safeNum(next.stats.age20RentedLocal, 0) + 1;
   } else {
     personId = nextId(next, 'p');
+    const appGender = normalizeGender(
+      app.gender || app.look?.gender,
+      inferGenderFromName(app.name) === 'f' ? 'f' : 'm'
+    );
+    const syncedLook = app.look ? { ...app.look, gender: appGender } : null;
     const newPerson = {
       id: personId,
       name: app.name,
+      gender: appGender,
       age: app.age,
       ageWeeks: 0,
       birthWeek: next.week - app.age * weeksPerYear,
       jobId: app.jobId,
       shift: app.shift,
-      look: app.look,
+      look: syncedLook,
       traits: [...(app.traits || [])],
       revealedTraits: [...(app.revealedTraits || [])],
       interviewNotes: [...(app.interviewNotes || [])],
@@ -2422,6 +2495,7 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
       originHouseholdId: hh?.id || null,
       originFloor: room?.floor || 2,
       name: person.name,
+      gender: normalizeGender(person.gender || person.look?.gender, inferGenderFromName(person.name) === 'f' ? 'f' : 'm'),
       age: person.age,
       jobId: person.jobId,
       shift: person.shift,
@@ -2684,19 +2758,23 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
 
     if (hrRng.chance(0.055)) {
       const childId = nextId(state, 'p');
-      const childSeed = hrRng.next();
+      const childGender = hrRng.chance(0.5) ? 'f' : 'm';
+      const childSeedA = hrRng.next();
+      const childSeedB = hrRng.next();
       const headSur = (head.name || '').trim().split(/\s+/)[1] || 'สุขใจ';
       const partnerSur = (partner.name || '').trim().split(/\s+/)[1] || headSur;
-      const inheritedSurname = (headSur !== partnerSur && childSeed > 0.65) ? partnerSur : headSur;
-      const childNamePick = pickContextualThaiName(state, childSeed, childSeed, {
+      const inheritedSurname = (headSur !== partnerSur && childSeedA > 0.65) ? partnerSur : headSur;
+      const childNamePick = pickContextualThaiName(state, childSeedA, childSeedB, {
         forcedTone: 'everyday',
         inheritSurname: inheritedSurname,
+        gender: childGender,
       });
       const { traits, secretTrait } = inheritTraits(head, partner, activeData.traits, hrRng);
-      const look = inheritLook(head, partner, hrRng);
+      const look = inheritLook(head, partner, hrRng, childGender);
       state.persons[childId] = {
         id: childId,
         name: childNamePick.name,
+        gender: childGender,
         age: 0,
         ageWeeks: 0,
         birthWeek: state.week,
@@ -3376,7 +3454,7 @@ export const CHAT_VOUCHER_COST = 300;
 export const CHAT_INVESTIGATE_COST = 150;
 export const CHAT_MAX_REPLY_TURNS = 3;
 
-function chatStableHash(str) {
+export function chatStableHash(str) {
   let h = 2166136261;
   const s = String(str || '');
   for (let i = 0; i < s.length; i += 1) {
