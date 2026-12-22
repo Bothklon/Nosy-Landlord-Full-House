@@ -3277,15 +3277,14 @@ export function renderSheet(sheetEl, state, uiState) {
 
     const warnCard = h('div', { class: 'card-item confirm-reset-card' });
     const summaryList = h('div', { class: 'confirm-summary-list' });
-    const summaryRows = [
-      ['ความคืบหน้าปัจจุบัน', `ปีที่ ${curYear} (ส.${state.week || 1})`],
-      ['เงินหอปัจจุบัน', `${Math.round(state.cash || 0).toLocaleString()} บาท`],
-      ['จำนวนลูกบ้าน', `${activeTenants} คน`],
-      ['สมุดตำนานซอย 9', `${colProg.unlockedCount}/${colProg.totalCount}`],
-      ['โหมดใหม่ที่จะเริ่ม', nextModeLabel],
-    ];
-    for (const [label, value] of summaryRows) {
-      const row = h('div', { class: 'confirm-summary-row' });
+    for (const [label, value, stack] of [
+      ['ความคืบหน้าปัจจุบัน', `ปีที่ ${curYear} (ส.${state.week || 1})`, false],
+      ['เงินหอปัจจุบัน', `${Math.round(state.cash || 0).toLocaleString()} บาท`, false],
+      ['จำนวนลูกบ้าน', `${activeTenants} คน`, false],
+      ['สมุดตำนานซอย 9', `${colProg.unlockedCount}/${colProg.totalCount}`, false],
+      ['โหมดใหม่ที่จะเริ่ม', nextModeLabel, true],
+    ]) {
+      const row = h('div', { class: stack ? 'confirm-summary-row confirm-summary-row-stack' : 'confirm-summary-row' });
       row.append(h('span', {}, label), h('strong', {}, value));
       summaryList.appendChild(row);
     }

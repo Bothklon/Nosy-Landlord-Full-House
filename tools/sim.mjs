@@ -118,6 +118,15 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
       maxGenSum: 0,
       maxGen3Count: 0,
       netWorthSum: 0,
+      viralWinsSum: 0,
+      multiGenTreesSum: 0,
+      activeTenantsSum: 0,
+      birthsSum: 0,
+      marriagesSum: 0,
+      mapRatingSum: 0,
+      legacyResolvedSum: 0,
+      shadyActionsSum: 0,
+      collectionPctSum: 0,
     };
   }
   const mutatorRuns = { normal: 0, permanent_flood: 0, haunted_dorm: 0, press_x2: 0 };
@@ -512,10 +521,21 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
     if (runMaxGen >= 3) runsWithMaxGen3 += 1;
     const pfKey = profiles ? profile : 'default';
     if (profileStats[pfKey]) {
+      const multiGenCount = (fam.trees || []).filter((t) => (t.generationCount || 0) >= 2).length;
+      const activeCount = Object.values(s.persons || {}).filter((p) => p && p.status === 'active').length;
       profileStats[pfKey].runs += 1;
       profileStats[pfKey].maxGenSum += runMaxGen;
       if (runMaxGen >= 3) profileStats[pfKey].maxGen3Count += 1;
       profileStats[pfKey].netWorthSum += computeNetWorth(s);
+      profileStats[pfKey].viralWinsSum += s.stats.viralEventsWon || 0;
+      profileStats[pfKey].multiGenTreesSum += multiGenCount;
+      profileStats[pfKey].activeTenantsSum += activeCount;
+      profileStats[pfKey].birthsSum += s.stats.births || 0;
+      profileStats[pfKey].marriagesSum += s.stats.marriages || 0;
+      profileStats[pfKey].mapRatingSum += (s.mapRating ?? 4.2);
+      profileStats[pfKey].legacyResolvedSum += s.stats.legacyEventsResolved || 0;
+      profileStats[pfKey].shadyActionsSum += s.stats.shadyActionsCount || 0;
+      profileStats[pfKey].collectionPctSum += getCollectionProgress(s).pct;
       if (runEndingId && profileStats[pfKey].endings[runEndingId] !== undefined) {
         profileStats[pfKey].endings[runEndingId] += 1;
       }
@@ -583,13 +603,19 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
   console.log(`v0.3.4 Guard:    decadeMilestones=${decadeMilestonesHit} | earlyGoodEndings=${earlyGoodEndings}${weeksPerRun >= 240 ? ` | maxSaveJsonBytes=${maxSaveJsonBytes.toLocaleString()}` : ''}`);
   console.log(`v0.3.4 Mutators: normal=${mutatorRuns.normal}, permanent_flood=${mutatorRuns.permanent_flood}, haunted_dorm=${mutatorRuns.haunted_dorm}, press_x2=${mutatorRuns.press_x2}`);
   if (profiles) {
-    console.log(`--- Per-Profile Breakdown (${runs / profiles.length} runs each) ---`);
+    console.log(`--- Per-Profile Raw Metrics & Ending Breakdown (${runs / profiles.length} runs each) ---`);
     for (const pf of profiles) {
       const ps = profileStats[pf];
       const pfEnds = Object.entries(ps.endings)
         .map(([k, v]) => `${k}=${v}(${((v / ps.runs) * 100).toFixed(0)}%)`)
         .join(', ');
-      console.log(`  [${pf.padEnd(8)}] avgGen=${(ps.maxGenSum / ps.runs).toFixed(2)} | gen>=3=${((ps.maxGen3Count / ps.runs) * 100).toFixed(1)}% | avgNW=${Math.round(ps.netWorthSum / ps.runs).toLocaleString()} | ${pfEnds}`);
+      console.log(
+        `  [${pf.padEnd(8)}] avgGen=${(ps.maxGenSum / ps.runs).toFixed(2)} | gen>=3=${((ps.maxGen3Count / ps.runs) * 100).toFixed(1)}% | avgNW=${Math.round(ps.netWorthSum / ps.runs).toLocaleString()} | ` +
+        `viralW=${(ps.viralWinsSum / ps.runs).toFixed(2)} | mgTrees=${(ps.multiGenTreesSum / ps.runs).toFixed(2)} | actTen=${(ps.activeTenantsSum / ps.runs).toFixed(2)} | ` +
+        `births=${(ps.birthsSum / ps.runs).toFixed(2)} | mar=${(ps.marriagesSum / ps.runs).toFixed(2)} | map=${(ps.mapRatingSum / ps.runs).toFixed(2)} | ` +
+        `leg=${(ps.legacyResolvedSum / ps.runs).toFixed(2)} | shady=${(ps.shadyActionsSum / ps.runs).toFixed(2)} | col=${(ps.collectionPctSum / ps.runs).toFixed(1)}%`
+      );
+      console.log(`             endings: ${pfEnds}`);
     }
   }
 
@@ -616,17 +642,24 @@ function runArchetypeSanityCheck() {
         s.pageRisk = 20;
         s.stats.shadyActionsCount = 8;
       } else if (arch === 'grand_family') {
+        s.stats.births = 18;
         s.persons = {
           g1a: { id: 'g1a', name: 'ปู่ หนึ่ง', age: 66, status: 'active', mood: 80, partnerId: 'g1b', parentIds: [] },
           g1b: { id: 'g1b', name: 'ย่า หนึ่ง', age: 64, status: 'active', mood: 80, partnerId: 'g1a', parentIds: [] },
           g2a: { id: 'g2a', name: 'พ่อ หนึ่ง', age: 42, status: 'active', mood: 80, partnerId: null, parentIds: ['g1a', 'g1b'] },
           g3a: { id: 'g3a', name: 'หลาน หนึ่ง', age: 16, status: 'active', mood: 80, partnerId: null, parentIds: ['g2a'] },
-          f2a: { id: 'f2a', name: 'แม่ สอง', age: 40, status: 'active', mood: 80, partnerId: null, parentIds: [] },
-          f2b: { id: 'f2b', name: 'ลูก สอง', age: 18, status: 'active', mood: 80, partnerId: null, parentIds: ['f2a'] },
         };
+        for (let k = 2; k <= 14; k += 1) {
+          const pId = `f${k}a`;
+          const cId = `f${k}b`;
+          s.persons[pId] = { id: pId, name: `แม่ ${k}`, age: 40, status: 'active', mood: 80, partnerId: null, parentIds: [] };
+          s.persons[cId] = { id: cId, name: `ลูก ${k}`, age: 18, status: 'active', mood: 80, partnerId: null, parentIds: [pId] };
+        }
       } else if (arch === 'viral_legend') {
         s.mapRating = 4.85;
-        s.stats.viralEventsWon = 1;
+        s.heat = 10;
+        s.pageRisk = 5;
+        s.stats.viralEventsWon = 5;
       } else if (arch === 'dream_dorm') {
         s.cash = 120000;
         s.heat = 10;

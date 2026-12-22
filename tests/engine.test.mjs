@@ -181,7 +181,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.4');
+  assert.equal(GAME_VERSION, '0.3.5');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -3645,28 +3645,32 @@ test('v1.0.0: evaluateEnding covers all 6 endings + continueEndlessMode prevents
   const eShady = evaluateEnding(sShady);
   assert.equal(eShady?.id, 'shady_tycoon');
 
-  // 4. grand_family at week >= 240 (maxFamilyGen >= 3 + familyTrees >= 2 + activeTenants >= 5)
+  // 4. grand_family at week >= 240 (maxFamilyGen >= 3 + multiGenTrees >= 14 + activeTenants >= 12 + births >= 16)
   let sFam = createInitialState(100004);
   sFam.week = ENDING_TARGET_WEEK;
+  sFam.stats.births = 18;
   sFam.persons = {
     // Tree 1: 3 generations (p1/p2 -> p3 -> p4)
     p1: { id: 'p1', name: 'ปู่ หนึ่ง', age: 65, status: 'active', mood: 80, partnerId: 'p2', parentIds: [] },
     p2: { id: 'p2', name: 'ย่า หนึ่ง', age: 63, status: 'active', mood: 82, partnerId: 'p1', parentIds: [] },
     p3: { id: 'p3', name: 'พ่อ หนึ่ง', age: 40, status: 'active', mood: 78, partnerId: null, parentIds: ['p1', 'p2'] },
     p4: { id: 'p4', name: 'หลาน หนึ่ง', age: 15, status: 'active', mood: 79, partnerId: null, parentIds: ['p3'] },
-    // Tree 2: 2 generations (p5 -> p6)
-    p5: { id: 'p5', name: 'แม่ สอง', age: 42, status: 'active', mood: 80, partnerId: null, parentIds: [] },
-    p6: { id: 'p6', name: 'ลูก สอง', age: 18, status: 'active', mood: 80, partnerId: null, parentIds: ['p5'] },
   };
+  for (let k = 2; k <= 14; k += 1) {
+    sFam.persons[`f${k}a`] = { id: `f${k}a`, name: `แม่ ${k}`, age: 42, status: 'active', mood: 80, partnerId: null, parentIds: [] };
+    sFam.persons[`f${k}b`] = { id: `f${k}b`, name: `ลูก ${k}`, age: 18, status: 'active', mood: 80, partnerId: null, parentIds: [`f${k}a`] };
+  }
   const eFam = evaluateEnding(sFam);
   assert.equal(eFam?.id, 'grand_family');
   assert.ok(eFam?.stats?.maxGen >= 3);
 
-  // 5. viral_legend at week >= 240 (mapRating >= 4.7 + viralEventsWon >= 1 or collectionPct >= 65%)
+  // 5. viral_legend at week >= 240 (mapRating >= 4.85 + viralEventsWon >= 5 + heat < 20 + pageRisk < 10)
   let sViral = createInitialState(100005);
   sViral.week = ENDING_TARGET_WEEK;
-  sViral.mapRating = 4.8;
-  sViral.stats.viralEventsWon = 1;
+  sViral.mapRating = 4.85;
+  sViral.heat = 10;
+  sViral.pageRisk = 5;
+  sViral.stats.viralEventsWon = 5;
   const eViral = evaluateEnding(sViral);
   assert.equal(eViral?.id, 'viral_legend');
 
@@ -4057,4 +4061,187 @@ test('v0.3.4: shouldNotifyVersionChange (0.3.3 -> 0.3.4, 0.3.4 -> 0.3.4, 1.0.0 -
     assert.equal(hasAnyNaN(norm), false, `save ${ver} must normalize with zero NaN`);
     assert.equal(norm.cash, 95000);
   }
+});
+
+test('v0.3.5: youtuber_raid fair check (revealed secret or non-risk rule_breaker passes; shadyDealActive / moleRoomId / unrevealed shady fails)', () => {
+  function makeRaidState(seed) {
+    let s = createInitialState(seed);
+    s.cash = 50000;
+    s.heat = 10;
+    s = buildStairs(s, 2).state;
+    const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+    const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = acc.state;
+    const pid = acc.personId;
+    const hhId = s.rooms[r1.roomId].householdId;
+    s.majorEvent = {
+      id: 'youtuber_raid',
+      title: 'ยูทูบเบอร์บุกถ่ายคลิปรีวิวหอ',
+      desc: 'ทดสอบ',
+      stage: 1,
+      maxStages: 2,
+      startedWeek: s.week,
+      pendingChoice: true,
+      chosen: null,
+      summary: '',
+    };
+    return { s, roomId: r1.roomId, pid, hhId };
+  }
+
+  // Case 1: secret_pet (non-risk rule_breaker) unrevealed -> PASSES viral!
+  {
+    const { s, pid } = makeRaidState(35001);
+    s.persons[pid].secretTrait = 'secret_pet';
+    s.persons[pid].hiddenRevealed = false;
+    const res = resolveMajorEvent(s, 'welcome');
+    assert.equal(res.ok, true);
+    assert.equal(res.state.stats.viralEventsWon, 1, 'unrevealed secret_pet (no pageRisk) must pass youtuber_raid');
+  }
+
+  // Case 2: powder_dealer already revealed (hiddenRevealed = true) & no shadyDealActive -> PASSES viral!
+  {
+    const { s, pid } = makeRaidState(35002);
+    s.persons[pid].secretTrait = 'powder_dealer';
+    s.persons[pid].hiddenRevealed = true;
+    const res = resolveMajorEvent(s, 'welcome');
+    assert.equal(res.ok, true);
+    assert.equal(res.state.stats.viralEventsWon, 1, 'already-revealed secret without active shady deal must pass youtuber_raid');
+  }
+
+  // Case 3: unrevealed powder_dealer -> FAILS viral!
+  {
+    const { s, pid } = makeRaidState(35003);
+    s.persons[pid].secretTrait = 'powder_dealer';
+    s.persons[pid].hiddenRevealed = false;
+    const res = resolveMajorEvent(s, 'welcome');
+    assert.equal(res.ok, true);
+    assert.equal(res.state.stats.viralEventsWon, 0, 'unrevealed shady secret must fail youtuber_raid');
+  }
+
+  // Case 4: shadyDealActive -> FAILS viral even if hiddenRevealed = true!
+  {
+    const { s, pid, hhId } = makeRaidState(35004);
+    s.persons[pid].secretTrait = 'powder_dealer';
+    s.persons[pid].hiddenRevealed = true;
+    s.households[hhId].shadyDealActive = true;
+    const res = resolveMajorEvent(s, 'welcome');
+    assert.equal(res.ok, true);
+    assert.equal(res.state.stats.viralEventsWon, 0, 'active shadyDealActive must fail youtuber_raid');
+  }
+
+  // Case 5: active moleRoomId -> FAILS viral!
+  {
+    const { s, pid, roomId } = makeRaidState(35005);
+    s.persons[pid].secretTrait = null;
+    s.moleRoomId = roomId;
+    const res = resolveMajorEvent(s, 'welcome');
+    assert.equal(res.ok, true);
+    assert.equal(res.state.stats.viralEventsWon, 0, 'active moleRoomId must fail youtuber_raid');
+  }
+});
+
+test('v0.3.5: evaluateEnding priority viral_legend > grand_family > dream_dorm & no dead branch across all 6 endings', () => {
+  const s = createInitialState(35010);
+  s.week = ENDING_TARGET_WEEK;
+  s.heat = 5;
+  s.pageRisk = 4;
+  s.mapRating = 4.9;
+  s.stats.viralEventsWon = 5;
+  s.stats.births = 20;
+  s.persons = {
+    p1: { id: 'p1', name: 'ปู่', age: 65, status: 'active', mood: 80, partnerId: 'p2', parentIds: [] },
+    p2: { id: 'p2', name: 'ย่า', age: 64, status: 'active', mood: 80, partnerId: 'p1', parentIds: [] },
+    p3: { id: 'p3', name: 'พ่อ', age: 40, status: 'active', mood: 80, partnerId: null, parentIds: ['p1', 'p2'] },
+    p4: { id: 'p4', name: 'หลาน', age: 15, status: 'active', mood: 80, partnerId: null, parentIds: ['p3'] },
+  };
+  for (let k = 2; k <= 15; k += 1) {
+    s.persons[`f${k}a`] = { id: `f${k}a`, name: `แม่ ${k}`, age: 40, status: 'active', mood: 80, partnerId: null, parentIds: [] };
+    s.persons[`f${k}b`] = { id: `f${k}b`, name: `ลูก ${k}`, age: 18, status: 'active', mood: 80, partnerId: null, parentIds: [`f${k}a`] };
+  }
+  // Qualifies for BOTH viral_legend and grand_family -> viral_legend wins by priority
+  assert.equal(evaluateEnding(s)?.id, 'viral_legend', 'viral_legend must take priority over grand_family');
+
+  // Drop viralEventsWon below threshold -> falls cleanly to grand_family
+  s.stats.viralEventsWon = 2;
+  assert.equal(evaluateEnding(s)?.id, 'grand_family', 'non-viral family dorm must hit grand_family');
+
+  // Drop births below threshold -> falls cleanly to dream_dorm
+  s.stats.births = 10;
+  assert.equal(evaluateEnding(s)?.id, 'dream_dorm', 'balanced dorm without extreme viral/family must hit dream_dorm');
+});
+
+test('v0.3.5: Year-60 save round-trip exportSaveCode/importSaveCode, invalid code guards & QuotaExceededError resilience', () => {
+  const s = createInitialState(35020);
+  s.week = ENDING_TARGET_WEEK;
+  s.cash = 485000;
+  s.mapRating = 4.88;
+  s.decadeReports = [10, 20, 30, 40, 50].map((y) => ({
+    year: y, week: y * 4, cash: y * 10000, mapRating: 4.5, collectionCount: 20, activeTenants: 12, familyTrees: 4, maxGen: 3,
+  }));
+  const hrBefore = s.hrRngState;
+  const rngBefore = s.rngState;
+
+  const code = exportSaveCode(s);
+  assert.ok(code.startsWith('NLFH1.'), 'exported code must start with NLFH1.');
+  assert.equal(s.hrRngState, hrBefore, 'exportSaveCode must not mutate hrRngState');
+  assert.equal(s.rngState, rngBefore, 'exportSaveCode must not mutate rngState');
+
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(imp.state.week, ENDING_TARGET_WEEK);
+  assert.equal(imp.state.cash, 485000);
+  assert.equal(imp.state.decadeReports.length, 5);
+  assert.equal(hasAnyNaN(imp.state), false);
+
+  // Empty, wrong prefix, truncated, corrupted JSON must fail cleanly with readable messages
+  const emptyRes = importSaveCode('   ');
+  assert.equal(emptyRes.ok, false);
+  assert.ok(emptyRes.error.includes('NLFH1.'));
+
+  for (const bad of ['WRONG1.abc.def', 'NLFH1.deadbeef', code.slice(0, Math.floor(code.length / 2)), 'NLFH1.00000000.bm90LWpzb24=']) {
+    const r = importSaveCode(bad);
+    assert.equal(r.ok, false, `invalid code ${bad.slice(0, 16)} must fail`);
+    assert.ok(r.error.includes('ยังคงเซฟเดิม'), 'error must reassure existing save is kept');
+  }
+
+  // Simulate QuotaExceededError on customStorage -> saveLocal returns false without throwing
+  const quotaStore = {
+    getItem() { return null; },
+    setItem() {
+      const err = new Error('QuotaExceededError');
+      err.name = 'QuotaExceededError';
+      throw err;
+    },
+    removeItem() {},
+  };
+  assert.equal(saveLocal(s, quotaStore), false, 'saveLocal must catch QuotaExceededError and return false');
+});
+
+test('v0.3.5: shouldNotifyVersionChange (0.3.4 -> 0.3.5, 0.3.5 -> 0.3.5, 1.0.0 -> 0.3.5) & old saves v0.2.1..v0.3.4/v1.0.0 normalize cleanly', () => {
+  assert.equal(shouldNotifyVersionChange('0.3.4', '0.3.5'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.5', '0.3.5'), false);
+  assert.equal(shouldNotifyVersionChange('1.0.0', '0.3.5'), true);
+
+  for (const ver of ['0.2.1', '0.3.1', '0.3.3', '0.3.4', '1.0.0']) {
+    const norm = normalizeState({ v: 1, gameVersion: ver, week: 48, cash: 95000 });
+    assert.equal(hasAnyNaN(norm), false, `save ${ver} must normalize with zero NaN`);
+    assert.equal(norm.cash, 95000);
+  }
+});
+
+test('v0.3.5: index.html metadata (viewport-fit=cover, OG tags, favicon, GoatCounter) & whatsNew.json copy', () => {
+  const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
+  assert.ok(html.includes('viewport-fit=cover'));
+  assert.ok(html.includes('name="description"'));
+  assert.ok(html.includes('name="theme-color"'));
+  assert.ok(html.includes('property="og:title"'));
+  assert.ok(html.includes('property="og:description"'));
+  assert.ok(html.includes('property="og:type" content="website"'));
+  assert.ok(html.includes('property="og:locale" content="th_TH"'));
+  assert.ok(html.includes('rel="icon"'));
+  assert.ok(html.includes('bothklon.goatcounter.com/count'));
+
+  const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
+  assert.equal(wn.version, '0.3.5');
+  assert.ok(Array.isArray(wn.highlights) && wn.highlights.length >= 1);
+  assert.equal(/normalizeState|computeStructureKey|hrRngState/.test(JSON.stringify(wn)), false);
 });

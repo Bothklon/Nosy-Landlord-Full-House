@@ -27,6 +27,48 @@ export function detectInAppBrowser(ua = typeof navigator !== 'undefined' ? navig
   return null;
 }
 
+let topBarResizeObserver = null;
+let resizeBound = false;
+
+function syncBarHeightVar(barEl, cssVar, fallbackPx = 44) {
+  if (typeof document === 'undefined') return;
+  if (!barEl || barEl.hidden) {
+    document.documentElement.style.setProperty(cssVar, '0px');
+    return;
+  }
+  const rectH = barEl.getBoundingClientRect ? barEl.getBoundingClientRect().height : 0;
+  const h = Math.ceil(rectH || fallbackPx);
+  document.documentElement.style.setProperty(cssVar, `${h}px`);
+}
+
+function observeTopBar(barEl, cssVar, fallbackPx) {
+  if (typeof window === 'undefined' || !barEl) return;
+  syncBarHeightVar(barEl, cssVar, fallbackPx);
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => syncBarHeightVar(barEl, cssVar, fallbackPx));
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    if (!topBarResizeObserver) {
+      topBarResizeObserver = new ResizeObserver(() => {
+        const nb = document.getElementById('notice-bar');
+        const ub = document.getElementById('update-bar');
+        syncBarHeightVar(nb, '--notice', 44);
+        syncBarHeightVar(ub, '--update', 56);
+      });
+    }
+    try { topBarResizeObserver.observe(barEl); } catch {}
+  }
+  if (!resizeBound) {
+    resizeBound = true;
+    window.addEventListener('resize', () => {
+      const nb = document.getElementById('notice-bar');
+      const ub = document.getElementById('update-bar');
+      syncBarHeightVar(nb, '--notice', 44);
+      syncBarHeightVar(ub, '--update', 56);
+    }, { passive: true });
+  }
+}
+
 export function initNotices(noticeBarEl, onDismiss) {
   if (!noticeBarEl) return { inApp: null };
   const appName = detectInAppBrowser();
@@ -55,22 +97,20 @@ export function initNotices(noticeBarEl, onDismiss) {
   noticeBarEl.append(msg, closeBtn);
   noticeBarEl.hidden = false;
   document.documentElement.classList.add('has-notice');
-  requestAnimationFrame(() => {
-    const h = Math.ceil(noticeBarEl.getBoundingClientRect().height || 44);
-    document.documentElement.style.setProperty('--notice', `${h}px`);
-  });
+  observeTopBar(noticeBarEl, '--notice', 44);
 
   return { inApp: appName };
 }
 
 /**
- * v0.3.4: Actionable update bar (no blur/backdrop-filter, >= 44x44px buttons, >= 14px font).
- * Calling onReload triggers location.reload() without clearing localStorage saves.
+ * v0.3.5: Actionable update bar (no blur/backdrop-filter, >= 44x44px buttons, >= 14px font).
+ * Syncs --update CSS variable so #update-bar never overlaps #hud or #notice-bar.
  */
 export function hideUpdateBar(updateBarEl) {
   if (!updateBarEl) return;
   updateBarEl.hidden = true;
   document.documentElement.classList.remove('has-update-bar');
+  document.documentElement.style.setProperty('--update', '0px');
 }
 
 export function showUpdateBar(updateBarEl, remoteVersion, { onReload, onDismiss } = {}) {
@@ -109,5 +149,6 @@ export function showUpdateBar(updateBarEl, remoteVersion, { onReload, onDismiss 
   updateBarEl.append(msg, actions);
   updateBarEl.hidden = false;
   document.documentElement.classList.add('has-update-bar');
+  observeTopBar(updateBarEl, '--update', 56);
   return true;
 }

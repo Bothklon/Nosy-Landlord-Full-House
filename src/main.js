@@ -72,6 +72,7 @@ import { createTimeController } from './time.js';
 import { createVisualRng } from './rng.js';
 import {
   TUTORIAL_KEY,
+  SAVE_STORAGE_WARNING_MSG,
   saveLocal,
   loadLocal,
   clearLocal,
@@ -388,10 +389,23 @@ function renderAll(forceWorld = false) {
   });
 }
 
+let lastStorageWarnTs = 0;
+function persistState(st) {
+  const ok = saveLocal(st);
+  if (!ok) {
+    const now = Date.now();
+    if (now - lastStorageWarnTs >= 30000) {
+      lastStorageWarnTs = now;
+      showToast(SAVE_STORAGE_WARNING_MSG);
+    }
+  }
+  return ok;
+}
+
 function commit(nextState, toastMsg = null) {
   state = nextState;
-  saveLocal(state);
-  if (toastMsg) showToast(toastMsg);
+  const savedOk = persistState(state);
+  if (toastMsg && savedOk) showToast(toastMsg);
   renderAll();
 }
 
@@ -430,7 +444,7 @@ function handleAction(target) {
     uiState.activeBubble = null;
     uiState.tutorialStep = 'build_stairs';
     state = createInitialState(Date.now());
-    saveLocal(state);
+    persistState(state);
     actorMotion.reset();
     banterCtrl.clear();
     appEl.classList.remove('is-modal-open', 'is-title-open');
@@ -516,7 +530,7 @@ function handleAction(target) {
     const res = markChatNoticesRead(state);
     if (res.ok) {
       state = res.state;
-      saveLocal(state);
+      persistState(state);
     }
     uiState.modal = { kind: 'chat', tab: target.dataset.tab || 'feed' };
     renderAll();
@@ -1167,7 +1181,7 @@ function handleAction(target) {
     if (mode === 'mutator') {
       uiState.tutorialStep = null;
       state = startNewGameWithMutator(mutId, Date.now());
-      saveLocal(state);
+      persistState(state);
       actorMotion.reset();
       banterCtrl.clear();
       fitCamera();
@@ -1286,7 +1300,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     audioSfx.suspend();
   } else {
-    checkRemoteVersionThrottled(false);
+    try {
+      Promise.resolve(checkRemoteVersionThrottled(false)).catch(() => {});
+    } catch {}
   }
 });
 new ResizeObserver(() => fitCamera()).observe(stageEl);
@@ -1353,7 +1369,7 @@ function loop(ts) {
       const prevMajor = state.majorEvent;
       const res = tickWeek(state);
       state = res.state;
-      saveLocal(state);
+      persistState(state);
       const nextMajor = state.majorEvent;
       const isNewMajorPending = Boolean(
         nextMajor && nextMajor.pendingChoice
@@ -1422,7 +1438,7 @@ async function boot() {
     uiState.hasSavedGame = true;
   } else {
     state = createInitialState(Date.now());
-    saveLocal(state);
+    persistState(state);
     uiState.hasSavedGame = false;
   }
 

@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits } from './genetics.js';
 
-export const GAME_VERSION = '0.3.4';
+export const GAME_VERSION = '0.3.5';
 export const SAVE_VERSION = 1;
 export const COMMUNAL_MAX_SLOTS = 5;
 export const WEEKS_PER_YEAR = 4;
@@ -38,7 +38,7 @@ const DEFAULT_ENDINGS = Object.freeze([
     id: 'shady_tycoon',
     title: 'เจ้าพ่อหอสายเทา',
     badge: 'ฉากจบพิเศษ · เจ้าพ่อซอย 9',
-    headline: 'เบื้องหลังเงินแสน! เจ้าของหอซอย 9 เดินเกมลับสุดเฉียบ รอดทุกด่านตรวจ',
+    headline: 'เบื้องหลังเงินล้าน! เจ้าของหอซอย 9 เดินเกมลับสุดเฉียบ รอดทุกด่านตรวจตลอด 60 ปี',
     summary: 'บริหารทั้งค่าเช่าและดีลลับใต้โต๊ะได้เนียนกริบ กอบโกยเงินหอทะลุเป้าโดยไม่มีใครเอาผิดได้',
     canContinueEndless: true,
   },
@@ -4091,8 +4091,14 @@ export function resolveMajorEvent(state, choiceId) {
     }
   } else if (ev.id === 'youtuber_raid') {
     if (choiceId === 'welcome') {
-      const hasHiddenOrShady = activePersons.some((p) => Boolean(p.secretTrait))
-        || Object.values(next.households || {}).some((h) => h && h.shadyDealActive);
+      const hasActiveShadyDeal = Object.values(next.households || {}).some((h) => h && h.shadyDealActive);
+      const hasActiveMole = Boolean(next.moleRoomId && next.rooms?.[next.moleRoomId]?.householdId);
+      const hasUnrevealedRiskSecret = activePersons.some((p) => {
+        if (!p.secretTrait || p.hiddenRevealed) return false;
+        const meta = getSecretTraitMeta(p.secretTrait);
+        return isShadySecret(p.secretTrait) || safeNum(meta?.pageRiskPerWeek, 0) > 0;
+      });
+      const hasHiddenOrShady = hasActiveShadyDeal || hasActiveMole || hasUnrevealedRiskSecret;
       const isCleanBuilding = !hasHiddenOrShady && safeNum(next.heat, 0) < 35;
       if (isCleanBuilding) {
         next.viralWeeks = Math.max(safeNum(next.viralWeeks, 0), 4);
@@ -6383,14 +6389,23 @@ export function evaluateEnding(state) {
     return buildPayload('shady_tycoon');
   }
 
-  if (maxTreeGen >= 3 && multiGenTrees >= 2 && activeTenants >= 5) {
-    return buildPayload('grand_family');
-  }
-
+  // 4. Viral Legend (above grand_family so dedicated viral dorms are not swallowed by 60-year family growth)
   const mapRating = safeNum(state.mapRating, 4.2);
   const viralWins = safeNum(state.stats?.viralEventsWon, 0);
-  if (mapRating >= 4.7 && (viralWins >= 1 || safeNum(state.viralWeeks, 0) > 0 || safeNum(colProg.pct, 0) >= 65)) {
+  if (
+    mapRating >= 4.85
+    && viralWins >= 4
+    && heat < 20
+    && pageRisk < 10
+    && (viralWins >= 5 || safeNum(colProg.pct, 0) >= 94)
+  ) {
     return buildPayload('viral_legend');
+  }
+
+  // 5. Grand Family (dedicated multi-generation family dorm across 60 years)
+  const totalBirths = safeNum(state.stats?.births, 0);
+  if (maxTreeGen >= 3 && multiGenTrees >= 14 && activeTenants >= 12 && totalBirths >= 16) {
+    return buildPayload('grand_family');
   }
 
   // 6. Default Good Ending (Year-60 stability fallback — never returns null at week >= 240)

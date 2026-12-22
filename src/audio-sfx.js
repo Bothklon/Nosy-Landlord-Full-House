@@ -48,7 +48,10 @@ export function createAudioSfx({ muted = false } = {}) {
     const c = ensureContext();
     if (!c) return false;
     if ((c.state === 'suspended' || c.state === 'interrupted') && typeof c.resume === 'function') {
-      c.resume().catch(() => {});
+      try {
+        const res = c.resume();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {}
     }
     return true;
   }
@@ -56,7 +59,10 @@ export function createAudioSfx({ muted = false } = {}) {
   function suspend() {
     if (!ctx || typeof ctx.suspend !== 'function') return false;
     if (ctx.state === 'running') {
-      ctx.suspend().catch(() => {});
+      try {
+        const res = ctx.suspend();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {}
       return true;
     }
     return false;
@@ -103,7 +109,10 @@ export function createAudioSfx({ muted = false } = {}) {
     const c = ensureContext();
     if (!c) return false;
     if ((c.state === 'suspended' || c.state === 'interrupted') && typeof c.resume === 'function') {
-      c.resume().catch(() => {});
+      try {
+        const res = c.resume();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch {}
     }
 
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();

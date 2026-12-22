@@ -25,6 +25,7 @@ export const SAVE_KEY = `${STORAGE_PREFIX}save_v1`;
 export const META_KEY = `${STORAGE_PREFIX}meta_v1`;
 export const TUTORIAL_KEY = `${STORAGE_PREFIX}tutorial_seen`;
 export const TRANSFER_PREFIX = 'NLFH1.';
+export const SAVE_STORAGE_WARNING_MSG = 'บันทึกเซฟลงเครื่องไม่สำเร็จ (พื้นที่จัดเก็บเต็มหรือถูกปิดไว้) แนะนำให้คัดลอกรหัสย้ายเครื่องเก็บสำรองไว้ก่อน';
 
 function utf8ToBase64(str) {
   if (typeof Buffer !== 'undefined') {
@@ -597,23 +598,31 @@ export function exportSaveCode(state) {
 
 export function importSaveCode(codeStr) {
   const trimmed = String(codeStr || '').trim();
+  if (!trimmed) {
+    return { ok: false, error: `ยังไม่ได้วางรหัสย้ายเครื่อง กรุณาวางรหัสที่ขึ้นต้นด้วย ${TRANSFER_PREFIX} แล้วลองใหม่` };
+  }
+  const invalidMsg = 'รหัสย้ายเครื่องไม่สมบูรณ์หรือรูปแบบไม่ถูกต้อง ระบบยังคงเซฟเดิมของคุณไว้ตามปกติ';
   if (!trimmed.startsWith(TRANSFER_PREFIX)) {
-    return { ok: false, error: `รหัสย้ายเครื่องต้องขึ้นต้นด้วย ${TRANSFER_PREFIX}` };
+    return { ok: false, error: invalidMsg };
   }
   const rest = trimmed.slice(TRANSFER_PREFIX.length);
   const dot = rest.indexOf('.');
-  if (dot <= 0) return { ok: false, error: 'รูปแบบรหัสย้ายเครื่องไม่ถูกต้อง' };
+  if (dot <= 0) return { ok: false, error: invalidMsg };
   const hash = rest.slice(0, dot);
   const b64 = rest.slice(dot + 1);
+  if (!b64) return { ok: false, error: invalidMsg };
   try {
     const json = base64ToUtf8(b64);
     if (fnv1aHex(json) !== hash) {
-      return { ok: false, error: 'รหัสย้ายเครื่องไม่ครบหรือถูกแก้ไข' };
+      return { ok: false, error: invalidMsg };
     }
     const parsed = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: invalidMsg };
+    }
     return { ok: true, state: normalizeState(parsed) };
   } catch {
-    return { ok: false, error: 'ไม่สามารถถอดรหัสเซฟได้' };
+    return { ok: false, error: invalidMsg };
   }
 }
 
