@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.26';
+export const GAME_VERSION = '0.3.27';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -535,6 +535,9 @@ export const VEHICLE_LABELS = Object.freeze({
 export const VALID_CURB_POLICIES = Object.freeze(['allow', 'warn', 'fine']);
 export const CURB_GRACE_QUOTA = 1;
 export const DEFAULT_PARKING_FEE = 450;
+export const PARKING_CAPACITY_BY_LEVEL = Object.freeze({ 1: 10, 2: 25, 3: 50 });
+export const MAX_WEEKLY_CURB_RISK_ADD = 18;
+export const MAX_WEEKLY_CURB_FINE_VEHICLES = 6;
 
 export function deriveVehicleType(seedKey, jobId, age = 25) {
   if (safeNum(age, 25) < 18) return null;
@@ -566,13 +569,29 @@ export function getParkingAmenity(state) {
   return list.find((it) => it && it.id === 'parking') || null;
 }
 
-export function getParkingBayIds(state) {
+export function getParkingCapacity(state) {
   const park = getParkingAmenity(state);
-  if (!park) return [];
-  const count = clamp(Math.floor(safeNum(park.slots, 3)), 1, 6);
+  if (!park) return 0;
+  const lv = clamp(Math.floor(safeNum(park.level, 1)), 1, 3);
+  return PARKING_CAPACITY_BY_LEVEL[lv] || 10;
+}
+
+export function getParkingBayIds(state) {
+  const cap = getParkingCapacity(state);
+  if (cap <= 0) return [];
   const out = [];
-  for (let i = 1; i <= count; i += 1) out.push(`P${i}`);
+  for (let i = 1; i <= cap; i += 1) out.push(`P${i}`);
   return out;
+}
+
+export function getParkingOccupancy(state) {
+  const cap = getParkingCapacity(state);
+  const assign = state?.parking?.assignments || {};
+  let used = 0;
+  for (const pid of Object.values(assign)) {
+    if (typeof pid === 'string' && pid) used += 1;
+  }
+  return { used, capacity: cap, free: Math.max(0, cap - used) };
 }
 
 export function getParkingBudgetCap(person, parkingLevel = 1) {
@@ -611,10 +630,13 @@ export function pruneParkingAssignments(state) {
     curbActionWeekByPerson: cleanActWeeks,
   };
   const bayIds = getParkingBayIds(state);
+  const cap = bayIds.length;
   const rawAssign = raw.assignments && typeof raw.assignments === 'object' ? raw.assignments : {};
   const seenPersons = new Set();
 
+  // Preserve valid occupied slots (P1..P{cap} plus legacy P*b subslots) up to capacity; keep map sparse for small saves
   for (const bay of bayIds) {
+    if (seenPersons.size >= cap) break;
     const subKey = `${bay}b`;
     const mainPid = typeof rawAssign[bay] === 'string' ? rawAssign[bay] : null;
     const subPid = typeof rawAssign[subKey] === 'string' ? rawAssign[subKey] : null;
@@ -627,23 +649,21 @@ export function pruneParkingAssignments(state) {
         seenPersons.add(mainPid);
       }
     }
-    parking.assignments[bay] = cleanMain;
+    if (cleanMain) {
+      parking.assignments[bay] = cleanMain;
+    }
 
-    let cleanSub = null;
-    if (subPid && !seenPersons.has(subPid)) {
+    if (subPid && !seenPersons.has(subPid) && seenPersons.size < cap) {
       const sp = state.persons?.[subPid];
       const mainP = cleanMain ? state.persons?.[cleanMain] : null;
       const canPair = !mainP || mainP.vehicleType === 'scooter';
       if (sp && sp.status === 'active' && sp.vehicleType === 'scooter' && canPair) {
-        cleanSub = subPid;
         seenPersons.add(subPid);
-      }
-    }
-    if (cleanSub) {
-      if (!parking.assignments[bay]) {
-        parking.assignments[bay] = cleanSub;
-      } else {
-        parking.assignments[subKey] = cleanSub;
+        if (!parking.assignments[bay]) {
+          parking.assignments[bay] = subPid;
+        } else {
+          parking.assignments[subKey] = subPid;
+        }
       }
     }
   }
@@ -657,26 +677,35 @@ export function findCompatibleParkingSlot(state, vehicleType) {
   const bayIds = getParkingBayIds(state);
   if (bayIds.length === 0) return null;
   const assign = state?.parking?.assignments || {};
-
-  if (vehicleType === 'scooter') {
-    for (const bay of bayIds) {
-      const subKey = `${bay}b`;
-      const mainPid = assign[bay];
-      const mainP = mainPid ? state.persons?.[mainPid] : null;
-      if (mainP && mainP.vehicleType === 'scooter' && !assign[subKey]) {
-        return subKey;
-      }
-    }
-    for (const bay of bayIds) {
-      if (!assign[bay]) return bay;
-    }
-    return null;
-  }
+  const usedCount = Object.values(assign).filter((pid) => typeof pid === 'string' && pid).length;
+  if (usedCount >= bayIds.length) return null;
 
   for (const bay of bayIds) {
     if (!assign[bay] && !assign[`${bay}b`]) return bay;
   }
   return null;
+}
+
+export function autoAssignEligibleParking(state) {
+  const park = getParkingAmenity(state);
+  if (!park) return 0;
+  pruneParkingAssignments(state);
+  const curFee = clamp(Math.round(safeNum(state.parking?.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000);
+  const curb = getCurbParkedList(state);
+  let moved = 0;
+  for (const c of curb) {
+    if (curFee <= c.budgetCap || (state.parking.curbPolicy === 'fine' && curFee <= c.budgetCap + 100)) {
+      const freeSlot = findCompatibleParkingSlot(state, c.vehicleType);
+      if (freeSlot) {
+        state.parking.assignments[freeSlot] = c.personId;
+        moved += 1;
+      } else {
+        break;
+      }
+    }
+  }
+  pruneParkingAssignments(state);
+  return moved;
 }
 
 export function getCurbParkedList(state) {
@@ -742,11 +771,15 @@ export function assignParkingSlot(state, slotId, personId) {
   const next = cloneState(state);
   pruneParkingAssignments(next);
   const assign = next.parking.assignments;
+  const alreadyAssigned = Object.values(assign).includes(personId);
+  const usedCount = Object.values(assign).filter((pid) => typeof pid === 'string' && pid).length;
+  if (!alreadyAssigned && usedCount >= bayIds.length && !assign[slotId]) {
+    return { ok: false, error: 'PARKING_FULL', state };
+  }
 
   for (const [k, v] of Object.entries(assign)) {
     if (v === personId) {
-      if (k.endsWith('b')) delete assign[k];
-      else assign[k] = null;
+      delete assign[k];
     }
   }
 
@@ -774,12 +807,11 @@ export function unassignParkingSlot(state, slotId) {
   const next = cloneState(state);
   pruneParkingAssignments(next);
   const assign = next.parking.assignments;
-  if (!Object.prototype.hasOwnProperty.call(assign, slotId) || !assign[slotId]) {
+  if (!assign[slotId]) {
     return { ok: false, error: 'SLOT_EMPTY', state };
   }
   const pid = assign[slotId];
-  if (slotId.endsWith('b')) delete assign[slotId];
-  else assign[slotId] = null;
+  delete assign[slotId];
   pruneParkingAssignments(next);
   const p = next.persons?.[pid];
   pushLog(next, `ยกเลิกช่องจอด ${slotId}${p ? ` ของ ${p.name}` : ''}`, 'info');
@@ -1751,6 +1783,10 @@ export function getCommunalUpgradeCost(zone, amenityId, curLevel = 1) {
   if (lv >= 3) return null;
   const meta = getCommunalItemMeta(zone, amenityId);
   if (!meta) return null;
+  if (Array.isArray(meta.upgradeCosts)) {
+    const customCost = Number(meta.upgradeCosts[lv - 1]);
+    if (Number.isFinite(customCost) && customCost > 0) return Math.round(customCost);
+  }
   const baseCost = Math.max(0, Math.round(safeNum(meta.cost, 0)));
   if (lv === 1) return Math.max(2200, Math.round(baseCost * 0.75));
   return Math.max(4500, Math.round(baseCost * 1.35));
@@ -1916,6 +1952,9 @@ export function upgradeCommunalAmenity(state, zone, startSlot) {
 
   const nextLv = curLv + 1;
   next.communal[z][idx] = { ...next.communal[z][idx], level: nextLv };
+  if (z === 'B1' && curItem.id === 'parking') {
+    autoAssignEligibleParking(next);
+  }
   const meta = getCommunalItemMeta(z, curItem.id);
   pushLog(next, `อัปเกรด ${meta?.name || curItem.id} ชั้น ${z} เป็น Lv.${nextLv} (-${cost.toLocaleString()} บาท)`, 'build');
   return { ok: true, state: next, amenity: meta, level: nextLv, cost };
@@ -7806,17 +7845,7 @@ export function tickWeek(state) {
       }
     }
     pruneParkingAssignments(next);
-
-    const initialCurb = getCurbParkedList(next);
-    for (const c of initialCurb) {
-      if (curFee <= c.budgetCap || (next.parking.curbPolicy === 'fine' && curFee <= c.budgetCap + 100)) {
-        const freeSlot = findCompatibleParkingSlot(next, c.vehicleType);
-        if (freeSlot) {
-          next.parking.assignments[freeSlot] = c.personId;
-        }
-      }
-    }
-    pruneParkingAssignments(next);
+    autoAssignEligibleParking(next);
   }
 
   const curbListNow = getCurbParkedList(next);
@@ -7831,18 +7860,21 @@ export function tickWeek(state) {
     next.parking.curbPressureWeeks += 1;
     const pol = next.parking.curbPolicy;
     const guardMult = next.staff?.guard ? 0.65 : 1;
-    let riskAdd = pol === 'fine'
-      ? (7 + overflowCount * 3)
-      : (pol === 'allow' ? (4 + overflowCount * 2) : (3 + overflowCount * 2));
-    riskAdd = Math.max(1, Math.round(riskAdd * guardMult));
+    let rawRiskAdd = pol === 'fine'
+      ? Math.min(MAX_WEEKLY_CURB_RISK_ADD, 6 + overflowCount * 2)
+      : (pol === 'allow'
+        ? Math.min(10, 2 + overflowCount)
+        : Math.min(MAX_WEEKLY_CURB_RISK_ADD - 3, 3 + overflowCount * 2));
+    const riskAdd = Math.max(1, Math.round(rawRiskAdd * guardMult));
     next.parking.curbRisk = clamp(Number((next.parking.curbRisk + riskAdd).toFixed(1)), 0, 100);
 
     if (pol === 'fine') {
-      const curbFine = overflowCount * 150;
+      const finedCount = Math.min(overflowCount, MAX_WEEKLY_CURB_FINE_VEHICLES);
+      const curbFine = finedCount * 150;
       next.cash = Math.round(safeNum(next.cash, 0) + curbFine);
       next.monthlyFineIncome = Math.round(safeNum(next.monthlyFineIncome, 0) + curbFine);
       next.stats.totalFinesCollected = safeNum(next.stats.totalFinesCollected, 0) + curbFine;
-      for (const c of curbListNow) {
+      for (const c of curbListNow.slice(0, MAX_WEEKLY_CURB_FINE_VEHICLES)) {
         const tp = next.persons?.[c.personId];
         if (tp && tp.status === 'active') tp.mood = clamp(safeNum(tp.mood, 60) - 3, 0, 100);
       }

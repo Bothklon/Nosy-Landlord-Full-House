@@ -14,6 +14,7 @@ import { fnv1a } from './rng.js';
 import {
   getParkingAmenity,
   getParkingBayIds,
+  getParkingCapacity,
   getCurbParkedList,
   VALID_VEHICLE_TYPES,
 } from './engine.js';
@@ -27,8 +28,8 @@ export const CURB_HIT_H = 68;
 export const OVERFLOW_BADGE_HIT_W = 72;
 export const OVERFLOW_BADGE_HIT_H = 68;
 
-const SCOOTER_PAIR_OFFSET_X = 30;
 const DRIVE_SPEED_WORLD_PER_SEC = 115;
+export const MAX_CONCURRENT_RAMP_TRIPS = 5;
 
 const BODY_PALETTES = Object.freeze({
   scooter: ['#D95C66', '#2A727E', '#E3A72F', '#5C8D76', '#D47A42', '#4D6B99'],
@@ -336,14 +337,45 @@ function buildOverflowBadgeSvg(overflowCount, cx, cy) {
   return g;
 }
 
+function buildGarageCounterSvg(used, capacity, level, cx, cy) {
+  const isFull = capacity > 0 && used >= capacity;
+  const label = isFull ? `เต็ม ${used}/${capacity}` : `จอด ${used}/${capacity}`;
+  const g = el('g', {
+    class: 'b1-garage-counter',
+    'data-used': String(used),
+    'data-capacity': String(capacity),
+    'data-level': String(level),
+    'data-full': isFull ? '1' : '0',
+    transform: `translate(${cx.toFixed(1)} ${cy.toFixed(1)})`,
+    'pointer-events': 'none',
+  });
+  const w = isFull ? 96 : 88;
+  g.appendChild(el('rect', {
+    x: -w / 2,
+    y: -12,
+    width: w,
+    height: 22,
+    rx: 6,
+    fill: isFull ? '#D95C66' : '#14233C',
+    stroke: isFull ? '#FFFDF7' : '#F2C14E',
+    'stroke-width': 1.6,
+  }));
+  g.appendChild(thaiLabel(0, 3.5, label, {
+    size: 12,
+    fill: '#FFFDF7',
+    weight: 800,
+  }));
+  return g;
+}
+
 /**
- * Pure deterministic layout resolver for B1 parked & curb-parked vehicles.
- * When `timeOfDay` is provided (and `includeWorking` is false), hides vehicles whose
- * owner is currently working (`isPersonWorking(p, timeOfDay)`) so cars never warp back
- * into bays/curb while the resident is away at work.
+ * Pure deterministic layout resolver for B1 Garage Portal (10/25/50 capacity, parked cars hidden inside)
+ * & curb-parked vehicles.
+ * When `timeOfDay` is provided (and `includeWorking` is false), hides curb vehicles whose
+ * owner is currently working (`isPersonWorking(p, timeOfDay)`).
  * Does NOT touch DOM or RNG.
  */
-export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds }, { timeOfDay = null, includeWorking = false } = {}) {
+export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds }, { timeOfDay = null, includeWorking = false, keepParkedIds = null } = {}) {
   const bX = DIM.padX;
   const streetY = floorTopY(state, 1) + DIM.floor;
   const parkItem = getParkingAmenity(state);
@@ -351,73 +383,49 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
   const curbLaneY = streetY + VEHICLE_CURB_LANE_OFFSET_Y;
   const driveLaneY = streetY + VEHICLE_DRIVE_LANE_OFFSET_Y;
   const hideWorking = Boolean(timeOfDay && !includeWorking);
+  const isOwnerAway = (p) => hideWorking && !(keepParkedIds && p && keepParkedIds.has(p.id)) && isPersonWorking(p, timeOfDay);
 
-  // 1. B1 parked vehicles (P1..P3 + P1b..P3b), positioned dynamically from parkItem.startSlot
+  // 1. B1 Garage Portal (Lv.1=10, Lv.2=25, Lv.3=50): parked cars stay hidden inside underground garage
   const b1Vehicles = [];
+  let b1Occupancy = null;
   if (parkItem) {
     const startSlot = Math.max(0, Math.floor(Number(parkItem.startSlot) || 0));
-    const bayIds = getParkingBayIds(state);
+    const slots = Math.max(1, Math.floor(Number(parkItem.slots) || 3));
+    const garageCenterX = slotLeftX(startSlot) + (slots * DIM.slotW) / 2;
+    const portalEntryX = slotLeftX(startSlot) + 34;
+    const capacity = getParkingCapacity(state);
+    const level = Math.max(1, Math.min(3, Math.floor(Number(parkItem.level) || 1)));
     const assign = state?.parking?.assignments || {};
-    bayIds.forEach((bayId, bayIdx) => {
-      const bayCenterX = slotLeftX(startSlot + bayIdx) + DIM.slotW / 2;
-      const mainPid = assign[bayId];
-      const subPid = assign[`${bayId}b`];
-      const mainP = mainPid ? state.persons?.[mainPid] : null;
-      const subP = subPid ? state.persons?.[subPid] : null;
-      const hasMain = Boolean(mainP && mainP.status === 'active' && VALID_VEHICLE_TYPES.includes(mainP.vehicleType));
-      const hasSub = Boolean(subP && subP.status === 'active' && subP.vehicleType === 'scooter');
-      const mainAway = hideWorking && hasMain && isPersonWorking(mainP, timeOfDay);
-      const subAway = hideWorking && hasSub && isPersonWorking(subP, timeOfDay);
+    const seen = new Set();
+    let totalAssigned = 0;
 
-      if (hasMain && hasSub && mainP.vehicleType === 'scooter') {
-        if (!mainAway) {
-          b1Vehicles.push({
-            personId: mainP.id,
-            slotId: bayId,
-            bayIdx,
-            vehicleType: 'scooter',
-            x: bayCenterX - SCOOTER_PAIR_OFFSET_X,
-            y: b1FloorY,
-            facing: 1,
-          });
-        }
-        if (!subAway) {
-          b1Vehicles.push({
-            personId: subP.id,
-            slotId: `${bayId}b`,
-            bayIdx,
-            vehicleType: 'scooter',
-            x: bayCenterX + SCOOTER_PAIR_OFFSET_X,
-            y: b1FloorY,
-            facing: -1,
-          });
-        }
-      } else if (hasMain) {
-        if (!mainAway) {
-          b1Vehicles.push({
-            personId: mainP.id,
-            slotId: bayId,
-            bayIdx,
-            vehicleType: mainP.vehicleType,
-            x: bayCenterX,
-            y: b1FloorY,
-            facing: (fnv1a(mainP.id) % 2 === 0) ? 1 : -1,
-          });
-        }
-      } else if (hasSub) {
-        if (!subAway) {
-          b1Vehicles.push({
-            personId: subP.id,
-            slotId: `${bayId}b`,
-            bayIdx,
-            vehicleType: 'scooter',
-            x: bayCenterX,
-            y: b1FloorY,
-            facing: 1,
-          });
-        }
+    for (const [slotId, pid] of Object.entries(assign)) {
+      if (typeof pid !== 'string' || !pid || seen.has(pid)) continue;
+      const p = state.persons?.[pid];
+      if (!p || p.status !== 'active' || !VALID_VEHICLE_TYPES.includes(p.vehicleType)) continue;
+      seen.add(pid);
+      totalAssigned += 1;
+      if (!isOwnerAway(p)) {
+        b1Vehicles.push({
+          personId: p.id,
+          slotId,
+          vehicleType: p.vehicleType,
+          x: portalEntryX,
+          y: b1FloorY,
+          facing: 1,
+        });
       }
-    });
+    }
+
+    b1Occupancy = {
+      used: totalAssigned,
+      parkedNow: b1Vehicles.length,
+      capacity,
+      level,
+      x: garageCenterX,
+      y: streetY + B1_GROUND_GAP + 20,
+      portalEntryX,
+    };
   }
 
   // 2. Curb-parked overflow vehicles (deterministic order & stable slot positions)
@@ -444,7 +452,7 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
 
   const curbVehicles = [];
   slottedCurb.forEach((item, idx) => {
-    if (hideWorking && isPersonWorking(state.persons?.[item.personId], timeOfDay)) return;
+    if (isOwnerAway(state.persons?.[item.personId])) return;
     curbVehicles.push({
       ...item,
       x: slotCenters[idx],
@@ -456,7 +464,7 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
   });
 
   const overflowCount = hideWorking
-    ? overflowPool.filter((item) => !isPersonWorking(state.persons?.[item.personId], timeOfDay)).length
+    ? overflowPool.filter((item) => !isOwnerAway(state.persons?.[item.personId])).length
     : overflowPool.length;
 
   const overflowBadge = overflowCount > 0
@@ -478,6 +486,7 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
     rampCenterX: bX + 33, // midpoint of bX + 8 .. bX + 58
     maxCurbSlots,
     b1Vehicles,
+    b1Occupancy,
     curbVehicles,
     overflowBadge,
     totalCurbCount: curbVehicles.length + overflowCount,
@@ -487,29 +496,24 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
 /**
  * Stateless one-shot sync used during renderBuildingWorld() and redraw.patchDynamicVisuals().
  */
-export function syncVehiclesLayer(worldEl, state, geom, { activeTransitIds = null, timeOfDay = null } = {}) {
+export function syncVehiclesLayer(worldEl, state, geom, { activeTransitIds = null, timeOfDay = null, keepParkedIds = null } = {}) {
   if (!worldEl || !state || !geom) return null;
-  const layout = computeVehicleLayout(state, geom, { timeOfDay });
+  const layout = computeVehicleLayout(state, geom, { timeOfDay, keepParkedIds });
   const actorsLayer = getWorldChild(worldEl, 'actors-layer');
   const layerLiveFx = getWorldChild(worldEl, 'layer-live-fx');
   const layerHits = getWorldChild(worldEl, 'layer-hits');
 
-  // 1. B1 Parked Vehicles sub-layer INSIDE #actors-layer BEFORE walking actors (.paper-actor)
+  // 1. B1 Garage Portal sub-layer INSIDE #actors-layer:
+  //    Zero parked .b1-vehicle SVGs (cars hide inside underground garage); render live occupancy counter only!
   if (actorsLayer) {
     const b1Layer = ensureChildGroup(actorsLayer, 'b1-vehicles-layer', {
       beforeFirstChild: true,
       pointerEvents: 'none',
     });
     clearChildren(b1Layer);
-    for (const v of layout.b1Vehicles) {
-      if (activeTransitIds && activeTransitIds.has(v.personId)) continue;
-      const node = buildVehicleSvg(v.vehicleType, v.personId, {
-        facing: v.facing,
-        className: 'live-vehicle b1-vehicle',
-      });
-      node.setAttribute('data-slot-id', v.slotId);
-      node.setAttribute('transform', `translate(${v.x.toFixed(1)} ${v.y.toFixed(1)})`);
-      b1Layer.appendChild(node);
+    if (layout.hasParking && layout.b1Occupancy) {
+      const occ = layout.b1Occupancy;
+      b1Layer.appendChild(buildGarageCounterSvg(occ.used, occ.capacity, occ.level, occ.x, occ.y));
     }
   }
 
@@ -597,6 +601,8 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     : () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
         : false);
+  const getBoardingIds = typeof opts.getBoardingIds === 'function' ? opts.getBoardingIds : null;
+  const onVehicleParked = typeof opts.onVehicleParked === 'function' ? opts.onVehicleParked : null;
 
   const activeTrips = new Map(); // personId -> trip state
   const prevWorkingMap = new Map(); // personId -> boolean
@@ -615,10 +621,9 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     const driveY = layout.driveLaneY;
 
     if (sourceInfo.origin === 'b1') {
+      // Garage Portal: car emerges from underground tunnel mouth (#b1-ramp-clip) onto street, or descends & hides
       const ptsOut = [
-        { x: sourceInfo.x, y: layout.b1FloorY, layer: 'b1', clipped: false },
-        { x: rampX, y: layout.b1FloorY, layer: 'b1', clipped: false },
-        { x: rampX, y: layout.b1Y - 2, layer: 'street', clipped: true },
+        { x: rampX, y: layout.b1Y + 6, layer: 'street', clipped: true },
         { x: rampX, y: driveY, layer: 'street', clipped: true },
         { x: exitX, y: driveY, layer: 'street', clipped: false },
       ];
@@ -633,8 +638,19 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     return direction === 'out' ? ptsCurbOut : ptsCurbOut.slice().reverse();
   }
 
-  function spawnTrip(personId, vehicleType, layout, sourceInfo, direction) {
+  function countActiveRampTrips() {
+    let n = 0;
+    for (const t of activeTrips.values()) {
+      if (t.origin === 'b1') n += 1;
+    }
+    return n;
+  }
+
+  function spawnTrip(personId, vehicleType, layout, sourceInfo, direction, { respectCap = false } = {}) {
     if (prefersReducedMotion()) return false;
+    if (respectCap && sourceInfo.origin === 'b1' && countActiveRampTrips() >= MAX_CONCURRENT_RAMP_TRIPS) {
+      return false;
+    }
     const waypoints = buildTripWaypoints(layout, sourceInfo, direction);
     if (waypoints.length < 2) return false;
     activeTrips.set(personId, {
@@ -646,6 +662,8 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
       segIdx: 0,
       x: waypoints[0].x,
       y: waypoints[0].y,
+      alightX: sourceInfo.x,
+      alightY: sourceInfo.y,
       layer: waypoints[0].layer,
       clipped: Boolean(waypoints[0].clipped),
       facing: waypoints[1].x >= waypoints[0].x ? 1 : -1,
@@ -714,6 +732,8 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
       }
     }
 
+    const boardingIds = getBoardingIds ? getBoardingIds() : null;
+
     if (prefersReducedMotion()) {
       activeTrips.clear();
     } else {
@@ -723,7 +743,11 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
         if (prevWorkingMap.has(pid)) {
           const wasWorking = prevWorkingMap.get(pid);
           if (workingNow !== wasWorking && !activeTrips.has(pid)) {
-            spawnTrip(pid, src.vehicleType, fullLayout, src, workingNow ? 'out' : 'in');
+            if (workingNow && boardingIds && boardingIds.has(pid)) {
+              // Hold vehicle until the resident finishes walking to the B1 garage portal / curb car
+            } else {
+              spawnTrip(pid, src.vehicleType, fullLayout, src, workingNow ? 'out' : 'in', { respectCap: true });
+            }
           }
         }
         prevWorkingMap.set(pid, workingNow);
@@ -738,6 +762,7 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     const visibleLayout = syncVehiclesLayer(worldEl, state, geom, {
       timeOfDay,
       activeTransitIds: activeTrips.size > 0 ? new Set(activeTrips.keys()) : null,
+      keepParkedIds: boardingIds && boardingIds.size > 0 ? boardingIds : null,
     });
     lastLayout = visibleLayout;
     renderActiveTrips();
@@ -763,6 +788,7 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     const stepDist = (DRIVE_SPEED_WORLD_PER_SEC * effSpeed * dtMs) / 1000;
     let movedCount = 0;
     let completedAny = false;
+    const completedInTrips = [];
 
     for (const [pid, trip] of activeTrips.entries()) {
       let rem = stepDist;
@@ -788,6 +814,15 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
         movedCount += 1;
       }
       if (trip.segIdx >= trip.waypoints.length - 1) {
+        if (trip.direction === 'in') {
+          completedInTrips.push({
+            personId: pid,
+            origin: trip.origin,
+            x: Number.isFinite(trip.alightX) ? trip.alightX : trip.x,
+            y: Number.isFinite(trip.alightY) ? trip.alightY : trip.y,
+            vehicleType: trip.vehicleType,
+          });
+        }
         activeTrips.delete(pid);
         completedAny = true;
       }
@@ -796,10 +831,19 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     if (completedAny) {
       const geom = getGeom(state);
       const tod = timeOfDay || lastTimeOfDay;
+      const boardingIds = getBoardingIds ? getBoardingIds() : null;
       lastLayout = syncVehiclesLayer(worldEl, state, geom, {
         timeOfDay: tod,
         activeTransitIds: activeTrips.size > 0 ? new Set(activeTrips.keys()) : null,
+        keepParkedIds: boardingIds && boardingIds.size > 0 ? boardingIds : null,
       });
+      if (onVehicleParked && completedInTrips.length > 0) {
+        for (const info of completedInTrips) {
+          if (!isPersonWorking(state.persons?.[info.personId], tod)) {
+            onVehicleParked(info.personId, info, state, tod);
+          }
+        }
+      }
     }
     renderActiveTrips();
     return { movedCount, activeTrips: activeTrips.size };
@@ -817,13 +861,47 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     if (!src) return false;
     const ok = spawnTrip(personId, src.vehicleType, fullLayout, src, direction === 'in' ? 'in' : 'out');
     if (ok) {
+      const boardingIds = getBoardingIds ? getBoardingIds() : null;
       lastLayout = syncVehiclesLayer(worldEl, state, geom, {
         timeOfDay: tod,
         activeTransitIds: new Set(activeTrips.keys()),
+        keepParkedIds: boardingIds && boardingIds.size > 0 ? boardingIds : null,
       });
       renderActiveTrips();
     }
     return ok;
+  }
+
+  function launchDeparture(personId, state, timeOfDay = null) {
+    prevWorkingMap.set(personId, true);
+    if (!state || !personId || prefersReducedMotion()) return false;
+    const tod = timeOfDay || lastTimeOfDay;
+    const geom = getGeom(state);
+    const fullLayout = computeVehicleLayout(state, geom, { timeOfDay: tod, includeWorking: true });
+    fullLayout.bounds = geom.bounds;
+    const b1Match = fullLayout.b1Vehicles.find((v) => v.personId === personId);
+    const curbMatch = fullLayout.curbVehicles.find((v) => v.personId === personId);
+    const src = b1Match ? { ...b1Match, origin: 'b1' } : (curbMatch ? { ...curbMatch, origin: 'curb' } : null);
+    if (!src) return false;
+    const ok = spawnTrip(personId, src.vehicleType, fullLayout, src, 'out', { respectCap: true });
+    if (ok) {
+      const boardingIds = getBoardingIds ? getBoardingIds() : null;
+      lastLayout = syncVehiclesLayer(worldEl, state, geom, {
+        timeOfDay: tod,
+        activeTransitIds: new Set(activeTrips.keys()),
+        keepParkedIds: boardingIds && boardingIds.size > 0 ? boardingIds : null,
+      });
+      renderActiveTrips();
+    }
+    return ok;
+  }
+
+  function isDrivingIn(personId) {
+    return activeTrips.get(personId)?.direction === 'in';
+  }
+
+  function hasActiveTrip(personId) {
+    return activeTrips.has(personId);
   }
 
   function bindWorld(nextWorldEl) {
@@ -858,6 +936,9 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     syncVehicles,
     step,
     triggerCommuteTrip,
+    launchDeparture,
+    isDrivingIn,
+    hasActiveTrip,
     reset,
     getSnapshot,
   };

@@ -2277,27 +2277,179 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
     });
 
     if (item.id === 'parking') {
-      // 3-slot underground parking bay (slotW * 3)
-      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: '#2B3A4D' }));
-      itemG.appendChild(el('rect', { x: 0, y: ih - 18, width: iw, height: 18, fill: '#3A4A5E' }));
-      // Hanging overhead fluorescent bars
-      for (let s = 0; s < slots; s += 1) {
-        const cx = s * DIM.slotW + DIM.slotW / 2;
-        itemG.appendChild(el('rect', { x: cx - 28, y: 6, width: 56, height: 4, rx: 2, fill: '#E8F7FF' }));
-        // Bay divider + bay number P1..P3 (clear vertical gap below overhead zone sign)
-        if (s > 0) {
-          itemG.appendChild(el('rect', { x: s * DIM.slotW - 2, y: 35, width: 3, height: ih - 39, fill: '#F2C14E', opacity: 0.75 }));
-        }
-        itemG.appendChild(thaiLabel(cx, 32, `P${s + 1}`, { size: 12, fill: '#F2C14E', weight: 800 }));
+      // Closed baked underground garage portal (Lv.1 = 10, Lv.2 = 25, Lv.3 = 50 cars)
+      // Zero live parked cars rendered inside B1; vehicles enter/exit via ramp portal.
+      const cap = lv >= 3 ? 50 : lv === 2 ? 25 : 10;
+      const wallCol = lv >= 3 ? '#1C2A3C' : lv === 2 ? '#233245' : '#2B3A4D';
+      const floorCol = lv >= 3 ? '#2B3B4E' : '#3A4A5E';
+      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: wallCol }));
+      itemG.appendChild(el('rect', { x: 0, y: ih - 16, width: iw, height: 16, fill: floorCol }));
+
+      // Overhead light bars (positioned left & right, leaving center clear for live .b1-garage-counter)
+      itemG.appendChild(el('rect', {
+        x: 16,
+        y: 22,
+        width: 88,
+        height: 3.5,
+        rx: 1.5,
+        fill: lv >= 3 ? '#FFF2B8' : '#E8F7FF',
+        opacity: 0.9,
+      }));
+      itemG.appendChild(el('rect', {
+        x: iw - 116,
+        y: 22,
+        width: 96,
+        height: 3.5,
+        rx: 1.5,
+        fill: lv >= 3 ? '#FFF2B8' : '#E8F7FF',
+        opacity: 0.9,
+      }));
+      // Center ceiling hanger bars framing the live .b1-garage-counter (y=4..26 in itemG coords)
+      itemG.appendChild(el('rect', { x: iw / 2 - 36, y: 0, width: 2.5, height: 6, fill: '#14233C' }));
+      itemG.appendChild(el('rect', { x: iw / 2 + 33.5, y: 0, width: 2.5, height: 6, fill: '#14233C' }));
+
+      // Left Garage Entry Portal (aligned with portalEntryX = slotLeftX + 34)
+      const gateX = 12;
+      const gateY = 29;
+      const gateW = 96;
+      const gateH = ih - 39;
+      itemG.appendChild(el('rect', {
+        x: gateX - 3,
+        y: gateY - 2,
+        width: gateW + 6,
+        height: gateH + 2,
+        rx: 3,
+        fill: '#14233C',
+      }));
+      itemG.appendChild(el('rect', {
+        x: gateX,
+        y: gateY,
+        width: gateW,
+        height: gateH,
+        rx: 2,
+        fill: '#0E1726',
+      }));
+      // Partial rolled-up shutter slats at portal top
+      for (let sy = 0; sy < 3; sy += 1) {
+        itemG.appendChild(el('rect', {
+          x: gateX + 2,
+          y: gateY + 2 + sy * 4,
+          width: gateW - 4,
+          height: 2.5,
+          fill: lv >= 3 ? '#4C647E' : '#364A61',
+        }));
       }
-      // Phase 3: Static parked cars removed from baked L2-L3 plate; dynamic SVG vehicles render in #b1-vehicles-layer.
+      // Portal safety side posts + entry indicator light
+      itemG.appendChild(el('rect', { x: gateX - 5, y: gateY + 6, width: 4, height: gateH - 6, fill: '#F2C14E' }));
+      itemG.appendChild(el('rect', { x: gateX + gateW + 1, y: gateY + 6, width: 4, height: gateH - 6, fill: '#F2C14E' }));
+      itemG.appendChild(el('circle', { cx: gateX + gateW + 3, cy: gateY + 2, r: 2.8, fill: '#45C486' }));
+      itemG.appendChild(thaiLabel(gateX + gateW / 2, gateY + 26, 'ทางเข้าลานใน', {
+        size: 12,
+        fill: '#F2C14E',
+        weight: 800,
+      }));
+
+      // Level-specific baked interior visuals (x = 124 .. iw - 12, y >= 30 clear of live counter)
+      const intX = 124;
+      const intW = Math.max(120, iw - intX - 12);
+      if (lv === 1) {
+        // Lv.1 (10 cars): 2 recessed shadowed alcoves with static flat parked-car rear silhouettes
+        const alcoveCount = Math.max(2, slots - 1);
+        const alcoveGap = 10;
+        const alcoveW = Math.floor((intW - alcoveGap * (alcoveCount - 1)) / alcoveCount);
+        for (let a = 0; a < alcoveCount; a += 1) {
+          const ax = intX + a * (alcoveW + alcoveGap);
+          itemG.appendChild(el('rect', { x: ax, y: 30, width: alcoveW, height: ih - 42, rx: 2, fill: '#1D2B3B' }));
+          // Static silhouette of parked car rear (flat papercut, zero live DOM)
+          const carW = Math.min(48, alcoveW - 22);
+          const carX = ax + Math.round((alcoveW - carW) / 2);
+          const carY = ih - 32;
+          itemG.appendChild(el('rect', { x: carX + 6, y: carY - 8, width: carW - 12, height: 10, rx: 2, fill: '#3A4F68' }));
+          itemG.appendChild(el('rect', { x: carX, y: carY, width: carW, height: 13, rx: 2.5, fill: '#49617D' }));
+          itemG.appendChild(el('rect', { x: carX + 3, y: carY + 3, width: 6, height: 3, rx: 1, fill: '#D95C66' }));
+          itemG.appendChild(el('rect', { x: carX + carW - 9, y: carY + 3, width: 6, height: 3, rx: 1, fill: '#D95C66' }));
+          itemG.appendChild(el('rect', { x: carX + 5, y: carY + 13, width: 8, height: 3, fill: '#14233C' }));
+          itemG.appendChild(el('rect', { x: carX + carW - 13, y: carY + 13, width: 8, height: 3, fill: '#14233C' }));
+        }
+      } else if (lv === 2) {
+        // Lv.2 (25 cars): Boom barrier + yellow-black safety pillar + deeper 3-bay silhouettes
+        itemG.appendChild(el('rect', { x: intX - 4, y: ih - 36, width: 8, height: 22, rx: 1.5, fill: '#F2C14E', stroke: '#14233C', 'stroke-width': 1 }));
+        itemG.appendChild(el('path', {
+          d: `M${intX + 2} ${ih - 33} L${intX + 34} ${ih - 46}`,
+          stroke: '#D95C66',
+          'stroke-width': 3.5,
+          'stroke-linecap': 'round',
+        }));
+        itemG.appendChild(el('path', {
+          d: `M${intX + 10} ${ih - 36} L${intX + 26} ${ih - 43}`,
+          stroke: '#FBF5E6',
+          'stroke-width': 2.5,
+          'stroke-dasharray': '5 5',
+        }));
+        const galX = intX + 40;
+        const galW = Math.max(96, intW - 40);
+        itemG.appendChild(el('rect', { x: galX, y: 30, width: galW, height: ih - 42, rx: 2, fill: '#162333' }));
+        const bayCount = 3;
+        const bayW = galW / bayCount;
+        for (let b = 0; b < bayCount; b += 1) {
+          const bx = galX + b * bayW;
+          if (b > 0) {
+            itemG.appendChild(el('rect', { x: bx - 1.5, y: 32, width: 3, height: ih - 46, fill: '#F2C14E', opacity: 0.7 }));
+          }
+          const cw = Math.min(44, bayW - 14);
+          const cx = bx + (bayW - cw) / 2;
+          const cy = ih - 31;
+          itemG.appendChild(el('rect', { x: cx + 5, y: cy - 8, width: cw - 10, height: 9, rx: 2, fill: b === 1 ? '#2A727E' : '#4E6782' }));
+          itemG.appendChild(el('rect', { x: cx, y: cy, width: cw, height: 12, rx: 2, fill: b === 1 ? '#368796' : '#5E7A96' }));
+          itemG.appendChild(el('rect', { x: cx + 3, y: cy + 3, width: 5, height: 2.8, rx: 1, fill: '#D95C66' }));
+          itemG.appendChild(el('rect', { x: cx + cw - 8, y: cy + 3, width: 5, height: 2.8, rx: 1, fill: '#D95C66' }));
+        }
+      } else {
+        // Lv.3 (50 cars): 2-tier automated Car Stacker steel tower (navy + brass) with stacked silhouettes
+        itemG.appendChild(el('rect', { x: intX, y: 30, width: intW, height: ih - 42, rx: 2, fill: '#131E2E' }));
+        const colCount = 3;
+        const colW = intW / colCount;
+        const upperDeckY = 50;
+        const lowerDeckY = ih - 17;
+        itemG.appendChild(el('rect', { x: intX + 3, y: upperDeckY, width: intW - 6, height: 3.5, fill: '#F2C14E' }));
+        itemG.appendChild(el('rect', { x: intX + 3, y: lowerDeckY, width: intW - 6, height: 3, fill: '#B6841A' }));
+        for (let c = 0; c < colCount; c += 1) {
+          const cx = intX + c * colW;
+          itemG.appendChild(el('rect', { x: cx + 2, y: 30, width: 4, height: ih - 42, fill: '#F2C14E', opacity: 0.85 }));
+          const cw = Math.min(46, colW - 18);
+          const carLeft = cx + (colW - cw) / 2;
+          const topCol = c === 1 ? '#D95C66' : c === 2 ? '#2A727E' : '#6A83A0';
+          itemG.appendChild(el('rect', { x: carLeft + 6, y: upperDeckY - 14, width: cw - 12, height: 6.5, rx: 1.5, fill: topCol }));
+          itemG.appendChild(el('rect', { x: carLeft, y: upperDeckY - 8.5, width: cw, height: 7.5, rx: 2, fill: topCol }));
+          itemG.appendChild(el('rect', { x: carLeft + 3, y: upperDeckY - 6, width: 5, height: 2.2, fill: '#FFF3B8' }));
+          itemG.appendChild(el('rect', { x: carLeft + cw - 8, y: upperDeckY - 6, width: 5, height: 2.2, fill: '#FFF3B8' }));
+          const botCol = c === 0 ? '#E3A72F' : c === 2 ? '#D95C66' : '#4E7AA8';
+          itemG.appendChild(el('rect', { x: carLeft + 6, y: lowerDeckY - 13.5, width: cw - 12, height: 6, rx: 1.5, fill: botCol }));
+          itemG.appendChild(el('rect', { x: carLeft, y: lowerDeckY - 8, width: cw, height: 7.5, rx: 2, fill: botCol }));
+          itemG.appendChild(el('rect', { x: carLeft + 3, y: lowerDeckY - 5.5, width: 5, height: 2.2, fill: '#D95C66' }));
+          itemG.appendChild(el('rect', { x: carLeft + cw - 8, y: lowerDeckY - 5.5, width: 5, height: 2.2, fill: '#D95C66' }));
+        }
+        itemG.appendChild(el('rect', { x: intX + intW - 6, y: 30, width: 4, height: ih - 42, fill: '#F2C14E', opacity: 0.85 }));
+      }
+
       // Hazard yellow/dark curb strip
       for (let hx = 4; hx < iw - 12; hx += 18) {
         itemG.appendChild(el('rect', { x: hx, y: ih - 5, width: 10, height: 4, fill: '#F2C14E' }));
       }
-      itemG.appendChild(paperSign(iw / 2 - 82, 1, 164, 17, `ลานจอดรถใต้หอ (${slots} ช่อง)`, {
+      // Left-aligned zone sign (x = 8..154) & right-aligned level badge (x = iw-130..iw-8),
+      // keeping center (iw/2 - 52 .. iw/2 + 52) 100% open for live .b1-garage-counter
+      const signText = lv >= 3
+        ? 'ลิฟต์จอดรถใต้หอ'
+        : 'โรงจอดรถใต้หอ';
+      itemG.appendChild(paperSign(8, 2, 134, 17, signText, {
         frameFill: P.navyDeep,
         innerFill: P.creamCore,
+        accentStroke: P.mustard,
+        textFill: P.navyDeep,
+      }));
+      itemG.appendChild(paperSign(iw - 134, 2, 126, 17, `Lv.${lv} · จุ ${cap} คัน`, {
+        frameFill: lv >= 3 ? '#B6841A' : P.navyDeep,
+        innerFill: lv >= 3 ? '#FFF6DD' : P.creamCore,
         accentStroke: P.mustard,
         textFill: P.navyDeep,
       }));
@@ -2393,18 +2545,20 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       }));
     }
 
-    // Crisp Lv.x badge at top-right of every B1 item
-    itemG.appendChild(paperShape(RR(iw - 40, 3, 36, 16, 4), lv >= 3 ? P.mustard : P.navyDeep, {
-      shadow: 1,
-      rim: true,
-      rimColor: P.creamCore,
-      rimOpacity: 0.75,
-    }));
-    itemG.appendChild(thaiLabel(iw - 22, 14.5, `Lv.${lv}`, {
-      size: 11,
-      fill: lv >= 3 ? P.navyDeep : P.creamCore,
-      weight: 800,
-    }));
+    // Crisp Lv.x badge at top-right of every B1 item (skip parking — already shown on top-right capacity sign)
+    if (item.id !== 'parking') {
+      itemG.appendChild(paperShape(RR(iw - 40, 3, 36, 16, 4), lv >= 3 ? P.mustard : P.navyDeep, {
+        shadow: 1,
+        rim: true,
+        rimColor: P.creamCore,
+        rimOpacity: 0.75,
+      }));
+      itemG.appendChild(thaiLabel(iw - 22, 14.5, `Lv.${lv}`, {
+        size: 11,
+        fill: lv >= 3 ? P.navyDeep : P.creamCore,
+        weight: 800,
+      }));
+    }
 
     gBack.appendChild(itemG);
   }

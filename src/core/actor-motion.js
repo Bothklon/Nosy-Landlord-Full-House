@@ -18,6 +18,8 @@
 import { setActorCarryProp } from './avatar-base.js';
 
 export const CORRIDOR_FADE_MS = 180;
+export const BOARD_VEHICLE_MS = 240;
+export const ALIGHT_VEHICLE_MS = 220;
 
 function defaultPrefersReducedMotion() {
   return typeof window !== 'undefined'
@@ -49,6 +51,8 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   const checkReducedMotion = typeof opts.prefersReducedMotion === 'function'
     ? opts.prefersReducedMotion
     : defaultPrefersReducedMotion;
+  const onBoardVehicle = typeof opts.onBoardVehicle === 'function' ? opts.onBoardVehicle : null;
+  const isVehicleDrivingIn = typeof opts.isVehicleDrivingIn === 'function' ? opts.isVehicleDrivingIn : null;
 
   let rootEl = worldEl;
   const actors = new Map();
@@ -168,6 +172,8 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
         && a.waypoints[0].kind !== 'corridor_warp'
         && a.waypoints[0].kind !== 'elevator_ride'
         && a.waypoints[0].kind !== 'wait'
+        && a.waypoints[0].kind !== 'board_vehicle'
+        && a.waypoints[0].kind !== 'alight_vehicle'
         && a.waypoints[0].kind !== 'hide_off_map'
         && !a.corridorPhase;
       const bobY = isWalking ? -Math.abs(Math.sin(a.bobPhase)) * 4.2 : 0;
@@ -213,7 +219,12 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     const filtered = [];
     for (let i = 0; i < waypoints.length; i += 1) {
       const wp = waypoints[i];
-      if (i === 0 && wp.kind !== 'corridor_warp' && wp.kind !== 'wait' && wp.kind !== 'hide_off_map'
+      if (i === 0
+        && wp.kind !== 'corridor_warp'
+        && wp.kind !== 'wait'
+        && wp.kind !== 'board_vehicle'
+        && wp.kind !== 'alight_vehicle'
+        && wp.kind !== 'hide_off_map'
         && Math.hypot(wp.x - a.x, wp.y - a.y) < 1) {
         continue;
       }
@@ -226,7 +237,6 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   }
 
   function buildCommuteOutRoute(state, a, desc) {
-    const exitX = a.commuteSide === 'left' ? desc.offMapLeftX : desc.offMapRightX;
     const from = {
       x: a.x,
       y: a.y,
@@ -235,6 +245,41 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       doorX: desc.doorX,
       slot: desc.slot,
     };
+
+    const spot = desc.vehicleSpot;
+    if (spot && !checkReducedMotion()) {
+      a.boardingVehicle = spot;
+      if (spot.origin === 'curb') {
+        const toSidewalk = {
+          x: spot.x,
+          y: desc.streetY,
+          floor: 0,
+          zone: 'street',
+        };
+        const route = adapter.buildRoute(state, from, toSidewalk, {
+          corridorWarp: true,
+          streetY: desc.streetY,
+        });
+        route.push({ x: spot.x, y: spot.y, kind: 'street', floor: 0, zone: 'street' });
+        route.push({ kind: 'board_vehicle', durationMs: BOARD_VEHICLE_MS, spot });
+        return route;
+      }
+      const toB1 = {
+        x: spot.x,
+        y: spot.y,
+        floor: -1,
+        zone: 'b1',
+      };
+      const route = adapter.buildRoute(state, from, toB1, {
+        corridorWarp: true,
+        streetY: desc.streetY,
+      });
+      route.push({ kind: 'board_vehicle', durationMs: BOARD_VEHICLE_MS, spot });
+      return route;
+    }
+
+    a.boardingVehicle = null;
+    const exitX = a.commuteSide === 'left' ? desc.offMapLeftX : desc.offMapRightX;
     const to = {
       x: exitX,
       y: desc.streetY,
@@ -270,6 +315,74 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       corridorWarp: true,
       streetY: desc.streetY,
     });
+  }
+
+  function startAlightFromVehicle(a, desc, state, spot = null) {
+    const s = spot || desc.vehicleSpot || null;
+    const reduced = Boolean(checkReducedMotion());
+    a.boardingVehicle = null;
+    a.awaitVehicleTimerMs = 0;
+    a.staggerDelayMs = 0;
+    a.carryProp = null;
+
+    if (s) {
+      const isB1 = s.origin === 'b1';
+      a.x = s.x;
+      a.y = s.y;
+      a.floor = isB1 ? -1 : 0;
+      a.zone = isB1 ? 'b1' : 'street';
+      a.hidden = false;
+
+      let route;
+      if (isB1) {
+        route = buildCommuteInRoute(state, a, desc);
+      } else {
+        const fromSidewalk = {
+          x: s.x,
+          y: desc.streetY,
+          floor: 0,
+          zone: 'street',
+          doorX: desc.doorX,
+          slot: desc.slot,
+        };
+        const toRoom = {
+          x: desc.homePos.x,
+          y: desc.homePos.y,
+          floor: desc.floor,
+          zone: 'room',
+          doorX: desc.doorX,
+          slot: desc.slot,
+        };
+        const walkHome = adapter.buildRoute(state, fromSidewalk, toRoom, {
+          corridorWarp: true,
+          streetY: desc.streetY,
+        });
+        route = [
+          { x: s.x, y: desc.streetY, kind: 'street', floor: 0, zone: 'street' },
+          ...walkHome.slice(1),
+        ];
+      }
+      if (!reduced) {
+        route.unshift({ kind: 'alight_vehicle', durationMs: ALIGHT_VEHICLE_MS });
+      }
+      setWaypoints(a, route, 'commute_in', 1);
+      if (!reduced && a.waypoints[0]?.kind === 'alight_vehicle') {
+        a.opacity = 0;
+      }
+      applyActorDom(a.id, a);
+      return true;
+    }
+
+    // Fallback when vehicle spot disappeared: walk in cleanly from front door
+    a.x = desc.frontDoorX;
+    a.y = desc.streetY;
+    a.floor = 0;
+    a.zone = 'street';
+    a.hidden = false;
+    const route = buildCommuteInRoute(state, a, desc);
+    setWaypoints(a, route, 'commute_in', 1);
+    applyActorDom(a.id, a);
+    return true;
   }
 
   function startF1ErrandFor(a, desc, state, forcedSlotIdx = null) {
@@ -439,6 +552,8 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
           errandCooldownMs: nextErrandDelayMs(),
           sneakCooldownMs: nextSneakDelayMs(),
           nightSettled: false,
+          boardingVehicle: null,
+          awaitVehicleTimerMs: 0,
         };
         if (doMoveIn) {
           const moveInRoute = buildCommuteInRoute(state, a, desc);
@@ -472,6 +587,16 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
         a.state = 'room_idle';
         a.mode = 'idle';
         a.nightSettled = false;
+        a.boardingVehicle = null;
+        a.awaitVehicleTimerMs = 0;
+        applyActorDom(desc.id, a);
+      }
+
+      // If walking to B1 vehicle but B1 parking was demolished/unassigned mid-walk, fall back to walking off-map
+      if (a.boardingVehicle && !desc.vehicleSpot && a.desiredWorking) {
+        a.boardingVehicle = null;
+        const route = buildCommuteOutRoute(state, a, desc);
+        setWaypoints(a, route, 'commute_out', 1);
         applyActorDom(desc.id, a);
       }
 
@@ -481,24 +606,47 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
         a.desiredWorking = nextWorking;
         a.carryProp = null;
         a.nightSettled = false;
+        a.boardingVehicle = null;
+        a.awaitVehicleTimerMs = 0;
         a.staggerDelayMs = 300 + rng.int(0, 2700); // 0.3..3.0s stagger
 
         if (nextWorking) {
-          a.hidden = false;
-          const route = buildCommuteOutRoute(state, a, desc);
-          setWaypoints(a, route, 'commute_out', 1);
-        } else {
-          // Returning from off_map: spawn at the SAME off-map edge they exited from
-          if (a.state === 'off_map' || a.hidden) {
-            const exitX = a.commuteSide === 'left' ? desc.offMapLeftX : desc.offMapRightX;
-            a.x = exitX;
-            a.y = desc.streetY;
-            a.floor = 0;
-            a.zone = 'street';
-            a.hidden = true; // stays hidden during staggerDelayMs, then unhides when moving
+          if (a.state === 'await_vehicle_park' && a.hidden) {
+            // Shift flipped back to working while car was still driving in -> stay off_map
+            a.waypoints = [];
+            a.state = 'off_map';
+            a.mode = 'off_map';
+            a.hidden = true;
+            a.staggerDelayMs = 0;
+          } else {
+            a.hidden = false;
+            const route = buildCommuteOutRoute(state, a, desc);
+            setWaypoints(a, route, 'commute_out', 1);
           }
-          const route = buildCommuteInRoute(state, a, desc);
-          setWaypoints(a, route, 'commute_in', 1);
+        } else {
+          // Returning from off_map: if resident has a visible vehicle & motion enabled, wait for car to park then alight!
+          if (a.state === 'off_map' || a.hidden) {
+            if (desc.vehicleSpot && !checkReducedMotion()) {
+              a.waypoints = [];
+              a.state = 'await_vehicle_park';
+              a.mode = 'await_vehicle_park';
+              a.hidden = true;
+              a.staggerDelayMs = 0;
+              a.awaitVehicleTimerMs = 0;
+            } else {
+              const exitX = a.commuteSide === 'left' ? desc.offMapLeftX : desc.offMapRightX;
+              a.x = exitX;
+              a.y = desc.streetY;
+              a.floor = 0;
+              a.zone = 'street';
+              a.hidden = true; // stays hidden during staggerDelayMs, then unhides when moving
+              const route = buildCommuteInRoute(state, a, desc);
+              setWaypoints(a, route, 'commute_in', 1);
+            }
+          } else {
+            const route = buildCommuteInRoute(state, a, desc);
+            setWaypoints(a, route, 'commute_in', 1);
+          }
         }
         applyActorDom(desc.id, a);
       }
@@ -603,6 +751,19 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
         continue;
       }
 
+      // Waiting inside returning vehicle until it parks in B1/curb
+      if (a.state === 'await_vehicle_park' && a.waypoints.length === 0) {
+        a.awaitVehicleTimerMs = (a.awaitVehicleTimerMs || 0) + safeDt;
+        const noTripFallback = isVehicleDrivingIn
+          ? (a.awaitVehicleTimerMs >= 450 && !isVehicleDrivingIn(id))
+          : (a.awaitVehicleTimerMs >= 14000);
+        if (reduced || !desc.vehicleSpot || noTripFallback) {
+          startAlightFromVehicle(a, desc, state, desc.vehicleSpot);
+          movedCount += 1;
+        }
+        continue;
+      }
+
       if (a.staggerDelayMs > 0) {
         a.staggerDelayMs = Math.max(0, a.staggerDelayMs - safeDt);
         continue;
@@ -617,6 +778,56 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       // Active Back-Corridor Fade/Warp phase
       if (a.corridorPhase) {
         stepCorridor(a, safeDt, reduced);
+        movedCount += 1;
+        applyActorDom(id, a);
+        continue;
+      }
+
+      // Active boarding beat: fade smoothly into vehicle, then hide and launch vehicle departure
+      if (a.waypoints.length > 0 && a.waypoints[0].kind === 'board_vehicle') {
+        const wp = a.waypoints[0];
+        const dur = reduced ? 0 : Math.max(60, wp.durationMs || BOARD_VEHICLE_MS);
+        if (a.waitTimerMs <= 0) {
+          a.waitTimerMs = dur;
+        }
+        a.waitTimerMs -= safeDt;
+        if (dur <= 0 || a.waitTimerMs <= 0) {
+          const spot = wp.spot || a.boardingVehicle;
+          a.waypoints = [];
+          a.state = 'off_map';
+          a.mode = 'off_map';
+          a.hidden = true;
+          a.opacity = 1;
+          a.bobPhase = 0;
+          a.boardingVehicle = null;
+          a.waitTimerMs = 0;
+          applyActorDom(id, a);
+          if (onBoardVehicle) {
+            onBoardVehicle(id, spot, state, timeOfDay);
+          }
+        } else {
+          a.opacity = Math.max(0, Math.min(1, a.waitTimerMs / dur));
+          applyActorDom(id, a);
+        }
+        movedCount += 1;
+        continue;
+      }
+
+      // Active alighting beat: fade smoothly out of parked vehicle before walking into building
+      if (a.waypoints.length > 0 && a.waypoints[0].kind === 'alight_vehicle') {
+        const wp = a.waypoints[0];
+        const dur = reduced ? 0 : Math.max(60, wp.durationMs || ALIGHT_VEHICLE_MS);
+        if (a.waitTimerMs <= 0) {
+          a.waitTimerMs = dur;
+        }
+        a.waitTimerMs -= safeDt;
+        if (dur <= 0 || a.waitTimerMs <= 0) {
+          a.opacity = 1;
+          a.waypoints.shift();
+          a.waitTimerMs = 0;
+        } else {
+          a.opacity = Math.max(0, Math.min(1, 1 - a.waitTimerMs / dur));
+        }
         movedCount += 1;
         applyActorDom(id, a);
         continue;
@@ -660,8 +871,8 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
             break;
           }
 
-          if (wp.kind === 'wait') {
-            a.waitTimerMs = wp.durationMs || 1500;
+          if (wp.kind === 'wait' || wp.kind === 'board_vehicle' || wp.kind === 'alight_vehicle') {
+            a.waitTimerMs = wp.durationMs || (wp.kind === 'board_vehicle' ? BOARD_VEHICLE_MS : wp.kind === 'alight_vehicle' ? ALIGHT_VEHICLE_MS : 1500);
             if (wp.facing) a.facing = wp.facing;
             stepped = true;
             break;
@@ -809,6 +1020,39 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     return startNightSneakFor(a, desc, state);
   }
 
+  function isBoardingVehicle(id) {
+    return Boolean(actors.get(id)?.boardingVehicle);
+  }
+
+  function getBoardingVehicleIds() {
+    const set = new Set();
+    for (const [id, a] of actors.entries()) {
+      if (a.boardingVehicle) set.add(id);
+    }
+    return set;
+  }
+
+  function alightFromVehicle(id, state, spot = null) {
+    const a = actors.get(id);
+    const desc = lastDescs.get(id);
+    if (!a || !desc) return false;
+    if (a.desiredWorking) return false;
+    return startAlightFromVehicle(a, desc, state, spot);
+  }
+
+  function triggerVehicleCommuteOut(id, state) {
+    const a = actors.get(id);
+    const desc = lastDescs.get(id);
+    if (!a || !desc || !desc.vehicleSpot || checkReducedMotion()) return false;
+    a.desiredWorking = true;
+    a.hidden = false;
+    a.staggerDelayMs = 0;
+    const route = buildCommuteOutRoute(state, a, desc);
+    setWaypoints(a, route, 'commute_out', 1);
+    applyActorDom(id, a);
+    return true;
+  }
+
   function getActorSnapshot(id) {
     const a = actors.get(id);
     if (!a) return null;
@@ -830,6 +1074,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       parentLayer,
       commuteSide: a.commuteSide,
       desiredWorking: a.desiredWorking,
+      boardingOrigin: a.boardingVehicle?.origin || null,
       remainingWaypoints: a.waypoints.length,
       corridorRemainingMs: a.corridorTimerMs,
       staggerRemainingMs: a.staggerDelayMs,
@@ -853,6 +1098,10 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     triggerF1Errand,
     triggerB1Errand,
     triggerNightSneak,
+    isBoardingVehicle,
+    getBoardingVehicleIds,
+    alightFromVehicle,
+    triggerVehicleCommuteOut,
     getActorSnapshot,
     getAllActorSnapshots,
     reset,

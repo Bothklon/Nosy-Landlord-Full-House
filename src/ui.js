@@ -60,6 +60,7 @@ import {
   VEHICLE_LABELS,
   CURB_GRACE_QUOTA,
   getParkingAmenity,
+  getParkingCapacity,
   getParkingBayIds,
   getCurbParkedList,
   getOverdueRentRooms,
@@ -2878,14 +2879,19 @@ export function renderSheet(sheetEl, state, uiState) {
           const pCfg = state.parking || {};
           const curFee = Math.max(0, Math.round(Number(pCfg.monthlyFee) || 0));
           const curPolicy = pCfg.curbPolicy || 'warn';
-          const bayIds = getParkingBayIds(state);
+          const parkLv = Math.max(1, Math.min(3, Math.floor(Number(parkZone.level) || 1)));
+          const parkCap = getParkingCapacity(state);
           const assign = pCfg.assignments || {};
-          const activeAssigned = Object.values(assign).filter((pid) => typeof pid === 'string' && pid).length;
+          const parkedEntries = Object.entries(assign)
+            .filter(([, pid]) => typeof pid === 'string' && pid && state.persons?.[pid]?.status === 'active')
+            .map(([slotId, pid]) => ({ slotId, person: state.persons[pid] }));
+          const activeAssigned = parkedEntries.length;
           const projMonthly = activeAssigned * curFee;
+          const freeCap = Math.max(0, parkCap - activeAssigned);
 
           parkCard.append(
-            h('span', { class: 'card-title' }, `จัดการลานจอดรถ B1 (${activeAssigned} คัน · คาดรับ +${projMonthly.toLocaleString()}/เดือน)`),
-            h('p', { class: 'card-desc' }, 'เก็บค่าจอดทุก 4 สัปดาห์ · มอเตอร์ไซค์จอดซ้อนเบย์ได้ 2 คัน · ตั้งแพงเกินงบลูกบ้านจะเลี่ยงไปจอดหน้าหอ')
+            h('span', { class: 'card-title' }, `โรงจอดรถใต้หอ B1 Lv.${parkLv} (${activeAssigned}/${parkCap} คัน · คาดรับ +${projMonthly.toLocaleString()}/เดือน)`),
+            h('p', { class: 'card-desc' }, 'เก็บค่าจอดทุก 4 สัปดาห์ · จัดเข้าจอดอัตโนมัติตามงบ · รถที่ลงไปจอดจะเก็บเข้าชั้นใน (Lv.1=10 · Lv.2=25 · Lv.3=50 คัน)')
           );
 
           // Monthly Fee Stepper (>= 44px touch targets)
@@ -2935,84 +2941,54 @@ export function renderSheet(sheetEl, state, uiState) {
           });
           parkCard.append(polLabel, polRow);
 
-          // Bay Assignments (P1..P3 + scooter pairing)
-          const bayTitle = h('p', { class: 'card-desc', style: 'margin-top:10px;font-weight:700;' }, 'ช่องจอดประจำเบย์ (P1–P3)');
+          // Parked inside B1 Garage Portal list (expandable, zero 50-row clutter)
+          const showAllB1 = Boolean(uiState.modal?.showAllB1Parking);
+          const b1Visible = showAllB1 ? parkedEntries : parkedEntries.slice(0, 5);
+          const bayTitle = h('p', { class: 'card-desc', style: 'margin-top:10px;font-weight:700;' },
+            `รถในโรงจอดใต้หอ B1: ${activeAssigned}/${parkCap} คัน${freeCap > 0 ? ` (ว่างอีก ${freeCap} ที่)` : ' (เต็มความจุแล้ว)'}`
+          );
           parkCard.appendChild(bayTitle);
-          for (const bay of bayIds) {
-            const subKey = `${bay}b`;
-            const mainPid = assign[bay] || null;
-            const subPid = assign[subKey] || null;
-            const mainP = mainPid ? state.persons?.[mainPid] : null;
-            const subP = subPid ? state.persons?.[subPid] : null;
-            const bRow = h('div', { class: 'rule-row', style: 'padding:6px 0;border-top:1px solid rgba(20,35,60,0.1);' });
-            const bInfo = h('div', {});
-            if (mainP) {
+          if (b1Visible.length === 0) {
+            parkCard.appendChild(h('p', { class: 'card-desc' }, 'ยังไม่มีรถจอดในโรงจอด ระบบจะดึงลูกบ้านที่รับค่าจอดไหวเข้ามาให้อัตโนมัติ'));
+          } else {
+            for (const entry of b1Visible) {
+              const bRow = h('div', { class: 'rule-row', style: 'padding:5px 0;border-top:1px solid rgba(20,35,60,0.1);' });
+              const bInfo = h('div', {});
+              const bTag = hIcon('span', { class: 'tag' }, entry.person.vehicleType, `${entry.person.name} · ${VEHICLE_LABELS[entry.person.vehicleType] || ''}`, 13);
               bInfo.append(
-                h('div', { class: 'card-title' }, `${bay}: ${mainP.name} (${VEHICLE_LABELS[mainP.vehicleType] || ''})`),
-                subP
-                  ? h('p', { class: 'card-desc' }, `ซ้อนเบย์ ${subKey}: ${subP.name} (${VEHICLE_LABELS[subP.vehicleType] || ''})`)
-                  : (mainP.vehicleType === 'scooter'
-                    ? h('p', { class: 'card-desc' }, 'ว่างอีก 1 ที่สำหรับมอเตอร์ไซค์ซ้อนเบย์')
-                    : h('p', { class: 'card-desc' }, 'เต็มเบย์ (รถยนต์ 1 คัน)'))
+                bTag,
+                h('p', { class: 'card-desc' }, `สิทธิ์จอด ${entry.slotId} · เก็บในโรงจอดชั้นใน`)
               );
-            } else {
-              bInfo.append(
-                h('div', { class: 'card-title' }, `${bay}: ว่าง`),
-                h('p', { class: 'card-desc' }, 'รับได้ 1 รถยนต์ หรือ 2 มอเตอร์ไซค์')
-              );
-            }
-            const bBtns = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;' });
-            if (mainP) {
-              bBtns.appendChild(h('button', {
-                type: 'button',
-                class: 'btn-ghost',
-                style: 'min-height:44px;',
-                'data-act': 'unassignParking',
-                'data-slot-id': bay,
-              }, `เอา ${bay} ออก`));
-            }
-            if (subP) {
-              bBtns.appendChild(h('button', {
-                type: 'button',
-                class: 'btn-ghost',
-                style: 'min-height:44px;',
-                'data-act': 'unassignParking',
-                'data-slot-id': subKey,
-              }, `เอา ${subKey} ออก`));
-            }
-            if (!mainP && curbList.length > 0) {
-              const firstCurb = curbList[0];
-              bBtns.appendChild(h('button', {
-                type: 'button',
-                class: 'btn-sage',
-                style: 'min-height:44px;',
-                'data-act': 'assignParking',
-                'data-slot-id': bay,
-                'data-person-id': firstCurb.personId,
-              }, `ดึง ${firstCurb.name.split(' ')[0]} เข้าจอด`));
-            } else if (mainP && mainP.vehicleType === 'scooter' && !subP) {
-              const scooterCurb = curbList.find((c) => c.vehicleType === 'scooter');
-              if (scooterCurb) {
-                bBtns.appendChild(h('button', {
+              bRow.append(
+                bInfo,
+                h('button', {
                   type: 'button',
-                  class: 'btn-sage',
+                  class: 'btn-ghost',
                   style: 'min-height:44px;',
-                  'data-act': 'assignParking',
-                  'data-slot-id': subKey,
-                  'data-person-id': scooterCurb.personId,
-                }, `ซ้อน ${scooterCurb.name.split(' ')[0]}`));
-              }
+                  'data-act': 'unassignParking',
+                  'data-slot-id': entry.slotId,
+                }, 'เอาออก')
+              );
+              parkCard.appendChild(bRow);
             }
-            bRow.append(bInfo, bBtns);
-            parkCard.appendChild(bRow);
+            if (parkedEntries.length > 5) {
+              parkCard.appendChild(h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                style: 'width:100%;min-height:44px;margin-top:6px;',
+                'data-act': 'toggleB1ParkingList',
+              }, showAllB1 ? 'ย่อรายชื่อรถในโรงจอด' : `ดูรถในโรงจอดทั้งหมด (${parkedEntries.length} คัน)`));
+            }
           }
 
-          // Curb-Parked Overflow Summary (links to per-vehicle popup)
+          // Curb-Parked Overflow Summary (expandable so ALL 30+ vehicles on large dorms are reachable)
           const overflowNow = Math.max(0, curbList.length - CURB_GRACE_QUOTA);
+          const showAllCurb = Boolean(uiState.modal?.showAllCurbParking);
+          const curbVisible = showAllCurb ? curbList : curbList.slice(0, 6);
           parkCard.appendChild(h('p', { class: 'card-desc', style: 'margin-top:10px;font-weight:700;' },
             `รถจอดหน้าตึกตอนนี้: ${curbList.length} คัน${overflowNow > 0 ? ` (เกินโควต้าผ่อนผัน ${overflowNow} คัน)` : ' (ยังไม่เกินโควต้าผ่อนผัน)'}`
           ));
-          for (const c of curbList.slice(0, 6)) {
+          for (const c of curbVisible) {
             const cRow = h('div', { class: 'rule-row', style: 'padding:4px 0;' });
             const cTag = hIcon('span', { class: 'tag' }, c.vehicleType, `${c.name} · ${VEHICLE_LABELS[c.vehicleType]}`, 13);
             const cLeft = h('div', {});
@@ -3031,6 +3007,14 @@ export function renderSheet(sheetEl, state, uiState) {
               }, 'จัดการคันนี้')
             );
             parkCard.appendChild(cRow);
+          }
+          if (curbList.length > 6) {
+            parkCard.appendChild(h('button', {
+              type: 'button',
+              class: 'btn-ghost',
+              style: 'width:100%;min-height:44px;margin-top:6px;',
+              'data-act': 'toggleCurbParkingList',
+            }, showAllCurb ? 'ย่อรายชื่อรถหน้าตึก' : `ดูรถจอดหน้าตึกทั้งหมด (${curbList.length} คัน)`));
           }
           body.appendChild(parkCard);
         }

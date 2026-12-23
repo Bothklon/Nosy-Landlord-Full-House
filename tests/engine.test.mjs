@@ -34,6 +34,7 @@ import {
   CURB_HIT_H,
   OVERFLOW_BADGE_HIT_W,
   OVERFLOW_BADGE_HIT_H,
+  MAX_CONCURRENT_RAMP_TRIPS,
 } from '../src/vehicles.js';
 import { CLOUD_CONFIG } from '../src/cloud-config.js';
 import {
@@ -218,6 +219,10 @@ import {
   VALID_VEHICLE_TYPES,
   CURB_GRACE_QUOTA,
   DEFAULT_PARKING_FEE,
+  MAX_WEEKLY_CURB_RISK_ADD,
+  MAX_WEEKLY_CURB_FINE_VEHICLES,
+  getParkingCapacity,
+  getParkingOccupancy,
   deriveVehicleType,
   getCurbParkedList,
   pruneParkingAssignments,
@@ -308,7 +313,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.26');
+  assert.equal(GAME_VERSION, '0.3.27');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4637,7 +4642,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.26');
+  assert.equal(GAME_VERSION, '0.3.27');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5212,7 +5217,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.26';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.27';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5875,7 +5880,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.26'"), 'sw.js must use nlfh-v0.3.26');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.27'"), 'sw.js must use nlfh-v0.3.27');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6487,7 +6492,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.26';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.27';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -6989,7 +6994,7 @@ test('Phase 2 (Parking & Curb Loop): legacy backfill (0 NaN, 0 RNG drift), scoot
   // 3. Cleanup on evictHousehold (vacateHousehold) and demolishCommunalAmenity
   const evRes = evictHousehold(s, rIds[2]);
   assert.equal(evRes.ok, true);
-  assert.equal(evRes.state.parking.assignments.P2, null, 'evicting resident must clear their bay');
+  assert.equal(evRes.state.parking.assignments.P2 ?? null, null, 'evicting resident must clear their bay');
   const demoRes = demolishCommunalAmenity(s, 'B1', 0);
   assert.equal(demoRes.ok, true);
   assert.deepEqual(demoRes.state.parking.assignments, {}, 'demolishing B1 parking must clear all assignments');
@@ -7181,15 +7186,14 @@ test('Phase 3 (Live SVG Vehicles, B1 Ramp & Curb Overflow): dynamic B1 bays behi
     assert.ok(firstActorIdx > b1LayerIdx, 'walking actors must render in front of B1 parked vehicles');
 
     const b1Vehicles = world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-vehicle');
-    assert.equal(b1Vehicles.length, 4, 'must render all 4 B1 assigned vehicles (P1, P1b, P2, P3)');
-    // Verify scooter pair P1 & P1b do not overlap and align to dynamic startSlot = 1
-    const p1Node = b1Vehicles.find((n) => n.attrs['data-slot-id'] === 'P1');
-    const p1bNode = b1Vehicles.find((n) => n.attrs['data-slot-id'] === 'P1b');
-    const p1x = Number((p1Node.attrs.transform || '').match(/translate\(([-\d.]+)/)[1]);
-    const p1bx = Number((p1bNode.attrs.transform || '').match(/translate\(([-\d.]+)/)[1]);
-    const bay0Center = slotLeftX(1) + DIM.slotW / 2;
-    assert.ok(Math.abs(p1x - p1bx) >= 40, 'paired scooters on P1/P1b must be separated clearly without overlap');
-    assert.ok(Math.abs((p1x + p1bx) / 2 - bay0Center) < 1, 'B1 bay center must follow dynamic parkItem.startSlot = 1');
+    assert.equal(b1Vehicles.length, 0, 'B1 Garage Portal hides parked B1 vehicle SVGs (0 parked car nodes inside B1)');
+    const b1Counter = world.querySelector('#b1-vehicles-layer').querySelector('.b1-garage-counter');
+    assert.ok(b1Counter, 'B1 Garage Portal must render live occupancy counter pill inside #b1-vehicles-layer');
+    assert.equal(Number(b1Counter.attrs['data-used']), 4, 'B1 garage counter must show 4 occupied slots');
+    assert.equal(Number(b1Counter.attrs['data-capacity']), 10, 'B1 Lv.1 garage capacity must be 10');
+    const counterX = Number((b1Counter.attrs.transform || '').match(/translate\(([-\d.]+)/)[1]);
+    const garageCenter = slotLeftX(1) + (3 * DIM.slotW) / 2;
+    assert.ok(Math.abs(counterX - garageCenter) < 1, 'B1 garage counter must align to dynamic parkItem.startSlot = 1');
 
     // 2. B1 parking hitbox exists in #layer-hits
     const parkHit = world.querySelector('#layer-hits').querySelector('.b1-parking-hit');
@@ -7276,13 +7280,14 @@ test('Phase 3 (Live SVG Vehicles, B1 Ramp & Curb Overflow): dynamic B1 bays behi
     const keyAfter = computeStructureKey(sChanged, null);
     assert.equal(keyAfter, keyBefore, 'changing parking assignments/fee/policy must NOT change computeStructureKey (rebakeDelta === 0)');
     ctrl.syncVehicles(sChanged, 'morning');
-    assert.equal(world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-vehicle').length, 3, 'live sync updates B1 vehicle count without rebuild');
+    const counterAfter = world.querySelector('#b1-vehicles-layer').querySelector('.b1-garage-counter');
+    assert.equal(Number(counterAfter.attrs['data-used']), 3, 'live sync updates B1 garage occupancy count without rebuild');
 
-    // 7. Demolish B1 parking mid-game -> clears B1 vehicles & ramp tunnel immediately
+    // 7. Demolish B1 parking mid-game -> clears B1 garage counter & ramp tunnel immediately
     const demoRes = demolishCommunalAmenity(s, 'B1', parkItem.startSlot);
     assert.equal(demoRes.ok, true);
     ctrl.syncVehicles(demoRes.state, 'morning');
-    assert.equal(world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-vehicle').length, 0, 'demolishing parking must clear all B1 vehicles from DOM immediately');
+    assert.equal(world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-garage-counter').length, 0, 'demolishing parking must clear B1 garage counter immediately');
     assert.equal(world.querySelector('#b1-ramp-tunnel').children.length, 0, 'demolishing parking must clear B1 ramp tunnel');
 
     // 8. 0 RNG drift
@@ -7723,4 +7728,299 @@ test('v0.3.26: Juristic chat action effectText matches real formulas across all 
   assert.ok(overdue[0].memberNames.length > 0);
   assert.equal(s.rngState, rngBefore, 'v0.3.26 helpers must not mutate rngState');
   assert.equal(s.hrRngState, hrBefore, 'v0.3.26 helpers must not mutate hrRngState');
+});
+
+test('Vehicle boarding & alighting choreography: tenant walks to B1/curb car to drive out and alights at parked car on return (0 RNG drift)', () => {
+  let s = createInitialState(32701);
+  s.cash = 120000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1);
+  s = r2.state;
+  for (let sl = 2; sl < 5; sl += 1) s = buildRoom(s, 2, sl, 1).state;
+  const a1 = acceptApplicant(s, s.applicants[0].id, r1.roomId);
+  s = a1.state;
+  const a2 = acceptApplicant(s, s.applicants[0].id, r2.roomId);
+  s = a2.state;
+  const pidB1 = a1.personId;
+  const pidCurb = a2.personId;
+
+  // Give both morning shifts & distinct vehicles: pidB1 in B1 bay P1, pidCurb on curb
+  s.persons[pidB1].moveInWeek = 1;
+  s.persons[pidB1].shift = 'morning';
+  s.persons[pidB1].jobId = 'office_worker';
+  s.persons[pidB1].age = 28;
+  s.persons[pidB1].vehicleType = 'sedan';
+  s.persons[pidCurb].moveInWeek = 1;
+  s.persons[pidCurb].shift = 'morning';
+  s.persons[pidCurb].jobId = 'delivery_rider';
+  s.persons[pidCurb].age = 25;
+  s.persons[pidCurb].vehicleType = 'scooter';
+
+  const parkRes = buildCommunalAmenity(s, 'B1', 'parking');
+  assert.equal(parkRes.ok, true);
+  s = parkRes.state;
+  const assignRes = assignParkingSlot(s, 'P1', pidB1);
+  assert.equal(assignRes.ok, true);
+  s = assignRes.state;
+
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    const node = {
+      tagName: tag,
+      attrs: {},
+      style: {},
+      children: [],
+      parentNode: null,
+      isConnected: true,
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      appendChild(child) {
+        if (child.parentNode && child.parentNode !== this) {
+          const idx = child.parentNode.children.indexOf(child);
+          if (idx >= 0) child.parentNode.children.splice(idx, 1);
+        }
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        if (child.parentNode && child.parentNode !== this) {
+          const oldIdx = child.parentNode.children.indexOf(child);
+          if (oldIdx >= 0) child.parentNode.children.splice(oldIdx, 1);
+        }
+        child.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+        child.parentNode = null;
+        return child;
+      },
+      querySelector(sel) {
+        const all = this.querySelectorAll(sel);
+        return all[0] || null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (sel.startsWith('#') && c.attrs?.id === sel.slice(1)) out.push(c);
+            else if (sel.startsWith('.paper-actor[data-person-id="')) {
+              const m = sel.match(/data-person-id="([^"]+)"/);
+              if ((c.attrs?.class || '').includes('paper-actor') && c.attrs?.['data-person-id'] === m?.[1]) out.push(c);
+            } else if (sel.startsWith('.') && (c.attrs?.class || '').split(/\s+/).includes(sel.slice(1))) {
+              out.push(c);
+            }
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+    };
+    return node;
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const world = makeMockNode('g');
+    renderBuildingWorld(world, s, { timeOfDay: 'evening' });
+
+    let reduced = false;
+    let vehicleCtrl = null;
+    const motion = createActorMotion(world, createDormMotionAdapter(), {
+      visRng: createVisualRng(32702),
+      prefersReducedMotion: () => reduced,
+      onBoardVehicle: (pid, _spot, st, tod) => vehicleCtrl.launchDeparture(pid, st, tod),
+      isVehicleDrivingIn: (pid) => vehicleCtrl.isDrivingIn(pid),
+    });
+    vehicleCtrl = createVehicleController(
+      world,
+      (st) => ({ DIM, slotLeftX, floorTopY, bounds: getWorldBounds(st) }),
+      {
+        prefersReducedMotion: () => reduced,
+        getBoardingIds: () => motion.getBoardingVehicleIds(),
+        onVehicleParked: (pid, spot, st) => motion.alightFromVehicle(pid, st, spot),
+      }
+    );
+
+    // 1. Evening (off-shift): both actors idle in rooms, B1 car hidden inside garage portal (counter 1/10), curb scooter visible
+    motion.bindWorld(world);
+    motion.syncActors(s, 'evening');
+    vehicleCtrl.syncVehicles(s, 'evening');
+    assert.equal(world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-vehicle').length, 0, 'B1 garage portal hides parked cars');
+    assert.equal(Number(world.querySelector('#b1-vehicles-layer').querySelector('.b1-garage-counter').attrs['data-used']), 1);
+    assert.equal(world.querySelector('#curb-vehicles-layer').querySelectorAll('.curb-vehicle').length, 1);
+
+    // 2. Flip to morning -> actors begin walking to B1 garage / curb scooter; no premature trips before boarding!
+    motion.syncActors(s, 'morning');
+    vehicleCtrl.syncVehicles(s, 'morning');
+    assert.equal(motion.isBoardingVehicle(pidB1), true, 'B1 car owner must be in boarding state');
+    assert.equal(motion.isBoardingVehicle(pidCurb), true, 'curb scooter owner must be in boarding state');
+    assert.equal(vehicleCtrl.getSnapshot().activeTrips.length, 0, 'vehicles must wait until owners board');
+    assert.equal(world.querySelector('#curb-vehicles-layer').querySelectorAll('.curb-vehicle').length, 1, 'curb scooter stays parked while owner walks out');
+
+    // 3. Step motion + vehicles until both actors finish boarding & launch their departure trips
+    let sawB1Depart = false;
+    let sawCurbDepart = false;
+    let sawB1ActorInBasement = false;
+    for (let i = 0; i < 240; i += 1) {
+      motion.step(100, s, { running: true, speed: 2, timeOfDay: 'morning' });
+      vehicleCtrl.step(100, s, { running: true, speed: 2, timeOfDay: 'morning' });
+      const b1Snap = motion.getActorSnapshot(pidB1);
+      if (b1Snap && !b1Snap.hidden && b1Snap.zone === 'b1') {
+        sawB1ActorInBasement = true;
+        assert.equal(b1Snap.parentLayer, 'actors-layer', 'B1 boarding actor must stay inside #actors-layer');
+      }
+      const trips = vehicleCtrl.getSnapshot().activeTrips;
+      if (trips.some((t) => t.personId === pidB1 && t.direction === 'out')) sawB1Depart = true;
+      if (trips.some((t) => t.personId === pidCurb && t.direction === 'out')) sawCurbDepart = true;
+      if (sawB1Depart && sawCurbDepart && motion.getActorSnapshot(pidB1).state === 'off_map' && motion.getActorSnapshot(pidCurb).state === 'off_map' && trips.length === 0) {
+        break;
+      }
+    }
+    assert.equal(sawB1ActorInBasement, true, 'B1 car owner must walk down into B1 before boarding');
+    assert.equal(sawB1Depart, true, 'B1 car must launch drive-out trip immediately after owner boards');
+    assert.equal(sawCurbDepart, true, 'curb scooter must launch drive-out trip immediately after owner boards');
+    assert.equal(motion.getActorSnapshot(pidB1).hidden, true);
+    assert.equal(motion.getActorSnapshot(pidCurb).hidden, true);
+
+    // 4. Flip back to evening -> actors wait inside returning cars (await_vehicle_park), cars drive in!
+    motion.syncActors(s, 'evening');
+    vehicleCtrl.syncVehicles(s, 'evening');
+    assert.equal(motion.getActorSnapshot(pidB1).state, 'await_vehicle_park', 'B1 owner must wait for car to park before appearing');
+    assert.equal(motion.getActorSnapshot(pidCurb).state, 'await_vehicle_park', 'curb owner must wait for scooter to park before appearing');
+    assert.equal(vehicleCtrl.isDrivingIn(pidB1), true, 'B1 car must be driving in');
+    assert.equal(vehicleCtrl.isDrivingIn(pidCurb), true, 'curb scooter must be driving in');
+
+    // 5. Step until cars park -> owners alight at their parked vehicles and walk back to rooms!
+    let sawB1AlightInB1 = false;
+    let sawCurbAlightOnStreet = false;
+    for (let i = 0; i < 320; i += 1) {
+      vehicleCtrl.step(100, s, { running: true, speed: 2, timeOfDay: 'evening' });
+      motion.step(100, s, { running: true, speed: 2, timeOfDay: 'evening' });
+      const b1Snap = motion.getActorSnapshot(pidB1);
+      const curbSnap = motion.getActorSnapshot(pidCurb);
+      if (b1Snap && !b1Snap.hidden && b1Snap.zone === 'b1') sawB1AlightInB1 = true;
+      if (curbSnap && !curbSnap.hidden && curbSnap.zone === 'street') sawCurbAlightOnStreet = true;
+      if (b1Snap.zone === 'room' && curbSnap.zone === 'room' && b1Snap.remainingWaypoints === 0 && curbSnap.remainingWaypoints === 0) {
+        break;
+      }
+    }
+    assert.equal(sawB1AlightInB1, true, 'B1 owner must alight inside B1 after car parks');
+    assert.equal(sawCurbAlightOnStreet, true, 'curb owner must alight at curb after scooter parks');
+    assert.equal(motion.getActorSnapshot(pidB1).zone, 'room', 'B1 owner must walk all the way back to their room');
+    assert.equal(motion.getActorSnapshot(pidCurb).zone, 'room', 'curb owner must walk all the way back to their room');
+
+    // 6. Reduced motion: never stalls in await_vehicle_park
+    reduced = true;
+    motion.syncActors(s, 'morning');
+    vehicleCtrl.syncVehicles(s, 'morning');
+    assert.equal(motion.isBoardingVehicle(pidB1), false, 'reduced motion must not enter vehicle boarding wait');
+    assert.equal(vehicleCtrl.getSnapshot().activeTrips.length, 0);
+
+    // 7. Zero RNG mutation
+    assert.equal(s.rngState, rngBefore, 'vehicle boarding/alighting must not mutate rngState');
+    assert.equal(s.hrRngState, hrBefore, 'vehicle boarding/alighting must not mutate hrRngState');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('B1 Garage Portal 10/25/50 capacity, auto-park on upgrade, weekly curbRisk/curbFine caps, and NLFH1 round-trip', () => {
+  let s = createInitialState(32799);
+  s.cash = 250000;
+  s.week = 12;
+  for (let fl = 2; fl <= 6; fl += 1) {
+    s = buildStairs(s, fl).state;
+    for (let sl = 0; sl < 5; sl += 1) {
+      const r = buildRoom(s, fl, sl, 1);
+      if (r.ok) s = r.state;
+    }
+  }
+  const parkRes = buildCommunalAmenity(s, 'B1', 'parking');
+  assert.equal(parkRes.ok, true);
+  s = parkRes.state;
+  assert.equal(getParkingCapacity(s), 10, 'Lv.1 B1 parking capacity must be 10');
+
+  // Seed 28 active vehicle owners across rooms
+  const roomIds = Object.keys(s.rooms);
+  for (let i = 0; i < 28; i += 1) {
+    const rid = roomIds[i % roomIds.length];
+    const pid = `p_veh_${i}`;
+    const hid = `hh_veh_${i}`;
+    s.persons[pid] = {
+      id: pid,
+      name: `คนขับ ${i + 1}`,
+      age: 26,
+      status: 'active',
+      jobId: 'office_clerk',
+      shift: 'morning',
+      mood: 75,
+      vehicleType: i % 2 === 0 ? 'sedan' : 'scooter',
+    };
+    if (!s.rooms[rid].householdId) {
+      s.households[hid] = { id: hid, memberIds: [pid], rentArrears: 0 };
+      s.rooms[rid].householdId = hid;
+    } else {
+      s.households[s.rooms[rid].householdId].memberIds.push(pid);
+    }
+  }
+
+  // 1. Auto-park on tickWeek fills Lv.1 up to 10/10; 18 remain on curb
+  s = setParkingFee(s, 400).state;
+  s = setCurbPolicy(s, 'fine').state;
+  s.parking.curbRisk = 0;
+  const t1 = tickWeek(s);
+  s = t1.state;
+  const occ1 = getParkingOccupancy(s);
+  assert.equal(occ1.used, 10, 'Lv.1 must auto-park exactly 10 vehicles');
+  assert.equal(occ1.capacity, 10);
+  assert.equal(getCurbParkedList(s).length, 18);
+
+  // 2. Weekly curbRisk & curbFine caps prevent infinite drama/money-farm on 50+ resident dorms
+  assert.ok(s.parking.curbRisk <= MAX_WEEKLY_CURB_RISK_ADD, `weekly curbRisk (${s.parking.curbRisk}) must be capped at <= ${MAX_WEEKLY_CURB_RISK_ADD}`);
+  assert.ok(s.monthlyFineIncome <= MAX_WEEKLY_CURB_FINE_VEHICLES * 150, `weekly auto curbFine (${s.monthlyFineIncome}) must be capped at <= ${MAX_WEEKLY_CURB_FINE_VEHICLES * 150}`);
+
+  // 3. Upgrade Lv.1 -> Lv.2 (cost 12,000, capacity 25) auto-parks up to 25/25 immediately!
+  const up2 = upgradeCommunalAmenity(s, 'B1', 0);
+  assert.equal(up2.ok, true);
+  assert.equal(up2.cost, 12000, 'Lv.2 parking upgrade cost must be 12,000');
+  s = up2.state;
+  assert.equal(getParkingCapacity(s), 25, 'Lv.2 B1 parking capacity must be 25');
+  assert.equal(getParkingOccupancy(s).used, 25, 'upgrading to Lv.2 must immediately auto-park eligible curb vehicles up to 25');
+  assert.equal(getCurbParkedList(s).length, 3);
+
+  // 4. Upgrade Lv.2 -> Lv.3 (cost 28,000, capacity 50) auto-parks all remaining 3 -> 28/50!
+  const up3 = upgradeCommunalAmenity(s, 'B1', 0);
+  assert.equal(up3.ok, true);
+  assert.equal(up3.cost, 28000, 'Lv.3 parking upgrade cost must be 28,000');
+  s = up3.state;
+  assert.equal(getParkingCapacity(s), 50, 'Lv.3 B1 parking capacity must be 50');
+  assert.equal(getParkingOccupancy(s).used, 28, 'upgrading to Lv.3 must park all 28 vehicles with 0 overflow');
+  assert.equal(getCurbParkedList(s).length, 0);
+
+  // 5. NLFH1 save export/import preserves 28/50 assignments with 0 NaN and zero RNG drift
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+  const code = exportSaveCode(s);
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(hasAnyNaN(imp.state), false);
+  assert.equal(getParkingCapacity(imp.state), 50);
+  assert.equal(getParkingOccupancy(imp.state).used, 28);
+  assert.equal(imp.state.rngState, rngBefore);
+  assert.equal(imp.state.hrRngState, hrBefore);
+  assert.equal(MAX_CONCURRENT_RAMP_TRIPS, 5);
 });

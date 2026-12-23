@@ -264,13 +264,25 @@ const initialAnimPrefs = loadAnimPrefs();
 const audioBgm = createAudioBgm({ audioSfx, prefs: initialAudioPrefs });
 ensureShadowboxDefs(sceneEl);
 const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
-const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), { visRng });
-const vehicleCtrl = createVehicleController(worldEl, (st) => ({
-  DIM,
-  slotLeftX,
-  floorTopY,
-  bounds: getWorldBounds(st || state),
-}));
+let vehicleCtrl = null;
+const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), {
+  visRng,
+  onBoardVehicle: (pid, _spot, st, tod) => vehicleCtrl?.launchDeparture(pid, st, tod),
+  isVehicleDrivingIn: (pid) => Boolean(vehicleCtrl?.isDrivingIn(pid)),
+});
+vehicleCtrl = createVehicleController(
+  worldEl,
+  (st) => ({
+    DIM,
+    slotLeftX,
+    floorTopY,
+    bounds: getWorldBounds(st || state),
+  }),
+  {
+    getBoardingIds: () => actorMotion.getBoardingVehicleIds(),
+    onVehicleParked: (pid, spot, st) => actorMotion.alightFromVehicle(pid, st, spot),
+  }
+);
 const banterCtrl = createBanterController(worldEl, {
   actorMotion,
   visRng,
@@ -351,6 +363,7 @@ if (typeof window !== 'undefined') {
     }),
     triggerF1Errand: (id, slotIdx) => state && actorMotion.triggerF1Errand?.(id, state, slotIdx),
     triggerNightSneak: (id) => state && actorMotion.triggerNightSneak?.(id, state),
+    triggerVehicleCommuteOut: (id) => state && actorMotion.triggerVehicleCommuteOut?.(id, state),
     fitCamera: (mode) => fitCamera(mode),
   });
   window.__nlfhBanter = Object.freeze({
@@ -1523,7 +1536,17 @@ function handleAction(target) {
   if (act === 'unassignParking') {
     const res = unassignParkingSlot(state, target.dataset.slotId);
     if (!res.ok) return showToast('ยกเลิกช่องจอดไม่สำเร็จ');
-    commit(res.state, 'นำรถออกจากช่องจอดแล้ว');
+    commit(res.state, 'นำรถออกจากโรงจอดแล้ว');
+    return;
+  }
+  if (act === 'toggleB1ParkingList') {
+    if (uiState.modal) uiState.modal.showAllB1Parking = !uiState.modal.showAllB1Parking;
+    renderAll();
+    return;
+  }
+  if (act === 'toggleCurbParkingList') {
+    if (uiState.modal) uiState.modal.showAllCurbParking = !uiState.modal.showAllCurbParking;
+    renderAll();
     return;
   }
   if (act === 'curbVehicleAction') {

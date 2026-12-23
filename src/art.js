@@ -16,7 +16,7 @@ import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
 import { isShadySecret, getMoveInPropForPerson, getUnlockStatus, getLegendCatalog, getCollectionProgress } from './engine.js';
 import { renderAlleyMascots, syncRoomPetsLayer } from './pets.js';
-import { syncVehiclesLayer } from './vehicles.js';
+import { syncVehiclesLayer, computeVehicleLayout } from './vehicles.js';
 import {
   applyShadowboxTod,
   buildBackdropLayer,
@@ -570,6 +570,34 @@ export function createDormMotionAdapter() {
         });
       }
 
+      const vehicleLayout = computeVehicleLayout(
+        state,
+        { DIM, slotLeftX, floorTopY, bounds },
+        { timeOfDay, includeWorking: true }
+      );
+      const vehicleSpotByPid = new Map();
+      for (const v of vehicleLayout.b1Vehicles) {
+        vehicleSpotByPid.set(v.personId, {
+          origin: 'b1',
+          x: v.x,
+          y: v.y,
+          floor: -1,
+          zone: 'b1',
+          vehicleType: v.vehicleType,
+          slotId: v.slotId,
+        });
+      }
+      for (const cv of vehicleLayout.curbVehicles) {
+        vehicleSpotByPid.set(cv.personId, {
+          origin: 'curb',
+          x: cv.x,
+          y: cv.y,
+          floor: 0,
+          zone: 'street',
+          vehicleType: cv.vehicleType,
+        });
+      }
+
       const list = [];
       for (const roomObj of Object.values(state.rooms || {})) {
         if (!roomObj.householdId) continue;
@@ -628,6 +656,7 @@ export function createDormMotionAdapter() {
             b1Targets,
             b1Y: b1BaseY,
             sidewalkBounds,
+            vehicleSpot: vehicleSpotByPid.get(p.id) || null,
           });
         });
       }
