@@ -600,7 +600,7 @@ export function normalizeState(raw) {
       id: String(m?.id || `msg_${out.seq += 1}`),
       week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
       kind,
-      zoneId: ['B1', 'F1', 'R'].includes(m?.zoneId) ? m.zoneId : null,
+      zoneId: ['B1', 'F1', 'R', 'FURN'].includes(m?.zoneId) ? m.zoneId : null,
       senderName,
       roomId,
       sourceRoomId,

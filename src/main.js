@@ -38,6 +38,9 @@ import {
   markChatNoticesRead,
   resolveRentDeferChat,
   replyJuristicChat,
+  CHAT_VOUCHER_COST,
+  CHAT_INVESTIGATE_COST,
+  CHAT_TREAT_COST,
   resolveMajorEvent,
   hireStaff,
   fireStaff,
@@ -1204,13 +1207,18 @@ function handleAction(target) {
     const res = replyJuristicChat(state, target.dataset.chatId, replyAct);
     if (!res.ok) {
       if (res.error === 'INSUFFICIENT_CASH') {
-        return showToast(replyAct === 'investigate' ? 'เงินหอไม่พอสืบต้นตอ (150 บาท)' : 'เงินหอไม่พอส่งสลิปปลอบใจ (300 บาท)');
+        if (replyAct === 'treat') return showToast(`เงินหอไม่พอเลี้ยงน้ำ/คูปอง (${CHAT_TREAT_COST} บาท)`);
+        if (replyAct === 'investigate') return showToast(`เงินหอไม่พอสืบต้นตอ (${CHAT_INVESTIGATE_COST} บาท)`);
+        return showToast(`เงินหอไม่พอส่งสลิปปลอบใจ (${CHAT_VOUCHER_COST} บาท)`);
       }
+      if (res.error === 'PIN_REVIEW_WEEKLY_LIMIT') return showToast('ใช้สิทธิ์ปักหมุดรีวิวสัปดาห์นี้แล้ว (1 ครั้ง/สัปดาห์)');
+      if (res.error === 'ACTION_NOT_ALLOWED_FOR_THREAD') return showToast('คำสั่งนี้ไม่ตรงกับหัวข้อแชทนี้');
+      if (res.error === 'USE_DEDICATED_ACTION') return showToast('กรุณาใช้ปุ่มเฉพาะกิจในการ์ดนี้');
       if (res.error === 'THREAD_ALREADY_RESOLVED') return showToast('เธรดนี้เคลียร์เรียบร้อยแล้ว');
       if (res.error === 'MAX_REPLY_TURNS') return showToast('โต้ตอบเธรดนี้ครบ 3 รอบแล้ว');
       return showToast('ตอบกลับเธรดนี้ไม่ได้');
     }
-    audioSfx.play((replyAct === 'voucher' || replyAct === 'investigate') ? 'coin' : 'click', { force: true });
+    audioSfx.play((replyAct === 'voucher' || replyAct === 'investigate' || replyAct === 'treat') ? 'coin' : 'click', { force: true });
     const statusLabel = res.threadStatus === 'resolved' ? 'เคลียร์แล้ว' : 'ตึงต่อ';
     commit(res.state, `ลูกบ้านตอบกลับ (${res.tenantBubble?.badge || 'ตอบกลับ'} · ${statusLabel})`);
     return;
@@ -2201,6 +2209,7 @@ function resetStagePointers() {
 }
 
 function endPointer(e) {
+  if (!activePointers.has(e.pointerId)) return;
   try {
     if (stageEl.hasPointerCapture?.(e.pointerId)) stageEl.releasePointerCapture(e.pointerId);
   } catch {}
@@ -2216,8 +2225,8 @@ function endPointer(e) {
     stageEl.classList.remove('moving');
   }
 }
-stageEl.addEventListener('pointerup', endPointer);
-stageEl.addEventListener('pointercancel', endPointer);
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
 stageEl.addEventListener('lostpointercapture', (e) => {
   if (e.pointerType !== 'touch') endPointer(e);
 });

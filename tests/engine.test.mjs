@@ -116,8 +116,11 @@ import {
   replyJuristicChat,
   isSystemChatNotice,
   canReplyJuristicChat,
+  getChatActionProfile,
+  getChatActionSpecs,
   CHAT_VOUCHER_COST,
   CHAT_INVESTIGATE_COST,
+  CHAT_TREAT_COST,
   CHAT_MAX_REPLY_TURNS,
   resolveMajorEvent,
   getMajorEventChoices,
@@ -272,7 +275,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.19');
+  assert.equal(GAME_VERSION, '0.3.20');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -2974,12 +2977,10 @@ test('v0.2.7.2: Chat replyTurns cap (max 3), quest chat reply, communal B1/R con
   };
   s.pageRisk = 25;
 
-  // Quest reply succeeds and picks original sender (a1)
+  // v0.3.20: Quest & rent_defer threads use dedicated actions (not generic Juristic dispute buttons)
   const qRes = replyJuristicChat(s, 'msg_quest_1', 'mediate');
-  assert.equal(qRes.ok, true, 'Pending quest thread must allow Juristic chat reply');
-  assert.equal(qRes.tenantBubble.personId, a1.personId, 'Quest reply must respond as original sender');
-  assert.equal(qRes.state.pageRisk, 23, 'Shrine on R must reduce pageRisk by 2 on mediate');
-  s = qRes.state;
+  assert.equal(qRes.ok, false, 'Quest thread must use dedicated Accept/Decline actions');
+  assert.equal(qRes.error, 'USE_DEDICATED_ACTION');
 
   // Rent defer pending remains blocked by dedicated action guard
   assert.equal(replyJuristicChat(s, 'msg_defer_1', 'mediate').error, 'USE_DEDICATED_ACTION');
@@ -4594,7 +4595,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.19');
+  assert.equal(GAME_VERSION, '0.3.20');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -4873,9 +4874,10 @@ test('v0.3.10: prevent juristic reply actions on interview walkout & system chat
   assert.equal(compRes.state.chats.find((c) => c.id === 'msg_real_complaint').replies.length, 2);
 
   const questMsg = norm.chats.find((c) => c.id === 'msg_real_quest');
-  assert.equal(canReplyJuristicChat(questMsg), true);
+  assert.equal(canReplyJuristicChat(questMsg), false);
   const questRes = replyJuristicChat(norm, 'msg_real_quest', 'mediate');
-  assert.equal(questRes.ok, true, 'Real tenant quest must remain replyable');
+  assert.equal(questRes.ok, false, 'Tenant quest must use dedicated Accept/Decline actions');
+  assert.equal(questRes.error, 'USE_DEDICATED_ACTION');
 
   const deferMsg = norm.chats.find((c) => c.id === 'msg_real_defer');
   assert.equal(canReplyJuristicChat(deferMsg), false);
@@ -5168,7 +5170,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.19';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.20';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5829,9 +5831,9 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
   assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
-  // sw.js checks: v0.3.19 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  // sw.js checks: v0.3.20 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.19'"), 'sw.js must use nlfh-v0.3.19');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.20'"), 'sw.js must use nlfh-v0.3.20');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6075,9 +6077,9 @@ test('v0.3.19 [5/6]: NLFH1. save round-trip after room demolition & Lv.3 upgrade
   assert.equal(loaded.state.rooms[rmEmpty.roomId], undefined);
 });
 
-test('v0.3.19 [6/6]: sw.js CACHE_NAME is nlfh-v0.3.19 and cloud-config.js / cloud-save.js guards remain untouched', () => {
+test('v0.3.19 [6/6]: sw.js CACHE_NAME tracks GAME_VERSION and cloud-config.js / cloud-save.js guards remain untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.19';"));
+  assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
   assert.ok(swCode.includes("cache: 'reload'"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
@@ -6085,6 +6087,375 @@ test('v0.3.19 [6/6]: sw.js CACHE_NAME is nlfh-v0.3.19 and cloud-config.js / clou
   const cloudSaveSrc = readFileSync(resolve(rootDir, 'src/cloud-save.js'), 'utf8');
   assert.ok(cloudCfgSrc.includes('sb_publishable_'));
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudCfgSrc), false);
+  assert.ok(cloudSaveSrc.includes('KEEPALIVE_MAX_BYTES = 60000'));
+  assert.ok(cloudSaveSrc.includes('on_conflict=user_id,game_id'));
+});
+
+test('v0.3.20 [1/8]: praise / alumni_visit / zone_furn_aquarium_condo / mu_gold room_history use praise profile, reject warn/investigate, and alumni never falls back to active tenant', () => {
+  let s = createInitialState(32001);
+  s.cash = 10000;
+  s.pageRisk = 20;
+  s = buildStairs(s, 2).state;
+  const rm1 = buildRoom(s, 2, 0, 1); s = rm1.state;
+  const acc1 = acceptApplicant(s, s.applicants[0].id, rm1.roomId); s = acc1.state;
+  const activeP = s.persons[acc1.personId];
+  activeP.secretTrait = 'secret_pet';
+  activeP.hiddenRevealed = false;
+  const moodBefore = activeP.mood;
+
+  const praiseMsgs = [
+    { id: 'm_p1', week: s.week, kind: 'praise', senderName: activeP.name, roomId: rm1.roomId, text: 'หอนี้ดีมาก', read: false, threadStatus: 'pending', replyTurns: 0, replies: [], meta: { personId: activeP.id } },
+    { id: 'm_p2', week: s.week, kind: 'alumni_visit', senderName: 'ต้าวอ้วน ลืมกุญแจ (ศิษย์เก่า)', roomId: null, sourceRoomId: null, text: 'แวะมาเยี่ยมหอเก่า!', read: false, threadStatus: 'pending', replyTurns: 0, replies: [], meta: { alumniPersonId: 'p_gone', giftCash: 700, lastFloor: 2 } },
+    { id: 'm_p3', week: s.week, kind: 'zone_drama', zoneId: 'FURN', senderName: activeP.name, roomId: rm1.roomId, text: 'ลูกบ้านชั้นข้าง ๆ แห่มาขอดูตู้ปลาคริสตัลกับคอนโดแมวสุดน่ารัก', read: false, threadStatus: 'pending', replyTurns: 0, replies: [], meta: { personId: activeP.id, zoneEventId: 'zone_furn_aquarium_condo', tone: 'positive' } },
+    { id: 'm_p4', week: s.week, kind: 'legacy_drama', senderName: activeP.name, roomId: rm1.roomId, text: 'เจอของเก่าตกค้างในห้องแต่บรรยากาศสายมูทองคำช่วยเสริมสิริมงคล กลับรู้สึกอบอุ่นใจ (+2)', read: false, threadStatus: 'pending', replyTurns: 0, replies: [], meta: { personId: activeP.id, legacyType: 'room_history', tone: 'positive' } },
+  ];
+  s.chats = praiseMsgs;
+  s.chatNotices = s.chats;
+
+  for (const m of praiseMsgs) {
+    assert.equal(getChatActionProfile(m), 'praise', `${m.id} must be praise profile`);
+    const specs = getChatActionSpecs(s, m).map((x) => x.id);
+    assert.deepEqual(specs, ['thank', 'treat', 'pin_review', 'ack']);
+    assert.equal(specs.includes('warn'), false);
+    assert.equal(specs.includes('investigate'), false);
+    assert.equal(replyJuristicChat(s, m.id, 'warn').error, 'ACTION_NOT_ALLOWED_FOR_THREAD');
+    assert.equal(replyJuristicChat(s, m.id, 'investigate').error, 'ACTION_NOT_ALLOWED_FOR_THREAD');
+  }
+
+  // Alumni thank: never falls back to active tenant, never reveals active tenant secretTrait, no witness
+  const rAl = replyJuristicChat(s, 'm_p2', 'thank');
+  assert.equal(rAl.ok, true);
+  assert.equal(rAl.threadStatus, 'resolved');
+  assert.equal(rAl.tenantBubble.senderName, 'ต้าวอ้วน ลืมกุญแจ (ศิษย์เก่า)');
+  assert.equal(rAl.tenantBubble.personId, null);
+  assert.equal(rAl.witnessBubble, null);
+  assert.equal(rAl.state.persons[activeP.id].hiddenRevealed, false);
+  assert.equal(rAl.state.persons[activeP.id].mood, moodBefore);
+
+  // Treat deducts CHAT_TREAT_COST (150)
+  const cashBeforeTreat = rAl.state.cash;
+  const rTreat = replyJuristicChat(rAl.state, 'm_p1', 'treat');
+  assert.equal(rTreat.ok, true);
+  assert.equal(rTreat.state.cash, cashBeforeTreat - CHAT_TREAT_COST);
+  assert.equal(rTreat.witnessBubble, null);
+
+  // pin_review works once per week and persists across save/load
+  const rPin = replyJuristicChat(rTreat.state, 'm_p3', 'pin_review');
+  assert.equal(rPin.ok, true);
+  const reloaded = importSaveCode(exportSaveCode(rPin.state));
+  assert.equal(reloaded.ok, true);
+  const pinSpecAfterLoad = getChatActionSpecs(reloaded.state, reloaded.state.chats.find((c) => c.id === 'm_p4')).find((x) => x.id === 'pin_review');
+  assert.equal(pinSpecAfterLoad.disabled, true);
+  assert.equal(replyJuristicChat(reloaded.state, 'm_p4', 'pin_review').error, 'PIN_REVIEW_WEEKLY_LIMIT');
+
+  // ack closes remaining praise thread cleanly
+  const rAck = replyJuristicChat(reloaded.state, 'm_p4', 'ack');
+  assert.equal(rAck.ok, true);
+  assert.equal(rAck.threadStatus, 'resolved');
+});
+
+test('v0.3.20 [2/8]: quest (all states) and rent_defer (before & after resolveRentDeferChat) return profile none and canReplyJuristicChat false', () => {
+  let s = createInitialState(32002);
+  s.cash = 15000;
+  s = buildStairs(s, 2).state;
+  const rm = buildRoom(s, 2, 0, 1); s = rm.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, rm.roomId); s = acc.state;
+  const hhId = s.rooms[rm.roomId].householdId;
+
+  for (const st of ['pending', 'accepted', 'completed', 'declined', 'expired']) {
+    const qm = { id: `q_${st}`, week: s.week, kind: 'quest', senderName: 'ลูกบ้าน', roomId: rm.roomId, text: 'ขอติดแอร์', actionState: st, threadStatus: 'pending', replyTurns: 0, replies: [] };
+    assert.equal(getChatActionProfile(qm), 'none');
+    assert.equal(canReplyJuristicChat(qm), false);
+    assert.deepEqual(getChatActionSpecs(s, qm), []);
+  }
+
+  const deferMsg = {
+    id: 'm_def_1',
+    week: s.week,
+    kind: 'rent_defer',
+    senderName: s.persons[acc.personId].name,
+    roomId: rm.roomId,
+    text: 'ขอผัดค่าเช่า 2,300 บาท',
+    actionState: 'pending',
+    threadStatus: null,
+    replyTurns: 0,
+    replies: [],
+    meta: { roomId: rm.roomId, householdId: hhId, amount: 2300 },
+  };
+  s.chats = [deferMsg];
+  s.chatNotices = s.chats;
+  assert.equal(getChatActionProfile(deferMsg), 'none');
+  assert.equal(canReplyJuristicChat(deferMsg), false);
+
+  const resolvedDef = resolveRentDeferChat(s, 'm_def_1', 'defer');
+  assert.equal(resolvedDef.ok, true);
+  const afterMsg = resolvedDef.state.chats.find((c) => c.id === 'm_def_1');
+  assert.equal(afterMsg.threadStatus, 'resolved');
+  assert.equal(getChatActionProfile(afterMsg), 'none');
+  assert.equal(canReplyJuristicChat(afterMsg), false);
+});
+
+test('v0.3.20 [3/8]: gossip investigate targets sourceRoomId (suspect) and never blames or reveals tipster roomId', () => {
+  let s = createInitialState(32003);
+  s.cash = 10000;
+  s = buildStairs(s, 2).state;
+  const rmTip = buildRoom(s, 2, 0, 1); s = rmTip.state;
+  const rmSus = buildRoom(s, 2, 1, 1); s = rmSus.state;
+  const aTip = acceptApplicant(s, s.applicants[0].id, rmTip.roomId); s = aTip.state;
+  const aSus = acceptApplicant(s, s.applicants[0].id, rmSus.roomId); s = aSus.state;
+
+  const pTip = s.persons[aTip.personId];
+  const pSus = s.persons[aSus.personId];
+  pTip.secretTrait = null;
+  pSus.secretTrait = 'secret_gambler';
+  pSus.hiddenRevealed = false;
+  const tipMoodBefore = pTip.mood;
+
+  s.chats = [{
+    id: 'm_gos_1',
+    week: s.week,
+    kind: 'gossip',
+    senderName: pTip.name,
+    roomId: rmTip.roomId,
+    sourceRoomId: rmSus.roomId,
+    text: 'กระซิบนะนิติ ห้องข้าง ๆ ดูมีพิรุธตอนดึก',
+    read: false,
+    threadStatus: 'pending',
+    replyTurns: 0,
+    replies: [],
+    meta: { personId: pTip.id },
+  }];
+  s.chatNotices = s.chats;
+
+  assert.equal(getChatActionProfile(s.chats[0]), 'gossip');
+  assert.deepEqual(getChatActionSpecs(s, s.chats[0]).map((x) => x.id), ['investigate', 'thank']);
+
+  const res = replyJuristicChat(s, 'm_gos_1', 'investigate');
+  assert.equal(res.ok, true);
+  assert.equal(res.tenantBubble.roomId, rmSus.roomId, 'gossip investigate must target suspect sourceRoomId');
+  assert.equal(res.state.persons[pSus.id].hiddenRevealed, true, 'suspect secretTrait must be revealed');
+  assert.equal(res.state.persons[pTip.id].mood, tipMoodBefore, 'tipster mood must not be penalized');
+});
+
+test('v0.3.20 [4/8]: complaints.theft blocks warn and investigate never blames or penalizes the victim', () => {
+  let s = createInitialState(32004);
+  s.cash = 10000;
+  s.moleRoomId = null;
+  s = buildStairs(s, 2).state;
+  const rmVic = buildRoom(s, 2, 0, 1); s = rmVic.state;
+  const aVic = acceptApplicant(s, s.applicants[0].id, rmVic.roomId); s = aVic.state;
+  const pVic = s.persons[aVic.personId];
+  pVic.secretTrait = 'secret_pet';
+  pVic.hiddenRevealed = false;
+  const vicMoodBefore = pVic.mood;
+
+  s.chats = [{
+    id: 'm_theft_1',
+    week: s.week,
+    kind: 'complaint',
+    chemId: 'theft',
+    senderName: pVic.name,
+    roomId: rmVic.roomId,
+    sourceRoomId: null,
+    text: 'นิติ! รองเท้ากับพัสดุหน้าห้องหายไปเฉยเลย',
+    read: false,
+    threadStatus: 'pending',
+    replyTurns: 0,
+    replies: [],
+    meta: { personId: pVic.id },
+  }];
+  s.chatNotices = s.chats;
+
+  assert.equal(getChatActionProfile(s.chats[0]), 'mystery');
+  const specIds = getChatActionSpecs(s, s.chats[0]).map((x) => x.id);
+  assert.deepEqual(specIds, ['investigate', 'care_room', 'voucher', 'ack']);
+  assert.equal(specIds.includes('warn'), false);
+  assert.equal(replyJuristicChat(s, 'm_theft_1', 'warn').error, 'ACTION_NOT_ALLOWED_FOR_THREAD');
+
+  const inv = replyJuristicChat(s, 'm_theft_1', 'investigate');
+  assert.equal(inv.ok, true);
+  assert.equal(inv.threadStatus, 'resolved');
+  assert.equal(inv.witnessBubble, null);
+  assert.ok(inv.state.persons[pVic.id].mood >= vicMoodBefore, 'theft investigate must not penalize victim mood');
+  assert.equal(inv.state.persons[pVic.id].hiddenRevealed, false, 'theft investigate must not accuse/reveal victim');
+});
+
+test('v0.3.20 [5/8]: maintenance threads exclude warn and never spawn a page-expose threat witness', () => {
+  let s = createInitialState(32005);
+  s.cash = 20000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1); s = r2.state;
+  const r3 = buildRoom(s, 2, 2, 1); s = r3.state;
+  s = acceptApplicant(s, s.applicants[0].id, r1.roomId).state;
+  s = acceptApplicant(s, s.applicants[0].id, r2.roomId).state;
+  s = acceptApplicant(s, s.applicants[0].id, r3.roomId).state;
+
+  const cases = [
+    { id: 'mt_1', week: s.week, kind: 'complaint', chemId: 'laundry_vibe', senderName: 'ลูกบ้าน', roomId: r1.roomId, sourceRoomId: null, text: 'เครื่องซักผ้าสั่น', threadStatus: 'pending', replyTurns: 0, replies: [] },
+    { id: 'mt_2', week: s.week, kind: 'info', senderName: 'ลูกบ้าน', roomId: r1.roomId, sourceRoomId: null, text: 'ฝนตกหนักจนฝ้าชั้น 2 ซึม', threadStatus: 'pending', replyTurns: 0, replies: [], meta: { subKind: 'rain_leak' } },
+    { id: 'mt_3', week: s.week, kind: 'zone_drama', zoneId: 'F1', senderName: 'ลูกบ้าน', roomId: r1.roomId, text: 'ตู้ส่วนกลางชั้น 1 รวนอีกแล้ว', threadStatus: 'pending', replyTurns: 0, replies: [], meta: { zoneEventId: 'zone_f1_malfunction' } },
+    { id: 'mt_4', week: s.week, kind: 'zone_drama', zoneId: 'R', senderName: 'ลูกบ้าน', roomId: r1.roomId, text: 'ฝูงนกพิราบเกาะแผงโซลาร์เซลล์', threadStatus: 'pending', replyTurns: 0, replies: [], meta: { zoneEventId: 'zone_r_solar_birds' } },
+    { id: 'mt_5', week: s.week, kind: 'zone_drama', zoneId: 'B1', senderName: 'ลูกบ้าน', roomId: r1.roomId, text: 'คลังช่าง B1 มีคนยืมไขควง', threadStatus: 'pending', replyTurns: 0, replies: [], meta: { zoneEventId: 'zone_b1_workshop_tools' } },
+  ];
+  s.chats = cases;
+  s.chatNotices = s.chats;
+
+  for (const c of cases) {
+    assert.equal(getChatActionProfile(c), 'maintenance', `${c.id} must be maintenance`);
+    const ids = getChatActionSpecs(s, c).map((x) => x.id);
+    assert.equal(ids.includes('warn'), false, `${c.id} must not expose warn`);
+    assert.equal(replyJuristicChat(s, c.id, 'warn').error, 'ACTION_NOT_ALLOWED_FOR_THREAD');
+    const cared = replyJuristicChat(s, c.id, 'care_room');
+    assert.equal(cared.ok, true);
+    assert.equal(cared.witnessBubble, null, `${c.id} must never spawn a witness bubble`);
+  }
+});
+
+test('v0.3.20 [6/8]: every complaint in chats.json, all 13 zoneDramas in arcs.json, and all praises map to valid profiles with zero NaN', () => {
+  let s = createInitialState(32006);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1); s = r2.state;
+  s = acceptApplicant(s, s.applicants[0].id, r1.roomId).state;
+  s = acceptApplicant(s, s.applicants[0].id, r2.roomId).state;
+
+  const expectedCompProfile = {
+    wall_noise: 'dispute',
+    thin_wall_spy: 'dispute',
+    smell_leak: 'dispute',
+    heavy_footsteps: 'dispute',
+    laundry_vibe: 'maintenance',
+    theft: 'mystery',
+  };
+  for (const [chemId, tplObj] of Object.entries(data.chats.complaints)) {
+    const msg = {
+      id: `cmp_${chemId}`,
+      week: s.week,
+      kind: 'complaint',
+      chemId,
+      senderName: 'ลูกบ้าน',
+      roomId: r1.roomId,
+      sourceRoomId: chemId === 'theft' || chemId === 'laundry_vibe' ? null : r2.roomId,
+      text: tplObj.normal,
+      threadStatus: 'pending',
+      replyTurns: 0,
+      replies: [],
+    };
+    assert.equal(getChatActionProfile(msg), expectedCompProfile[chemId], `complaint ${chemId}`);
+    const sCopy = structuredClone(s);
+    sCopy.chats = [msg];
+    sCopy.chatNotices = sCopy.chats;
+    const firstAct = getChatActionSpecs(sCopy, msg)[0].id;
+    const res = replyJuristicChat(sCopy, msg.id, firstAct);
+    assert.equal(res.ok, true);
+    assert.equal(hasAnyNaN(res.state), false);
+  }
+
+  assert.equal(data.arcs.zoneDramas.length, 13);
+  const expectedZoneProfile = {
+    zone_b1_revving: 'dispute',
+    zone_f1_malfunction: 'maintenance',
+    zone_r_clash: 'dispute',
+    zone_b1_gym_weights: 'dispute',
+    zone_b1_workshop_tools: 'maintenance',
+    zone_b1_karaoke_bass: 'dispute',
+    zone_b1_storage_leak: 'violation',
+    zone_b1_waste_sort: 'violation',
+    zone_r_solar_birds: 'maintenance',
+    zone_r_mookata_smoke: 'dispute',
+    zone_r_koi_splash: 'violation',
+    zone_r_shrine_incense: 'dispute',
+    zone_furn_aquarium_condo: 'praise',
+  };
+  for (const zd of data.arcs.zoneDramas) {
+    const msg = {
+      id: `zd_${zd.id}`,
+      week: s.week,
+      kind: 'zone_drama',
+      zoneId: zd.zoneId,
+      senderName: 'ลูกบ้าน',
+      roomId: r1.roomId,
+      text: zd.text,
+      threadStatus: 'pending',
+      replyTurns: 0,
+      replies: [],
+      meta: { zoneEventId: zd.id, zoneId: zd.zoneId, ...(zd.id === 'zone_furn_aquarium_condo' ? { tone: 'positive' } : {}) },
+    };
+    assert.equal(getChatActionProfile(msg), expectedZoneProfile[zd.id], `zoneDrama ${zd.id}`);
+    const sCopy = structuredClone(s);
+    sCopy.chats = [msg];
+    sCopy.chatNotices = sCopy.chats;
+    const firstAct = getChatActionSpecs(sCopy, msg)[0].id;
+    const res = replyJuristicChat(sCopy, msg.id, firstAct);
+    assert.equal(res.ok, true);
+    assert.equal(hasAnyNaN(res.state), false);
+  }
+
+  for (const [chemId, pText] of Object.entries(data.chats.praises)) {
+    const msg = {
+      id: `pr_${chemId}`,
+      week: s.week,
+      kind: 'praise',
+      chemId,
+      senderName: 'ลูกบ้าน',
+      roomId: r1.roomId,
+      text: pText,
+      threadStatus: 'pending',
+      replyTurns: 0,
+      replies: [],
+    };
+    assert.equal(getChatActionProfile(msg), 'praise', `praise ${chemId}`);
+    const sCopy = structuredClone(s);
+    sCopy.chats = [msg];
+    sCopy.chatNotices = sCopy.chats;
+    const res = replyJuristicChat(sCopy, msg.id, 'thank');
+    assert.equal(res.ok, true);
+    assert.equal(hasAnyNaN(res.state), false);
+  }
+});
+
+test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zoneId FURN survive normalizeState and NLFH1 round-trip', () => {
+  let s = createInitialState(32007);
+  s.cash = 10000;
+  s.chats = [
+    { id: 'old_rain', week: 5, kind: 'info', senderName: 'ต้น', roomId: 'rm_1', text: 'ฝนตกหนักจนฝ้าชั้น 2 ซึมอับชื้นเล็กน้อย', read: false, replies: [] },
+    { id: 'old_def', week: 5, kind: 'info', senderName: 'ต้น', roomId: 'rm_1', text: 'ขอโทษนะนิติ เงินยังไม่เข้าจริง ๆ รอบนี้ขอค้างไว้ก่อนนะ', read: false, replies: [] },
+    { id: 'old_mu', week: 5, kind: 'legacy_drama', senderName: 'ต้น', roomId: 'rm_1', text: 'เจอของเก่าตกค้างในห้องแต่บรรยากาศสายมูทองคำช่วยเสริมสิริมงคล กลับรู้สึกอบอุ่นใจและอารมณ์ดีขึ้น (+2)', read: false, replies: [] },
+    { id: 'old_furn', week: 5, kind: 'zone_drama', zoneId: 'FURN', senderName: 'ต้น', roomId: 'rm_1', text: 'ลูกบ้านชั้นข้าง ๆ แห่มาขอดูตู้ปลาคริสตัลกับคอนโดแมวสุดน่ารัก', read: false, replies: [] },
+    { id: 'old_al', week: 5, kind: 'alumni_visit', senderName: 'ศิษย์เก่า (ศิษย์เก่า)', text: 'แวะมาเยี่ยมหอเก่า!', read: false, replies: [] },
+  ];
+  s.chatNotices = s.chats;
+
+  const norm = normalizeState(s);
+  assert.equal(norm.chats.find((c) => c.id === 'old_furn').zoneId, 'FURN');
+  assert.equal(getChatActionProfile(norm.chats.find((c) => c.id === 'old_rain')), 'maintenance');
+  assert.equal(getChatActionProfile(norm.chats.find((c) => c.id === 'old_def')), 'violation');
+  assert.equal(getChatActionProfile(norm.chats.find((c) => c.id === 'old_mu')), 'praise');
+  assert.equal(getChatActionProfile(norm.chats.find((c) => c.id === 'old_furn')), 'praise');
+  assert.equal(getChatActionProfile(norm.chats.find((c) => c.id === 'old_al')), 'praise');
+
+  const code = exportSaveCode(norm);
+  const loaded = importSaveCode(code);
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.chats.find((c) => c.id === 'old_furn').zoneId, 'FURN');
+});
+
+test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.20';"));
+  assert.ok(swCode.includes('function isBypassRequest'));
+
+  const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
+  assert.ok(mainCode.includes("window.addEventListener('pointerup', endPointer);"));
+  assert.ok(mainCode.includes("window.addEventListener('pointercancel', endPointer);"));
+  assert.ok(mainCode.includes('if (!activePointers.has(e.pointerId)) return;'));
+
+  const cloudCfgSrc = readFileSync(resolve(rootDir, 'src/cloud-config.js'), 'utf8');
+  const cloudSaveSrc = readFileSync(resolve(rootDir, 'src/cloud-save.js'), 'utf8');
+  assert.ok(cloudCfgSrc.includes('sb_publishable_'));
   assert.ok(cloudSaveSrc.includes('KEEPALIVE_MAX_BYTES = 60000'));
   assert.ok(cloudSaveSrc.includes('on_conflict=user_id,game_id'));
 });

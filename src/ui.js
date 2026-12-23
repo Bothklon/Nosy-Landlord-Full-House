@@ -20,6 +20,8 @@ import {
   getRoomDemolishRefund,
   canDemolishRoom,
   getUpgradeRoomPlan,
+  getChatActionProfile,
+  getChatActionSpecs,
   getChoiceAvailability,
   computeMonthlyPreview,
   getSecretTraitMeta,
@@ -1189,12 +1191,15 @@ export function renderSheet(sheetEl, state, uiState) {
         empty.appendChild(h('p', { class: 'card-desc' }, 'กรุ๊ปแชทนิติยังเงียบสงบดี ไม่มีลูกบ้านทักเข้ามา'));
         body.appendChild(empty);
       } else {
-        // Group related messages in the same week that share sourceRoomId or roomId into short threads
+        // Group related messages in the same week that share anchor room AND action profile into short threads.
+        // Standalone cards for quest, rent_defer, and alumni_visit so dedicated/positive threads never mix.
         const threads = [];
         const threadMap = new Map();
         for (const m of feedMsgs) {
+          const forceSingle = ['quest', 'rent_defer', 'alumni_visit'].includes(m.kind);
           const anchorRoom = m.sourceRoomId || m.roomId || null;
-          const tKey = anchorRoom ? `${m.week}:${anchorRoom}` : null;
+          const prof = getChatActionProfile(m);
+          const tKey = !forceSingle && anchorRoom ? `${m.week}:${anchorRoom}:${prof}` : null;
           if (tKey && threadMap.has(tKey)) {
             threadMap.get(tKey).msgs.push(m);
           } else {
@@ -1203,6 +1208,43 @@ export function renderSheet(sheetEl, state, uiState) {
             if (tKey) threadMap.set(tKey, entry);
           }
         }
+
+        const resolveChatBadgeMeta = (m) => {
+          if (m.escalated) return { label: 'เหวี่ยงรอบสอง!', icon: 'warn' };
+          const mText = String(m.text || '');
+          const mMeta = m.meta && typeof m.meta === 'object' ? m.meta : {};
+          const zEvId = String(mMeta.zoneEventId || '');
+          if (
+            m.kind === 'zone_drama'
+            && (zEvId === 'zone_furn_aquarium_condo' || mMeta.tone === 'positive' || mText.includes('ตู้ปลาคริสตัล') || mText.includes('บรรยากาศหออบอุ่น'))
+          ) {
+            return { label: 'เรื่องดีในหอ', icon: 'sparkle' };
+          }
+          if (
+            m.kind === 'legacy_drama'
+            && mMeta.legacyType !== 'cross_gen'
+            && (mMeta.tone === 'positive' || mText.includes('อบอุ่นใจ') || mText.includes('(+2)'))
+          ) {
+            return { label: 'มงคลประจำห้อง', icon: 'sparkle' };
+          }
+          if (
+            (m.kind === 'complaint' && m.chemId === 'laundry_vibe')
+            || (m.kind === 'info' && (mMeta.subKind === 'rain_leak' || mText.includes('ฝนตกหนัก') || mText.includes('ซึม')))
+            || (m.kind === 'zone_drama' && (['zone_f1_malfunction', 'zone_r_solar_birds', 'zone_b1_workshop_tools'].includes(zEvId)
+              || mText.includes('ตู้ส่วนกลางชั้น 1 รวน')
+              || mText.includes('แผงโซลาร์เซลล์')
+              || mText.includes('คลังช่าง B1')))
+          ) {
+            return { label: 'งานดูแลอาคาร', icon: 'building' };
+          }
+          if (m.kind === 'info' && (mMeta.subKind === 'rent_default' || mText.includes('ค้างไว้ก่อน') || mText.includes('เบี้ยว'))) {
+            return { label: 'ค้างชำระ', icon: 'warn' };
+          }
+          if (m.kind === 'zone_drama' && m.zoneId) {
+            return { label: `โซน ${m.zoneId}`, icon: 'warn' };
+          }
+          return kindBadgeMeta[m.kind] || { label: 'แจ้งเตือน', icon: 'chat' };
+        };
 
         const statusMetaMap = {
           pending: { label: 'รอผล', cls: 'status-pending' },
@@ -1214,17 +1256,23 @@ export function renderSheet(sheetEl, state, uiState) {
           const primary = th.msgs[0];
           const hasEsc = th.msgs.some((x) => x.escalated);
           const isSysNotice = isSystemChatNotice(primary);
+          const primaryProfile = getChatActionProfile(primary);
           const threadStatus = isSysNotice
             ? null
             : (primary.threadStatus || (['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(primary.kind) ? 'pending' : null));
+          const isPositiveCard = primaryProfile === 'praise'
+            || primary.kind === 'praise'
+            || primary.kind === 'alumni_visit'
+            || (primary.meta && primary.meta.tone === 'positive')
+            || primary.meta?.zoneEventId === 'zone_furn_aquarium_condo';
           const extraCls = threadStatus === 'resolved'
             ? ' resolved'
             : (hasEsc || threadStatus === 'tense'
               ? ' escalated'
-              : (primary.kind === 'gossip'
-                ? ' gossip'
-                : (primary.kind === 'praise' || primary.kind === 'alumni_visit'
-                  ? ' praise'
+              : (isPositiveCard
+                ? ' praise'
+                : (primary.kind === 'gossip'
+                  ? ' gossip'
                   : (primary.kind === 'quest' || primary.kind === 'legacy_drama' ? ' quest' : ''))));
           const threadBox = h('div', { class: `chat-thread${extraCls}`, 'data-thread-id': primary.id });
 
@@ -1248,11 +1296,7 @@ export function renderSheet(sheetEl, state, uiState) {
             const bubble = h('div', { class: 'gc-bubble' });
             const headRow = h('div', { class: 'gc-head' });
             const sender = m.senderName ? `${m.senderName} · ส.${m.week}` : `สัปดาห์ที่ ${m.week}`;
-            const bMeta = m.escalated
-              ? { label: 'เหวี่ยงรอบสอง!', icon: 'warn' }
-              : (m.kind === 'zone_drama' && m.zoneId
-                ? { label: `โซน ${m.zoneId}`, icon: 'warn' }
-                : (kindBadgeMeta[m.kind] || { label: 'แจ้งเตือน', icon: 'chat' }));
+            const bMeta = resolveChatBadgeMeta(m);
             headRow.append(
               h('span', { class: 'gc-sender' }, sender),
               hIcon('span', { class: `tag${m.escalated ? ' shady' : ''}` }, bMeta.icon, bMeta.label, 12)
@@ -1424,41 +1468,28 @@ export function renderSheet(sheetEl, state, uiState) {
             }
           }
 
-          // v0.2.7.2 / v0.3.10: Primary Juristic reply commands per thread (block system notices & rent_defer pending, cap at 3 turns)
-          if (canReplyJuristicChat(primary)) {
+          // v0.3.20: Context-aware Juristic reply commands from Single Source of Truth (getChatActionSpecs)
+          const actionSpecs = getChatActionSpecs(state, primary);
+          if (actionSpecs.length > 0) {
+            const toneClassMap = {
+              positive: 'btn-sage',
+              warm: 'btn-warm',
+              danger: 'btn-primary',
+              neutral: 'btn-ghost',
+            };
             const cmdRow = h('div', { class: 'chat-actions chat-juristic-actions' });
-            cmdRow.append(
-              h('button', {
+            for (const spec of actionSpecs) {
+              const btnAttrs = {
                 type: 'button',
-                class: 'btn-sage',
+                class: toneClassMap[spec.tone] || 'btn-ghost',
                 'data-act': 'replyJuristicChat',
                 'data-chat-id': primary.id,
-                'data-reply-act': 'mediate',
-              }, 'ไกล่เกลี่ย'),
-              h('button', {
-                type: 'button',
-                class: 'btn-primary',
-                'data-act': 'replyJuristicChat',
-                'data-chat-id': primary.id,
-                'data-reply-act': 'warn',
-              }, 'ออกใบเตือน'),
-              h('button', {
-                type: 'button',
-                class: 'btn-ghost',
-                'data-act': 'replyJuristicChat',
-                'data-chat-id': primary.id,
-                'data-reply-act': 'voucher',
-                disabled: state.cash < 300,
-              }, 'สลิปปลอบใจ (300)'),
-              h('button', {
-                type: 'button',
-                class: 'btn-ghost',
-                'data-act': 'replyJuristicChat',
-                'data-chat-id': primary.id,
-                'data-reply-act': 'investigate',
-                disabled: state.cash < 150,
-              }, 'สืบต้นตอ (150)')
-            );
+                'data-reply-act': spec.id,
+              };
+              if (spec.disabled) btnAttrs.disabled = true;
+              if (spec.disabledReason) btnAttrs.title = spec.disabledReason;
+              cmdRow.appendChild(h('button', btnAttrs, spec.label));
+            }
             threadBox.appendChild(cmdRow);
           }
 

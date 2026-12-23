@@ -2181,6 +2181,17 @@ dialog#sheet[open] #toast.show {
   width: 100%;
 }
 
+.btn-warm {
+  background: #FFF4D6;
+  color: var(--navy);
+  border: 2px solid var(--brass-d);
+  box-shadow: 0 3px 0 var(--brass-d);
+}
+
+.btn-warm:active:not(:disabled) {
+  box-shadow: 0 1px 0 var(--brass-d);
+}
+
 .chat-jump-actions button {
   min-height: 44px;
   font-size: 14px;

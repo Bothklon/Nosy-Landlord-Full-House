@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.19';
+export const GAME_VERSION = '0.3.20';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -659,6 +659,7 @@ export function createInitialState(seedOrOpts = 20261221) {
       molesCaught: 0,
       themesBought: 0,
       propsBought: 0,
+      pinnedReviewWeek: 0,
     },
   };
 }
@@ -687,14 +688,281 @@ export function isSystemChatNotice(msg) {
   return false;
 }
 
-export function canReplyJuristicChat(msg) {
-  if (!msg || typeof msg !== 'object') return false;
-  if (isSystemChatNotice(msg)) return false;
-  if (msg.threadStatus === 'resolved') return false;
-  if (msg.kind === 'rent_defer' && msg.actionState === 'pending') return false;
+export function hasPinnedReviewThisWeek(state) {
+  const curWeek = Math.max(1, Math.floor(safeNum(state?.week, 1)));
+  if (safeNum(state?.stats?.pinnedReviewWeek, 0) === curWeek) return true;
+  const chats = Array.isArray(state?.chats) ? state.chats : [];
+  return chats.some((c) => Array.isArray(c?.replies) && c.replies.some(
+    (r) => r && r.senderRole === 'juristic' && safeNum(r.week, 0) === curWeek && r.badge === 'ปักหมุดรีวิว'
+  ));
+}
+
+export function getChatActionProfile(msg) {
+  if (!msg || typeof msg !== 'object') return 'none';
+  if (isSystemChatNotice(msg)) return 'none';
+  if (msg.threadStatus === 'resolved') return 'none';
+  const kind = String(msg.kind || 'info');
+  if (kind === 'quest' || kind === 'rent_defer') return 'none';
   const curTurns = Math.max(0, Math.floor(safeNum(msg.replyTurns, 0)));
-  if (curTurns >= CHAT_MAX_REPLY_TURNS) return false;
-  return true;
+  if (curTurns >= CHAT_MAX_REPLY_TURNS) return 'none';
+
+  const text = String(msg.text || '');
+  const meta = msg.meta && typeof msg.meta === 'object' ? msg.meta : {};
+  const zoneEventId = String(meta.zoneEventId || '');
+  const subKind = String(meta.subKind || '');
+
+  // Praise / positive threads (never allow warn or investigate)
+  if (kind === 'praise' || kind === 'alumni_visit') return 'praise';
+  if (
+    kind === 'zone_drama'
+    && (zoneEventId === 'zone_furn_aquarium_condo'
+      || meta.tone === 'positive'
+      || text.includes('ตู้ปลาคริสตัล')
+      || text.includes('บรรยากาศหออบอุ่น'))
+  ) {
+    return 'praise';
+  }
+  if (
+    kind === 'legacy_drama'
+    && meta.legacyType !== 'cross_gen'
+    && (meta.tone === 'positive' || text.includes('อบอุ่นใจ') || text.includes('(+2)'))
+  ) {
+    return 'praise';
+  }
+
+  // Gossip whisper threads
+  if (kind === 'gossip') return 'gossip';
+
+  // Maintenance / facility care threads (no warn)
+  if (kind === 'complaint' && msg.chemId === 'laundry_vibe') return 'maintenance';
+  if (kind === 'info' && (subKind === 'rain_leak' || text.includes('ฝนตกหนัก') || text.includes('ซึม'))) {
+    return 'maintenance';
+  }
+  if (
+    kind === 'zone_drama'
+    && (['zone_f1_malfunction', 'zone_r_solar_birds', 'zone_b1_workshop_tools'].includes(zoneEventId)
+      || text.includes('ตู้ส่วนกลางชั้น 1 รวน')
+      || text.includes('แผงโซลาร์เซลล์')
+      || text.includes('คลังช่าง B1'))
+  ) {
+    return 'maintenance';
+  }
+
+  // Mystery / theft / room_history / reveal / crisis
+  if (kind === 'legacy_drama' && meta.legacyType !== 'cross_gen' && !text.includes('ฝากกุญแจ')) {
+    return 'mystery';
+  }
+  if (kind === 'complaint' && msg.chemId === 'theft') return 'mystery';
+  if (kind === 'reveal' || kind === 'crisis') return 'mystery';
+
+  // Rule violation / housekeeping / rent default
+  if (
+    kind === 'zone_drama'
+    && (['zone_b1_storage_leak', 'zone_b1_waste_sort', 'zone_r_koi_splash'].includes(zoneEventId)
+      || text.includes('หน้าห้องเก็บของ B1')
+      || text.includes('ห้องคัดแยกขยะ B1')
+      || text.includes('บ่อปลาคาร์ป'))
+  ) {
+    return 'violation';
+  }
+  if (kind === 'info' && (subKind === 'rent_default' || text.includes('ค้างไว้ก่อน') || text.includes('เบี้ยว'))) {
+    return 'violation';
+  }
+
+  // Remaining disputes: wall_noise, thin_wall_spy, smell_leak, heavy_footsteps, move_threat, cross_gen, remaining zone_drama
+  if (kind === 'complaint' || kind === 'move_threat' || kind === 'legacy_drama' || kind === 'zone_drama') {
+    return 'dispute';
+  }
+  return 'maintenance';
+}
+
+export function getChatActionSpecs(state, msg) {
+  const profile = getChatActionProfile(msg);
+  if (profile === 'none') return [];
+  const cash = safeNum(state?.cash, 0);
+  const kind = String(msg?.kind || '');
+  const text = String(msg?.text || '');
+  const meta = msg?.meta && typeof msg.meta === 'object' ? msg.meta : {};
+  const zoneEventId = String(meta.zoneEventId || '');
+  const isWorkshopTools = kind === 'zone_drama' && (zoneEventId === 'zone_b1_workshop_tools' || text.includes('คลังช่าง B1'));
+  const isRentDefault = kind === 'info' && (meta.subKind === 'rent_default' || text.includes('ค้างไว้ก่อน') || text.includes('เบี้ยว'));
+  const isTheft = kind === 'complaint' && msg?.chemId === 'theft';
+  const isRoomHistory = kind === 'legacy_drama' && meta.legacyType !== 'cross_gen' && !text.includes('ฝากกุญแจ');
+
+  if (profile === 'praise') {
+    const pinned = hasPinnedReviewThisWeek(state);
+    return [
+      { id: 'thank', label: 'ขอบคุณ & กดใจ', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+      {
+        id: 'treat',
+        label: `เลี้ยงน้ำ/คูปอง (${CHAT_TREAT_COST})`,
+        cost: CHAT_TREAT_COST,
+        tone: 'warm',
+        disabled: cash < CHAT_TREAT_COST,
+        disabledReason: cash < CHAT_TREAT_COST ? `เงินหอไม่พอ (${CHAT_TREAT_COST} บาท)` : '',
+      },
+      {
+        id: 'pin_review',
+        label: pinned ? 'ปักหมุดแล้ว (ส.นี้)' : 'ปักหมุดรีวิว',
+        cost: 0,
+        tone: 'positive',
+        disabled: pinned,
+        disabledReason: pinned ? 'ใช้สิทธิ์ปักหมุดรีวิวสัปดาห์นี้แล้ว (1 ครั้ง/สัปดาห์)' : '',
+      },
+      { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+    ];
+  }
+
+  if (profile === 'gossip') {
+    return [
+      {
+        id: 'investigate',
+        label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
+        cost: CHAT_INVESTIGATE_COST,
+        tone: 'warm',
+        disabled: cash < CHAT_INVESTIGATE_COST,
+        disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
+      },
+      { id: 'thank', label: 'ขอบคุณ & กดใจ', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+    ];
+  }
+
+  if (profile === 'maintenance') {
+    const list = [
+      { id: 'care_room', label: 'รับเรื่อง & ดูแลห้อง', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+    ];
+    if (isWorkshopTools) {
+      list.push({ id: 'remind', label: 'ประกาศเตือนในกลุ่ม', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' });
+    }
+    list.push(
+      {
+        id: 'voucher',
+        label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+        cost: CHAT_VOUCHER_COST,
+        tone: 'warm',
+        disabled: cash < CHAT_VOUCHER_COST,
+        disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
+      },
+      { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' }
+    );
+    return list;
+  }
+
+  if (profile === 'mystery') {
+    if (isTheft) {
+      return [
+        {
+          id: 'investigate',
+          label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
+          cost: CHAT_INVESTIGATE_COST,
+          tone: 'warm',
+          disabled: cash < CHAT_INVESTIGATE_COST,
+          disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
+        },
+        { id: 'care_room', label: 'รับเรื่อง & ดูแลห้อง', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+        {
+          id: 'voucher',
+          label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+          cost: CHAT_VOUCHER_COST,
+          tone: 'warm',
+          disabled: cash < CHAT_VOUCHER_COST,
+          disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
+        },
+        { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+      ];
+    }
+    if (isRoomHistory) {
+      return [
+        { id: 'care_room', label: 'รับเรื่อง & ดูแลห้อง', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+        {
+          id: 'investigate',
+          label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
+          cost: CHAT_INVESTIGATE_COST,
+          tone: 'warm',
+          disabled: cash < CHAT_INVESTIGATE_COST,
+          disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
+        },
+        {
+          id: 'voucher',
+          label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+          cost: CHAT_VOUCHER_COST,
+          tone: 'warm',
+          disabled: cash < CHAT_VOUCHER_COST,
+          disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
+        },
+        { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+      ];
+    }
+    return [
+      { id: 'mediate', label: 'ไกล่เกลี่ย', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+      { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
+      {
+        id: 'voucher',
+        label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+        cost: CHAT_VOUCHER_COST,
+        tone: 'warm',
+        disabled: cash < CHAT_VOUCHER_COST,
+        disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
+      },
+      {
+        id: 'investigate',
+        label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
+        cost: CHAT_INVESTIGATE_COST,
+        tone: 'warm',
+        disabled: cash < CHAT_INVESTIGATE_COST,
+        disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
+      },
+    ];
+  }
+
+  if (profile === 'violation') {
+    if (isRentDefault) {
+      return [
+        { id: 'remind', label: 'ประกาศเตือนในกลุ่ม', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+        { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
+        { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+      ];
+    }
+    return [
+      { id: 'remind', label: 'ประกาศเตือนในกลุ่ม', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+      { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
+      {
+        id: 'voucher',
+        label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+        cost: CHAT_VOUCHER_COST,
+        tone: 'warm',
+        disabled: cash < CHAT_VOUCHER_COST,
+        disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
+      },
+      { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+    ];
+  }
+
+  // Default: 'dispute'
+  return [
+    { id: 'mediate', label: 'ไกล่เกลี่ย', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+    { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
+    {
+      id: 'voucher',
+      label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+      cost: CHAT_VOUCHER_COST,
+      tone: 'warm',
+      disabled: cash < CHAT_VOUCHER_COST,
+      disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
+    },
+    {
+      id: 'investigate',
+      label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
+      cost: CHAT_INVESTIGATE_COST,
+      tone: 'warm',
+      disabled: cash < CHAT_INVESTIGATE_COST,
+      disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
+    },
+  ];
+}
+
+export function canReplyJuristicChat(msg) {
+  return getChatActionProfile(msg) !== 'none';
 }
 
 function pushChat(state, opts) {
@@ -713,7 +981,7 @@ function pushChat(state, opts) {
     id: nextId(state, 'msg'),
     week: state.week,
     kind,
-    zoneId: ['B1', 'F1', 'R'].includes(opts?.zoneId) ? opts.zoneId : null,
+    zoneId: ['B1', 'F1', 'R', 'FURN'].includes(opts?.zoneId) ? opts.zoneId : null,
     senderName: String(opts?.senderName || ''),
     roomId: opts?.roomId || null,
     sourceRoomId: opts?.sourceRoomId || null,
@@ -3806,6 +4074,7 @@ export function resolveRentDeferChat(state, chatId, action) {
 
   if (action === 'defer') {
     msg.actionState = 'deferred';
+    msg.threadStatus = 'resolved';
     msg.read = true;
     for (const m of members) m.mood = clamp(m.mood + 5, 0, 100);
     if (hh) {
@@ -3817,6 +4086,7 @@ export function resolveRentDeferChat(state, chatId, action) {
 
   if (action === 'fine') {
     msg.actionState = 'fined';
+    msg.threadStatus = 'resolved';
     msg.read = true;
     next.cash = Math.round(next.cash + amount + 250);
     next.monthlyFineIncome = Math.round(safeNum(next.monthlyFineIncome, 0) + 250);
@@ -3830,6 +4100,7 @@ export function resolveRentDeferChat(state, chatId, action) {
 
   if (action === 'ultimatum') {
     msg.actionState = 'ultimatum';
+    msg.threadStatus = 'resolved';
     msg.read = true;
     next.cash = Math.round(next.cash + amount);
     next.stats.totalRentCollected = safeNum(next.stats.totalRentCollected, 0) + amount;
@@ -3844,6 +4115,7 @@ export function resolveRentDeferChat(state, chatId, action) {
 
 export const CHAT_VOUCHER_COST = 300;
 export const CHAT_INVESTIGATE_COST = 150;
+export const CHAT_TREAT_COST = 150;
 export const CHAT_MAX_REPLY_TURNS = 3;
 
 export function chatStableHash(str) {
@@ -3948,7 +4220,8 @@ export function eavesdropBanter(state, payload = {}) {
 }
 
 export function replyJuristicChat(state, chatId, action) {
-  if (!['mediate', 'warn', 'voucher', 'investigate'].includes(action)) {
+  const validActions = ['mediate', 'warn', 'voucher', 'investigate', 'thank', 'treat', 'pin_review', 'ack', 'care_room', 'remind'];
+  if (!validActions.includes(action)) {
     return { ok: false, error: 'UNKNOWN_CHAT_ACTION', state };
   }
   const next = cloneState(state);
@@ -3961,12 +4234,21 @@ export function replyJuristicChat(state, chatId, action) {
   if (msg.threadStatus === 'resolved') {
     return { ok: false, error: 'THREAD_ALREADY_RESOLVED', state };
   }
-  if (msg.kind === 'rent_defer' && msg.actionState === 'pending') {
+  if (msg.kind === 'rent_defer' || msg.kind === 'quest') {
     return { ok: false, error: 'USE_DEDICATED_ACTION', state };
   }
   const curTurns = Math.max(0, Math.floor(safeNum(msg.replyTurns, 0)));
   if (curTurns >= CHAT_MAX_REPLY_TURNS) {
     return { ok: false, error: 'MAX_REPLY_TURNS', state };
+  }
+
+  const profile = getChatActionProfile(msg);
+  const allowedSpecs = getChatActionSpecs(next, msg);
+  if (!allowedSpecs.some((sp) => sp.id === action)) {
+    return { ok: false, error: 'ACTION_NOT_ALLOWED_FOR_THREAD', state };
+  }
+  if (action === 'pin_review' && hasPinnedReviewThisWeek(next)) {
+    return { ok: false, error: 'PIN_REVIEW_WEEKLY_LIMIT', state };
   }
   if (action === 'voucher' && safeNum(next.cash, 0) < CHAT_VOUCHER_COST) {
     return { ok: false, error: 'INSUFFICIENT_CASH', state };
@@ -3974,19 +4256,42 @@ export function replyJuristicChat(state, chatId, action) {
   if (action === 'investigate' && safeNum(next.cash, 0) < CHAT_INVESTIGATE_COST) {
     return { ok: false, error: 'INSUFFICIENT_CASH', state };
   }
+  if (action === 'treat' && safeNum(next.cash, 0) < CHAT_TREAT_COST) {
+    return { ok: false, error: 'INSUFFICIENT_CASH', state };
+  }
 
   if (!Array.isArray(msg.replies)) msg.replies = [];
 
-  // Select responder based on msg.kind:
-  // - gossip/praise/alumni_visit/quest/zone_drama/legacy_drama: prefer original sender (meta.personId -> roomId -> sourceRoomId)
-  // - complaint/move_threat/reveal/crisis: prefer target room (sourceRoomId -> roomId -> meta.personId)
-  const senderFirstKinds = ['gossip', 'praise', 'alumni_visit', 'quest', 'zone_drama', 'legacy_drama'];
-  const preferSender = senderFirstKinds.includes(msg.kind);
+  const msgText = String(msg.text || '');
+  const meta = msg.meta && typeof msg.meta === 'object' ? msg.meta : {};
+  const zoneEventId = String(meta.zoneEventId || '');
+  const isAlumniVisit = msg.kind === 'alumni_visit';
+  const isTheft = msg.kind === 'complaint' && msg.chemId === 'theft';
+  const isRoomHistory = msg.kind === 'legacy_drama' && meta.legacyType !== 'cross_gen' && !msgText.includes('ฝากกุญแจ');
+  const isCrossGen = msg.kind === 'legacy_drama' && (meta.legacyType === 'cross_gen' || msgText.includes('ฝากกุญแจ'));
+  const isRentDefault = msg.kind === 'info' && (meta.subKind === 'rent_default' || msgText.includes('ค้างไว้ก่อน') || msgText.includes('เบี้ยว'));
+  const isRainLeak = msg.kind === 'info' && (meta.subKind === 'rain_leak' || msgText.includes('ฝนตกหนัก') || msgText.includes('ซึม'));
+  const isLaundryVibe = msg.kind === 'complaint' && msg.chemId === 'laundry_vibe';
+
+  // Select responder based on msg.kind and action:
+  // - gossip + investigate: MUST target sourceRoomId (suspect), never the tipster roomId
+  // - gossip + thank / praise / zone_drama / legacy_drama / info: prefer original sender
+  // - complaint / move_threat / reveal / crisis: prefer target room (sourceRoomId -> roomId)
+  // - alumni_visit: NEVER fallback to a random active tenant
+  const senderFirstKinds = ['praise', 'zone_drama', 'legacy_drama', 'info'];
+  const preferSender = (msg.kind === 'gossip' && action !== 'investigate') || senderFirstKinds.includes(msg.kind);
 
   const getRoomIfOccupied = (rid) => (rid && next.rooms?.[rid]?.householdId ? rid : null);
-  const targetRoomId = preferSender
-    ? (getRoomIfOccupied(msg.roomId) || getRoomIfOccupied(msg.sourceRoomId))
-    : (getRoomIfOccupied(msg.sourceRoomId) || getRoomIfOccupied(msg.roomId));
+  let targetRoomId = null;
+  if (!isAlumniVisit) {
+    if (msg.kind === 'gossip' && action === 'investigate') {
+      targetRoomId = getRoomIfOccupied(msg.sourceRoomId) || getRoomIfOccupied(meta.moleRoomId) || null;
+    } else if (preferSender) {
+      targetRoomId = getRoomIfOccupied(msg.roomId) || getRoomIfOccupied(msg.sourceRoomId);
+    } else {
+      targetRoomId = getRoomIfOccupied(msg.sourceRoomId) || getRoomIfOccupied(msg.roomId);
+    }
+  }
   const targetRoom = targetRoomId ? next.rooms[targetRoomId] : null;
   const targetHh = targetRoom?.householdId ? next.households?.[targetRoom.householdId] : null;
   const targetMembers = targetHh
@@ -3994,34 +4299,40 @@ export function replyJuristicChat(state, chatId, action) {
     : [];
 
   let responder = null;
-  if (preferSender && msg.meta?.personId && next.persons?.[msg.meta.personId]?.status === 'active') {
-    responder = next.persons[msg.meta.personId];
-  }
-  if (!responder) responder = targetMembers[0] || null;
-  if (!responder && msg.meta?.personId && next.persons?.[msg.meta.personId]) {
-    responder = next.persons[msg.meta.personId];
-  }
-  if (!responder) {
-    const activeAll = Object.values(next.persons || {}).filter((p) => p && p.status === 'active');
-    if (activeAll.length > 0) {
-      const pickIdx = chatStableHash(`${next.seed}:${msg.id}:fallback`) % activeAll.length;
-      responder = activeAll[pickIdx];
+  if (!isAlumniVisit) {
+    if (preferSender && meta.personId && next.persons?.[meta.personId]?.status === 'active') {
+      responder = next.persons[meta.personId];
+    }
+    if (!responder) responder = targetMembers[0] || null;
+    if (!responder && !(msg.kind === 'gossip' && action === 'investigate') && meta.personId && next.persons?.[meta.personId]) {
+      responder = next.persons[meta.personId];
+    }
+    if (!responder && !(msg.kind === 'gossip' && action === 'investigate')) {
+      const activeAll = Object.values(next.persons || {}).filter((p) => p && p.status === 'active');
+      if (activeAll.length > 0) {
+        const pickIdx = chatStableHash(`${next.seed}:${msg.id}:fallback`) % activeAll.length;
+        responder = activeAll[pickIdx];
+      }
     }
   }
 
-  const otherRoomId = preferSender
-    ? (msg.sourceRoomId && msg.sourceRoomId !== targetRoomId ? getRoomIfOccupied(msg.sourceRoomId) : null)
-    : (msg.roomId && msg.roomId !== targetRoomId ? getRoomIfOccupied(msg.roomId) : null);
+  const otherRoomId = isAlumniVisit
+    ? null
+    : (preferSender
+      ? (msg.sourceRoomId && msg.sourceRoomId !== targetRoomId ? getRoomIfOccupied(msg.sourceRoomId) : null)
+      : (msg.roomId && msg.roomId !== targetRoomId ? getRoomIfOccupied(msg.roomId) : null));
   const callerRoom = otherRoomId ? next.rooms[otherRoomId] : null;
   const callerHh = callerRoom?.householdId ? next.households?.[callerRoom.householdId] : null;
   const callerMembers = callerHh
     ? callerHh.memberIds.map((pid) => next.persons?.[pid]).filter((p) => p && p.status === 'active')
     : [];
 
-  const responderName = responder
-    ? (targetRoom ? `${responder.name} (F${targetRoom.floor}-ช่อง ${targetRoom.slot + 1})` : responder.name)
-    : (msg.senderName || 'ลูกบ้านในกลุ่ม');
-  const hVal = chatStableHash(`${next.seed}:${next.week}:${msg.id}:${action}:${responder?.id || ''}:${curTurns}`);
+  const responderName = isAlumniVisit
+    ? (msg.senderName || 'ศิษย์เก่าซอย 9')
+    : (responder
+      ? (targetRoom ? `${responder.name} (F${targetRoom.floor}-ช่อง ${targetRoom.slot + 1})` : responder.name)
+      : (msg.senderName || 'ลูกบ้านในกลุ่ม'));
+  const hVal = chatStableHash(`${next.seed}:${next.week}:${msg.id}:${action}:${responder?.id || (isAlumniVisit ? 'alumni' : '')}:${curTurns}`);
 
   // Real communal context from B1 / F1 / R
   const b1List = Array.isArray(next.communal?.B1) ? next.communal.B1 : [];
@@ -4032,39 +4343,131 @@ export function replyJuristicChat(state, chatId, action) {
   const hasParking = b1List.some((it) => it && it.id === 'parking');
   const hasF1Lounge = f1Amenities.includes('cafe') || f1Amenities.includes('study_lounge');
 
-  const isShady = Boolean(targetHh?.shadyDealActive || targetMembers.some((p) => p.secretTrait));
+  const isShady = !isAlumniVisit && Boolean(targetHh?.shadyDealActive || targetMembers.some((p) => p.secretTrait));
   const isAlreadyTense = msg.threadStatus === 'tense' || msg.escalated;
   const avgMood = targetMembers.length > 0
     ? targetMembers.reduce((sum, p) => sum + safeNum(p.mood, 50), 0) / targetMembers.length
     : safeNum(responder?.mood, 55);
 
-  const juristicLines = {
-    mediate: [
-      'นิติรับเรื่องแล้ว ขอความร่วมมือทุกห้องเบาเสียงและถ้อยทีถ้อยอาศัยกันนะ',
-      'นิติขอไกล่เกลี่ยกลางแชทก่อน ช่วยปรับเวลาใช้งานไม่ให้รบกวนห้องข้างเคียงกันด้วยนะ',
-      'นิติได้รับแจ้งแล้ว เดี๋ยวช่วยประสานทั้งสองฝั่งให้คุยกันลงตัวแบบสบายใจ',
-    ],
-    warn: [
-      'นิติออกใบเตือนทางการรอบนี้แล้ว เดี๋ยวขอขึ้นไปตรวจความเรียบร้อยที่ห้องโดยตรง',
-      'ขอแจ้งเตือนตามกฎหออย่างเป็นทางการ หากยังเกิดเหตุซ้ำนิติจำเป็นต้องดำเนินการขั้นเด็ดขาด',
-      'นิติบันทึกใบเตือนลงทะเบียนหอแล้ว เตรียมขอตรวจพื้นที่ห้องในรอบนี้',
-    ],
-    voucher: [
-      `นิติส่งสลิปส่วนลดปลอบใจ ${CHAT_VOUCHER_COST} บาทให้ในแชท ขอโทษในความไม่สะดวกที่เกิดขึ้น`,
-      `นิติโอนส่วนลดค่าส่วนกลาง ${CHAT_VOUCHER_COST} บาทปลอบใจให้แล้ว ช่วยกันดูแลบรรยากาศหอด้วยนะ`,
-    ],
-    investigate: [
-      'นิติขอลงพื้นที่เช็กกล้องวงจรปิดและสอบรายละเอียดต้นเรื่องให้ชัดก่อน',
-    ],
+  const pickContextualJuristicLine = () => {
+    if (action === 'thank') {
+      if (isAlumniVisit) {
+        return [
+          'ขอบคุณมากเลยที่แวะมาเยี่ยมหอเก่า พร้อมของฝากและแนะนำเพื่อนดี ๆ มาให้ นิติยินดีต้อนรับเสมอ',
+          'คิดถึงลูกบ้านเก่าเหมือนกัน ขอบคุณสำหรับขนมและคำแนะนำดี ๆ แวะมาเที่ยวซอย 9 ได้ตลอดนะ',
+        ][hVal % 2];
+      }
+      if (msg.kind === 'gossip') {
+        return [
+          'ขอบคุณที่ช่วยเป็นหูเป็นตาให้หอพัก นิติจดข้อมูลไว้แล้ว เดี๋ยวคอยจับตาดูความเรียบร้อยให้',
+          'รับทราบเบาะแสแล้ว ขอบคุณที่ช่วยกระซิบบอกนิติก่อนเรื่องบานปลายนะ',
+        ][hVal % 2];
+      }
+      return [
+        'ขอบคุณสำหรับคำชมดี ๆ นะ นิติและทีมงานจะช่วยดูแลบรรยากาศหอให้น่าอยู่แบบนี้ต่อไป',
+        'ดีใจมากที่อยู่แล้วสบายใจ ขอบคุณที่ช่วยสร้างบรรยากาศอบอุ่นให้หอพักซอย 9 นะ',
+      ][hVal % 2];
+    }
+    if (action === 'treat') {
+      if (isAlumniVisit) {
+        return `นิติขอเลี้ยงน้ำเย็น ๆ กับคูปองขนม (${CHAT_TREAT_COST} บาท) ตอบแทนที่แวะมาเยี่ยมหอเก่านะ`;
+      }
+      return `นิติส่งคูปองเครื่องดื่มปลอบขวัญและขอบคุณ (${CHAT_TREAT_COST} บาท) ให้ในแชท ขอบคุณที่รักหอเรานะ`;
+    }
+    if (action === 'pin_review') {
+      if (isAlumniVisit) {
+        return 'นิติขอปักหมุดโพสต์เยี่ยมหอของศิษย์เก่าไว้หน้าบอร์ดประชาสัมพันธ์หอให้ลูกบ้านรุ่นใหม่ได้อ่านกันนะ';
+      }
+      return 'นิติขอปักหมุดรีวิวดี ๆ นี้ไว้หน้าบอร์ดหอพักซอย 9 เพื่อเป็นกำลังใจให้ทั้งตึกเลยนะ';
+    }
+    if (action === 'ack') {
+      if (profile === 'praise') return 'นิติรับทราบและกดรับข้อความไว้เรียบร้อย ขอบคุณมากนะ';
+      if (isRentDefault) return 'นิติรับทราบและลงบันทึกยอดค้างชำระรอบนี้ไว้แล้ว รบกวนรีบเคลียร์ให้เรียบร้อยตามกำหนดนะ';
+      if (isTheft) return 'นิติรับทราบเหตุของหายและลงบันทึกไว้ในสมุดเวรแล้ว จะเพิ่มความถี่ในการเดินตรวจโถงให้';
+      return 'นิติรับทราบเรื่องและลงบันทึกเรียบร้อยแล้ว ขอบคุณที่แจ้งเข้ามาให้ทราบนะ';
+    }
+    if (action === 'care_room') {
+      if (isRainLeak) return 'นิติรับแจ้งเรื่องฝ้าซึมแล้ว เดี๋ยวให้ช่างรีบขึ้นเช็กรอยรั่วดาดฟ้าและซับความชื้นให้ทันที';
+      if (isLaundryVibe) return 'นิติรับเรื่องแรงสั่นจากเครื่องซักผ้าชั้น 1 แล้ว เดี๋ยวตรวจฐานยางรองเครื่องและแผนปูพื้นซับเสียงให้นะ';
+      if (isTheft) return 'นิติรับเรื่องของหายหน้าห้องแล้ว เดี๋ยวช่วยไล่เช็กทางเดิน เพิ่มรอบตรวจ และแนะนำจุดติดกล้อง/คีย์การ์ดให้';
+      if (isRoomHistory) return 'นิติรับเรื่องแล้ว เดี๋ยวส่งทีมเข้าไปช่วยเก็บของเก่าตกค้าง ทำความสะอาด และดูแลความเรียบร้อยให้สบายใจนะ';
+      if (zoneEventId === 'zone_f1_malfunction') return 'นิติรับแจ้งตู้ส่วนกลางชั้น 1 รวนแล้ว เดี๋ยวส่งช่างลงไปรีเซ็ตระบบและเคลียร์คิวให้ทันที';
+      if (zoneEventId === 'zone_r_solar_birds') return 'นิติรับเรื่องฝูงนกบนแผงโซลาร์เซลล์แล้ว เดี๋ยวขึ้นไปไล่นกและเช็ดแผงให้ไฟผลิตเต็มกำลัง';
+      if (zoneEventId === 'zone_b1_workshop_tools') return 'นิติรับทราบเรื่องเครื่องมือคลังช่าง B1 แล้ว เดี๋ยวช่วยประกาศตามหาและจัดสมุดยืมคืนให้เป็นระบบ';
+      return 'นิติรับเรื่องดูแลพื้นที่เรียบร้อยแล้ว เดี๋ยวรีบส่งทีมเข้าไปจัดการให้ทันทีนะ';
+    }
+    if (action === 'remind') {
+      if (isRentDefault) return 'นิติขอเตือนรอบชำระค่าเช่าอย่างสุภาพ รบกวนโอนเคลียร์ยอดค้างภายในสัปดาห์นี้ด้วยนะ';
+      if (zoneEventId === 'zone_b1_workshop_tools') return 'นิติขอประกาศในกลุ่ม ใครยืมไขควงกับประแจจากคลังช่าง B1 ไป รบกวนนำมาคืนเข้าที่ด้วยนะ';
+      if (zoneEventId === 'zone_b1_storage_leak') return 'นิติขอความร่วมมือจัดวางลังหน้าห้องเก็บของ B1 ให้ชิดขอบ ไม่วางล้ำช่องทางเดินด้วยนะ';
+      if (zoneEventId === 'zone_b1_waste_sort') return 'นิติขอความร่วมมือแยกกล่องอาหารกับขยะรีไซเคิลที่ห้องขยะ B1 ให้ถูกถังด้วยนะ';
+      if (zoneEventId === 'zone_r_koi_splash') return 'นิติขอความร่วมมืองดโยนขนมปังลงบ่อปลาคาร์ปดาดฟ้า เพื่อรักษาความสะอาดของน้ำด้วยนะ';
+      return 'นิติขอประกาศเตือนเรื่องระเบียบส่วนกลางในกลุ่ม ขอความร่วมมือทุกห้องปฏิบัติตามกฎหอด้วยนะ';
+    }
+    if (action === 'mediate') {
+      if (msg.chemId === 'smell_leak') {
+        return 'นิติรับเรื่องกลิ่นลอยข้ามห้องแล้ว ขอความร่วมมือช่วยจัดการขยะและกลิ่นในห้องให้เรียบร้อยด้วยนะ';
+      }
+      if (msg.chemId === 'thin_wall_spy') {
+        return 'นิติรับเรื่องความเคลื่อนไหวช่วงดึกแล้ว ขอความร่วมมือระมัดระวังการเข้าออกไม่ให้รบกวนห้องข้างเคียงด้วยนะ';
+      }
+      if (msg.chemId === 'heavy_footsteps') {
+        return 'นิติรับเรื่องเสียงเดินจากชั้นบนแล้ว ขอความร่วมมือเดินเบาลงช่วงดึกเพื่อความสงบของห้องด้านล่างนะ';
+      }
+      if (isCrossGen) {
+        return 'นิติรับเรื่องช่วยไกล่เกลี่ยกติกาฝากกุญแจและยืมของข้ามห้องแล้ว มาตกลงเวลาและขอบเขตให้ลงตัวกันนะ';
+      }
+      const mediateLines = [
+        'นิติรับเรื่องแล้ว ขอความร่วมมือทั้งสองฝั่งปรับจูนและถ้อยทีถ้อยอาศัยกันนะ',
+        'นิติขอไกล่เกลี่ยกลางแชทก่อน ช่วยปรับเวลาใช้งานไม่ให้รบกวนห้องข้างเคียงกันด้วยนะ',
+        'นิติได้รับแจ้งแล้ว เดี๋ยวช่วยประสานทั้งสองฝั่งให้คุยกันลงตัวแบบสบายใจ',
+      ];
+      return mediateLines[hVal % mediateLines.length];
+    }
+    if (action === 'warn') {
+      if (isRentDefault) {
+        return 'นิติขอออกใบเตือนเรื่องค้างชำระค่าเช่าอย่างเป็นทางการ หากค้างสะสมอาจต้องดำเนินการตามสัญญาหอพัก';
+      }
+      if (profile === 'violation') {
+        return 'นิติออกใบเตือนทางการเรื่องระเบียบพื้นที่ส่วนกลางแล้ว ขอให้แก้ไขให้เรียบร้อยทันที';
+      }
+      const warnLines = [
+        'นิติออกใบเตือนทางการรอบนี้แล้ว เดี๋ยวขอขึ้นไปตรวจความเรียบร้อยที่ห้องโดยตรง',
+        'ขอแจ้งเตือนตามกฎหออย่างเป็นทางการ หากยังเกิดเหตุซ้ำนิติจำเป็นต้องดำเนินการขั้นเด็ดขาด',
+        'นิติบันทึกใบเตือนลงทะเบียนหอแล้ว เตรียมขอตรวจพื้นที่ห้องในรอบนี้',
+      ];
+      return warnLines[hVal % warnLines.length];
+    }
+    if (action === 'voucher') {
+      const voucherLines = [
+        `นิติส่งสลิปส่วนลดปลอบใจ ${CHAT_VOUCHER_COST} บาทให้ในแชท ขอโทษในความไม่สะดวกที่เกิดขึ้น`,
+        `นิติโอนส่วนลดค่าส่วนกลาง ${CHAT_VOUCHER_COST} บาทปลอบใจให้แล้ว ช่วยกันดูแลบรรยากาศหอด้วยนะ`,
+      ];
+      return voucherLines[hVal % voucherLines.length];
+    }
+    // investigate
+    if (isTheft) {
+      return 'นิติขอลงพื้นที่ไล่เช็กกล้องโถงทางเดินและตรวจสอบเบาะแสของหายหน้าห้องให้ชัดก่อน';
+    }
+    if (isRoomHistory) {
+      return 'นิติขอเข้าไปตรวจเช็กที่มาของของเก่าตกค้างและประวัติห้องให้กระจ่างก่อนนะ';
+    }
+    return 'นิติขอลงพื้นที่เช็กกล้องวงจรปิดและสอบรายละเอียดต้นเรื่องให้ชัดก่อน';
   };
 
-  const juristicActionLabel = action === 'mediate'
-    ? 'ไกล่เกลี่ย / เตือนนิ่ม'
-    : (action === 'warn'
-      ? 'ออกใบเตือน / ตรวจห้อง'
-      : (action === 'investigate'
-        ? `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`
-        : `ส่งสลิปปลอบใจ (${CHAT_VOUCHER_COST})`));
+  const juristicActionLabelMap = {
+    mediate: 'ไกล่เกลี่ย / เตือนนิ่ม',
+    warn: 'ออกใบเตือน / ตรวจห้อง',
+    voucher: `ส่งสลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+    investigate: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
+    thank: 'ขอบคุณ & กดใจ',
+    treat: `เลี้ยงน้ำ/คูปอง (${CHAT_TREAT_COST})`,
+    pin_review: 'ปักหมุดรีวิว',
+    ack: 'รับทราบ & ปิดเธรด',
+    care_room: 'รับเรื่อง & ดูแลห้อง',
+    remind: 'ประกาศเตือนในกลุ่ม',
+  };
+  const juristicActionLabel = juristicActionLabelMap[action] || 'ตอบกลับนิติ';
 
   const juristicBubble = {
     id: nextId(next, 'rep'),
@@ -4072,7 +4475,7 @@ export function replyJuristicChat(state, chatId, action) {
     senderName: 'นิติหอพัก',
     personId: null,
     roomId: targetRoomId,
-    text: juristicLines[action][hVal % juristicLines[action].length],
+    text: pickContextualJuristicLine(),
     week: next.week,
     badge: juristicActionLabel,
     tone: 'juristic',
@@ -4085,11 +4488,111 @@ export function replyJuristicChat(state, chatId, action) {
   let effectNote = '';
   let nextStatus = 'resolved';
 
-  if (action === 'mediate') {
+  if (action === 'thank') {
+    nextStatus = 'resolved';
+    tenantBadge = 'ยิ้มแก้มปริ';
+    tenantTone = 'accept';
+    if (isAlumniVisit) {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 1, 0, 100);
+      tenantText = 'ยินดีเลยนิติ หอนี้เหมือนบ้านหลังที่สอง ไว้มีโอกาสจะแวะซื้อขนมมาฝากอีกนะ!';
+      effectNote = 'ขวัญกำลังใจหอดีขึ้น · เพจแฉ -1%';
+    } else if (msg.kind === 'gossip') {
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 2, 0, 100);
+      tenantText = 'ยินดีจ้านิติ มีอะไรแปลก ๆ เดี๋ยวกระซิบบอกอีกนะ เก็บไว้เป็นความลับล่ะ';
+      tenantBadge = 'รับทราบ';
+      effectNote = 'อารมณ์สายข่าว +2';
+    } else {
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 3, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 1, 0, 100);
+      tenantText = 'ดีใจที่นิติเข้ามาอ่านนะ อยู่หอนี้แล้วอบอุ่นจริง ๆ จะช่วยดูแลห้องให้ดีเลย';
+      effectNote = 'อารมณ์ลูกบ้าน +3 · เพจแฉ -1%';
+    }
+  } else if (action === 'treat') {
+    next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - CHAT_TREAT_COST));
+    nextStatus = 'resolved';
+    tenantBadge = 'ปลื้มมาก';
+    tenantTone = 'accept';
+    const riskDrop = hasShrine ? 2 : 1;
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - riskDrop, 0, 100);
+    if (isAlumniVisit) {
+      tenantText = 'โห นิติเลี้ยงน้ำด้วย ใจดีเหมือนเดิมไม่เปลี่ยนเลย เดี๋ยวไปบอกต่อเพื่อน ๆ ให้มาเช่าหอนี้เพียบแน่!';
+      effectNote = `จ่าย ${CHAT_TREAT_COST} บาท · ศิษย์เก่าประทับใจ, เพจแฉ -${riskDrop}%`;
+    } else {
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 4, 0, 100);
+      tenantText = 'โห ได้คูปองน้ำจากนิติด้วย ขอบคุณมากเลยจ้า หอนี้ดูแลดีจนไม่อยากย้ายไปไหนเลย!';
+      effectNote = `จ่าย ${CHAT_TREAT_COST} บาท · อารมณ์ +4, เพจแฉ -${riskDrop}%`;
+    }
+  } else if (action === 'pin_review') {
+    if (!next.stats || typeof next.stats !== 'object') next.stats = {};
+    next.stats.pinnedReviewWeek = Math.max(1, Math.floor(safeNum(next.week, 1)));
+    nextStatus = 'resolved';
+    tenantBadge = 'ปลื้มที่ได้ขึ้นบอร์ด';
+    tenantTone = 'accept';
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+    if (isAlumniVisit) {
+      tenantText = 'เขินเลย นิติเอาโพสต์ไปปักหมุดหน้าบอร์ดด้วย ขอให้หอซอย 9 เต็มทุกห้องตลอดไปนะ!';
+      effectNote = 'ปักหมุดรีวิวประจำสัปดาห์ · เพจแฉ -2%';
+    } else {
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 2, 0, 100);
+      tenantText = 'เขินเลยได้ขึ้นบอร์ดหอด้วย ขอบคุณนิติที่เห็นคุณค่าความตั้งใจของลูกบ้านนะ!';
+      effectNote = 'ปักหมุดรีวิวประจำสัปดาห์ · อารมณ์ +2, เพจแฉ -2%';
+    }
+  } else if (action === 'ack') {
+    nextStatus = 'resolved';
+    tenantBadge = 'รับทราบ';
+    tenantTone = 'accept';
+    if (isAlumniVisit) {
+      tenantText = 'ไว้เจอกันใหม่รอบหน้านะนิติ ดูแลสุขภาพด้วย!';
+      effectNote = 'ปิดเธรดเรียบร้อย';
+    } else if (isRentDefault) {
+      tenantText = 'ขอบคุณที่รับทราบนะนิติ เดี๋ยวเงินเข้าเมื่อไหร่จะรีบโอนเคลียร์ให้ทันทีเลย';
+      effectNote = 'ลงบันทึกยอดค้างชำระ · ปิดเธรด';
+    } else if (profile === 'praise') {
+      tenantText = 'จ้านิติ แวะมาชมเฉย ๆ สบายใจแล้ว ปิดแชทได้เลย!';
+      effectNote = 'ปิดเธรดเรียบร้อย';
+    } else {
+      tenantText = 'รับทราบจ้านิติ ขอบคุณที่เข้ามาอ่านและจดเรื่องไว้นะ';
+      effectNote = 'รับทราบและปิดเธรด';
+    }
+  } else if (action === 'care_room') {
+    nextStatus = 'resolved';
+    tenantBadge = 'อุ่นใจขึ้นเยอะ';
+    tenantTone = 'accept';
+    const moodAdd = hasF1Lounge ? 4 : 3;
+    const riskDrop = hasShrine ? 2 : 1;
+    for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + moodAdd, 0, 100);
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - riskDrop, 0, 100);
+    if (isRainLeak) {
+      tenantText = 'ขอบคุณนิติที่รีบส่งช่างมาดูฝ้าให้นะ ค่อยโล่งใจหน่อย กลัวน้ำหยดใส่เตียงอยู่พอดี';
+    } else if (isLaundryVibe) {
+      tenantText = 'ขอบคุณนิติที่รับเรื่องไปดูเครื่องซักผ้าให้นะ ถ้าช่วยรองฐานหรือซับเสียงได้จะดีมากเลย';
+    } else if (isTheft) {
+      tenantText = 'ขอบคุณนิติที่รีบช่วยเช็กโถงให้ รู้สึกปลอดภัยขึ้นเยอะเลย ฝากดูเรื่องคีย์การ์ดด้วยนะ';
+    } else if (isRoomHistory) {
+      tenantText = 'ขอบคุณนิติที่ช่วยเข้ามาจัดการของเก่าตกค้างให้ คืนนี้คงนอนหลับสบายขึ้นเยอะเลย';
+    } else {
+      tenantText = 'ขอบคุณนิติที่รับเรื่องไวมาก เดี๋ยวรอทีมช่างมาดูแลให้เรียบร้อยนะ';
+    }
+    effectNote = `อารมณ์ผู้แจ้ง +${moodAdd} · เพจแฉ -${riskDrop}%`;
+  } else if (action === 'remind') {
+    nextStatus = 'resolved';
+    tenantBadge = 'รับทราบประกาศ';
+    tenantTone = 'accept';
+    if (isRentDefault) {
+      next.heat = clamp(safeNum(next.heat, 0) - 1, 0, 100);
+      tenantText = 'รับทราบจ้านิติ เดี๋ยวภายในสัปดาห์นี้จะรีบจัดการโอนค่าเช่าที่ค้างให้ครบเลย';
+      effectNote = 'เตือนชำระอย่างสุภาพ · เพ่งเล็ง -1%';
+    } else {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 1, 0, 100);
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 1, 0, 100);
+      tenantText = 'ดีเลยนิติ ประกาศเตือนรวมในกลุ่มแบบนี้จะได้ช่วยกันรักษาความเรียบร้อยทั้งตึก';
+      effectNote = 'จัดระเบียบส่วนกลาง · อารมณ์ +1, เพจแฉ -1%';
+    }
+  } else if (action === 'mediate') {
     if (isShady || isAlreadyTense || avgMood < 46) {
       const pushbackLines = [
         'ไม่ได้ทำอะไรผิดสักหน่อย ห้องข้าง ๆ คิดไปเองทั้งนั้นแหละ นิติอย่าฟังความข้างเดียวสิ',
-        'โห เตือนแต่ห้องนี้ ห้องอื่นเสียงดังกว่านี้นิติไม่เห็นพูดอะไรเลยนะ',
+        'โห เตือนแต่ห้องนี้ ห้องอื่นทำหนักกว่านี้นิติไม่เห็นพูดอะไรเลยนะ',
         'แค่เรื่องเล็กน้อยเอง ทำไมต้องทำให้เป็นเรื่องใหญ่ เดี๋ยวมีคนเอาไปเมาท์นอกหอหรอก',
       ];
       tenantText = pushbackLines[(hVal >> 3) % pushbackLines.length];
@@ -4108,16 +4611,30 @@ export function replyJuristicChat(state, chatId, action) {
       }
       for (const m of callerMembers) m.mood = clamp(safeNum(m.mood, 50) - 2, 0, 100);
     } else {
-      const acceptLines = hasF1Lounge
+      const acceptLines = msg.chemId === 'smell_leak'
         ? [
-            'รับทราบจ้า เดี๋ยวลงไปคุยกันดี ๆ ที่มุมส่วนกลางชั้น 1 ให้สบายใจเลย',
-            'โอเคเลยนิติ เดี๋ยวลดเสียงและลงไปนั่งพักชั้น 1 แทน ขอบคุณที่ช่วยคุยให้นิ่ม ๆ นะ',
+            'รับทราบจ้า เดี๋ยวรีบเก็บขยะและปิดประตูให้มิดชิดไม่ให้กลิ่นลอยออกไปอีก',
+            'โอเคเลยนิติ เดี๋ยวทำความสะอาดและระบายอากาศในห้องให้เรียบร้อยเลย',
           ]
-        : [
-            'รับทราบจ้า ขอโทษเพื่อนข้างห้องด้วย เดี๋ยวรีบจัดการให้เรียบร้อยเลย',
-            'โอเคเลยนิติ เดี๋ยวลดเสียงและระวังให้มากขึ้น ขอบคุณที่ช่วยคุยให้นิ่ม ๆ นะ',
-            'เข้าใจแล้ว เดี๋ยวคืนนี้จะเก็บของให้เป็นระเบียบไม่ให้รบกวนใครอีก',
-          ];
+        : (msg.chemId === 'thin_wall_spy'
+          ? [
+              'รับทราบจ้า เดี๋ยวจะระวังไม่ให้เพื่อนแวะมาดึก ๆ รบกวนห้องข้าง ๆ อีก',
+              'เข้าใจแล้วนิติ เดี๋ยวดูแลความเรียบร้อยหน้าห้องช่วงกลางคืนให้มากขึ้นนะ',
+            ]
+          : (isCrossGen
+            ? [
+                'โอเคเลยนิติ เดี๋ยวครอบครัวเราจะตกลงเวลารับส่งของกับกุญแจให้เป็นระบบมากขึ้นนะ',
+              ]
+            : (hasF1Lounge
+              ? [
+                  'รับทราบจ้า เดี๋ยวลงไปคุยกันดี ๆ ที่มุมส่วนกลางชั้น 1 ให้สบายใจเลย',
+                  'โอเคเลยนิติ เดี๋ยวปรับพฤติกรรมและลงไปนั่งพักชั้น 1 แทน ขอบคุณที่ช่วยคุยให้นิ่ม ๆ นะ',
+                ]
+              : [
+                  'รับทราบจ้า ขอโทษเพื่อนข้างห้องด้วย เดี๋ยวรีบจัดการให้เรียบร้อยเลย',
+                  'โอเคเลยนิติ เดี๋ยวระมัดระวังให้มากขึ้น ขอบคุณที่ช่วยคุยให้นิ่ม ๆ นะ',
+                  'เข้าใจแล้ว เดี๋ยวคืนนี้จะเก็บของให้เป็นระเบียบไม่ให้รบกวนใครอีก',
+                ])));
       tenantText = acceptLines[(hVal >> 3) % acceptLines.length];
       tenantBadge = 'ยอมรับ';
       tenantTone = 'accept';
@@ -4165,12 +4682,14 @@ export function replyJuristicChat(state, chatId, action) {
         : (hasParking
           ? 'รับใบเตือนแล้ว เดี๋ยวจัดการรถและของหน้าทางเดินลงลานจอด B1 ให้เป็นระเบียบเลย'
           : null);
-      const warnAcceptLines = b1OrderNote
-        ? [b1OrderNote, 'ยอมรับผิดตามใบเตือน เดี๋ยวเคลียร์ห้องให้เรียบร้อยตามที่นิติแจ้ง']
-        : [
-            'รับใบเตือนแล้ว เดี๋ยวรีบแก้ทันที อย่าเพิ่งถึงขั้นปรับหรือเชิญออกเลยนะ',
-            'ยอมรับผิดตามใบเตือน เดี๋ยวเคลียร์ห้องให้เรียบร้อยตามที่นิติแจ้ง',
-          ];
+      const warnAcceptLines = isRentDefault
+        ? ['รับใบเตือนแล้ว เดี๋ยวจะรีบหาเงินมาเคลียร์ค่าเช่าที่ค้างให้เร็วที่สุด อย่าเพิ่งเชิญออกเลยนะ']
+        : (b1OrderNote
+          ? [b1OrderNote, 'ยอมรับผิดตามใบเตือน เดี๋ยวเคลียร์ห้องให้เรียบร้อยตามที่นิติแจ้ง']
+          : [
+              'รับใบเตือนแล้ว เดี๋ยวรีบแก้ทันที อย่าเพิ่งถึงขั้นปรับหรือเชิญออกเลยนะ',
+              'ยอมรับผิดตามใบเตือน เดี๋ยวเคลียร์ห้องให้เรียบร้อยตามที่นิติแจ้ง',
+            ]);
       tenantText = warnAcceptLines[(hVal >> 3) % warnAcceptLines.length];
       tenantBadge = 'ยอมจำนน';
       tenantTone = 'accept';
@@ -4218,7 +4737,7 @@ export function replyJuristicChat(state, chatId, action) {
     if (!next.stats || typeof next.stats !== 'object') next.stats = {};
     next.stats.chatInvestigateCount = safeNum(next.stats.chatInvestigateCount, 0) + 1;
     const hasMaid = Boolean(next.staff?.maid) || Boolean(getEquippedRelicBonuses(next).investigateBoost);
-    const linkedRooms = [targetRoomId, msg.sourceRoomId, msg.roomId, msg.meta?.moleRoomId].filter(Boolean);
+    const linkedRooms = [targetRoomId, msg.sourceRoomId, msg.roomId, meta.moleRoomId].filter(Boolean);
     const caughtMole = Boolean(next.moleRoomId && linkedRooms.includes(next.moleRoomId));
     if (caughtMole) {
       next.moleRoomId = null;
@@ -4244,6 +4763,16 @@ export function replyJuristicChat(state, chatId, action) {
       tenantTone = 'scrutiny';
       tenantText = 'จับหนอนบ่อนไส้ได้คาหนังคาเขาแล้ว นิติเคลียร์หลักฐานและตักเตือนเด็ดขาด ทั้งตึกโล่งอกขึ้นเยอะ';
       effectNote = `จ่าย ${CHAT_INVESTIGATE_COST} บาท · จับหนอนบ่อนไส้สำเร็จ! เพจแฉ -8%, อารมณ์ +3 ทั้งตึก`;
+    } else if (isTheft) {
+      // Never blame or penalize the theft victim when no mole is found
+      const riskDrop = hasMaid ? 3 : 2;
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - riskDrop, 0, 100);
+      for (const m of targetMembers) m.mood = clamp(safeNum(m.mood, 50) + 1, 0, 100);
+      nextStatus = 'resolved';
+      tenantBadge = 'เช็กโถงเรียบร้อย';
+      tenantTone = 'accept';
+      tenantText = 'นิติไล่เช็กกล้องทางเดินให้แล้ว น่าจะเป็นคนนอกแอบเดินขึ้นมา เดี๋ยวเพิ่มรอบตรวจให้สบายใจนะ';
+      effectNote = `จ่าย ${CHAT_INVESTIGATE_COST} บาท · เพจแฉ -${riskDrop}%, อารมณ์ผู้เสียหาย +1${hasMaid ? ' (ป้าแม่บ้านช่วยเช็ก)' : ''}`;
     } else if (isShady) {
       let newlyRevealed = 0;
       for (const m of targetMembers) {
@@ -4304,9 +4833,13 @@ export function replyJuristicChat(state, chatId, action) {
     effectNote,
   };
 
-  // v0.2.8: Witness bubble injection when tense or zone_drama/complaint and a 3rd active room exists
+  // v0.2.8 / v0.3.20: Witness bubble injection (blocked on praise, maintenance, non-tense gossip, and room_history/theft mystery)
   let witnessBubble = null;
-  const shouldTryWitness = nextStatus === 'tense' || msg.kind === 'zone_drama' || msg.kind === 'complaint';
+  const blockWitness = profile === 'praise'
+    || profile === 'maintenance'
+    || (profile === 'gossip' && nextStatus !== 'tense')
+    || (profile === 'mystery' && (isRoomHistory || isTheft));
+  const shouldTryWitness = !blockWitness && (nextStatus === 'tense' || msg.kind === 'zone_drama' || msg.kind === 'complaint');
   if (shouldTryWitness) {
     const witnessRooms = Object.values(next.rooms || {}).filter((rm) => {
       if (!rm || !rm.householdId) return false;
@@ -4363,6 +4896,7 @@ export function replyJuristicChat(state, chatId, action) {
     ok: true,
     state: next,
     action,
+    profile,
     replyTurns: nextTurns,
     threadStatus: nextStatus,
     juristicBubble,
@@ -6254,6 +6788,7 @@ export function tickWeek(state) {
           senderName: head?.name || 'ลูกบ้าน',
           roomId: rm?.id || null,
           text: `ขอโทษนะนิติ เงินยังไม่เข้าจริง ๆ รอบนี้ขอค้างไว้ก่อนนะ`,
+          meta: { subKind: 'rent_default', personId: head?.id || null },
         });
       }
     }
@@ -6429,6 +6964,7 @@ export function tickWeek(state) {
         senderName: lMems[0]?.name || `ห้อง ${formatRoomTag(leakRm)}`,
         roomId: leakRm.id,
         text: `ฝนตกหนักจนฝ้าชั้น ${topFloorNum} ซึมอับชื้นเล็กน้อย นิติช่วยดูดาดฟ้าให้ด้วยนะ`,
+        meta: { subKind: 'rain_leak', personId: lMems[0]?.id || null },
       });
     }
   }
@@ -6538,6 +7074,7 @@ export function tickWeek(state) {
       kind: 'alumni_visit',
       senderName: `${al.name} (ศิษย์เก่า)`,
       text: `แวะมาเยี่ยมหอเก่าที่เคยอยู่ชั้น ${al.lastFloor}! ฝากขนมกับของฝากไว้ +${giftCash.toLocaleString()} บาท และแนะนำเพื่อนนิสัยดีมาสมัครด้วยนะ`,
+      meta: { alumniPersonId: al.personId || '', giftCash, lastFloor: al.lastFloor },
     });
     pushLog(next, `ศิษย์เก่า ${al.name} แวะเยี่ยมหอ ฝากของขวัญ +${giftCash.toLocaleString()} บาท`, 'life');
   }
@@ -6649,6 +7186,7 @@ export function tickWeek(state) {
             zoneEventId: chosen.id,
             zoneId: chosen.zoneId,
             techMitigated,
+            ...(chosen.id === 'zone_furn_aquarium_condo' ? { tone: 'positive' } : {}),
           },
         });
         next.zoneDramaCooldown = 3;
@@ -6731,6 +7269,7 @@ export function tickWeek(state) {
             legacyType: 'room_history',
             hasShrine: hasShrineOnR,
             roomLegacy: lRm.legacy || 'history',
+            ...(isMuGold ? { tone: 'positive' } : {}),
           },
         });
         next.legacyEventCooldown = next.mutator === 'haunted_dorm' ? 2 : 4;
