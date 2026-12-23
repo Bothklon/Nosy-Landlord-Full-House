@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.22';
+export const GAME_VERSION = '0.3.23';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -2365,13 +2365,30 @@ export function decideShadyResident(state, roomId, action) {
   return { ok: false, error: 'INVALID_SHADY_ACTION', state };
 }
 
-function pickFirstImpression(traits, secretTrait) {
+function pickFirstImpression(traits, secretTrait, state = null) {
   const map = activeData.interviews?.firstImpressions || {};
+  if (secretTrait && isPetRuleExempt(state, secretTrait) && map.secret_pet_allowed) {
+    return map.secret_pet_allowed;
+  }
   if (secretTrait && map[secretTrait]) return map[secretTrait];
   for (const t of traits || []) {
     if (map[t]) return map[t];
   }
   return map.default || 'แต่งตัวเรียบร้อย ยืนรอคุยรายละเอียดสัญญาอย่างใจเย็น';
+}
+
+export function getApplicantFirstImpression(state, app) {
+  if (!app) return '';
+  if (!app.vipTag && !app.isLocalChild && app.secretTrait === 'secret_pet') {
+    const map = activeData.interviews?.firstImpressions || {};
+    if (isPetRuleExempt(state, app.secretTrait) && map.secret_pet_allowed) {
+      return map.secret_pet_allowed;
+    }
+    if (!state?.dormRules?.allowPets && map.secret_pet) {
+      return map.secret_pet;
+    }
+  }
+  return app.firstImpression || '';
 }
 
 function collectUsedFullNames(state) {
@@ -2649,7 +2666,7 @@ function generateApplicant(state, hrRng, opts = {}) {
     traits,
     revealedTraits,
     secretTrait,
-    firstImpression: pickFirstImpression(traits, secretTrait),
+    firstImpression: pickFirstImpression(traits, secretTrait, state),
     publicHint: '',
     referredBy,
     vipId: null,
@@ -2759,9 +2776,12 @@ export function askInterviewQuestion(state, applicantId, topicId) {
   const respBank = activeData.interviews?.responses?.[topicId];
   if (!respBank) return { ok: false, error: 'UNKNOWN_TOPIC', state };
 
-  // Match secretTrait first, then normal traits, else default
+  // Match secretTrait first (respecting allowPets exemption for secret_pet), then normal traits, else default
+  const petExempt = isPetRuleExempt(next, app.secretTrait);
   let chosen = null;
-  if (app.secretTrait && respBank[app.secretTrait]) {
+  if (petExempt && respBank.secret_pet_allowed) {
+    chosen = respBank.secret_pet_allowed;
+  } else if (app.secretTrait && !petExempt && respBank[app.secretTrait]) {
     chosen = respBank[app.secretTrait];
   } else {
     for (const t of app.traits || []) {
@@ -2792,7 +2812,7 @@ export function askInterviewQuestion(state, applicantId, topicId) {
 
   if (askedCount > maxPatience) {
     const isStubborn = (app.traits || []).includes('stubborn');
-    const isShady = isShadySecret(app.secretTrait);
+    const isShady = isShadySecret(app.secretTrait) && !petExempt;
     if (isStubborn) {
       walkedOut = true;
     } else if (!isShady && hrRng.chance(0.55)) {
@@ -2854,7 +2874,8 @@ export function negotiateApplicantDeposit(state, applicantId, mode = 'raise') {
     } else if (hrRng.chance(0.7)) {
       app.depositOffer = Math.round(safeNum(app.depositOffer, 1000) + 500);
       text = 'ได้ เพิ่มมัดจำให้อีก 500 เพื่อความสบายใจทั้งสองฝ่าย';
-      tell = isShadySecret(app.secretTrait) ? 'shifty' : null;
+      const isShady = isShadySecret(app.secretTrait) && !isPetRuleExempt(next, app.secretTrait);
+      tell = isShady ? 'shifty' : null;
     } else {
       text = 'งบตึงมาก ขอจ่ายมัดจำเท่าเดิมก่อนนะ';
       tell = 'awkward';

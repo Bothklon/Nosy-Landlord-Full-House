@@ -55,6 +55,7 @@ import {
   isSystemChatNotice,
   canReplyJuristicChat,
   getBulkInstallEligibleRooms,
+  getApplicantFirstImpression,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -3393,8 +3394,9 @@ export function renderSheet(sheetEl, state, uiState) {
           h('div', { class: 'card-title' }, `${app.name} (${app.age} ปี)`),
           metaLine
         );
-        if (app.firstImpression) {
-          info.appendChild(h('p', { class: 'card-desc impression-line' }, `สังเกต: ${app.firstImpression}`));
+        const appImpression = getApplicantFirstImpression(state, app);
+        if (appImpression) {
+          info.appendChild(h('p', { class: 'card-desc impression-line' }, `สังเกต: ${appImpression}`));
         }
         if (app.isLocalChild) {
           info.appendChild(h('p', { class: 'card-desc' }, `รอห้องว่างอีก ${weeksLeft} สัปดาห์`));
@@ -3475,7 +3477,7 @@ export function renderSheet(sheetEl, state, uiState) {
       info.append(
         h('div', { class: 'card-title' }, `${app.name} (${app.age} ปี)`),
         h('p', { class: 'card-desc' }, `${job?.name || ''} · กะ${TOD_LABELS[app.shift]} · มัดจำ +${(app.depositOffer || 0).toLocaleString()}`),
-        h('p', { class: 'card-desc impression-line' }, app.firstImpression || '')
+        h('p', { class: 'card-desc impression-line' }, getApplicantFirstImpression(state, app))
       );
       const tags = h('div', { class: 'tag-row' });
       const revSet = new Set(Array.isArray(app.revealedTraits) ? app.revealedTraits : []);

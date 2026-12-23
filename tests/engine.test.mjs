@@ -109,6 +109,7 @@ import {
   buyRoomUpgrade,
   getBulkInstallEligibleRooms,
   bulkInstallRoomItem,
+  getApplicantFirstImpression,
   buyFloorKeycard,
   buyFloorElevator,
   evaluateBuildingChemistry,
@@ -278,7 +279,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.22');
+  assert.equal(GAME_VERSION, '0.3.23');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4598,7 +4599,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.22');
+  assert.equal(GAME_VERSION, '0.3.23');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5173,7 +5174,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.22';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.23';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5834,9 +5835,9 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
   assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
-  // sw.js checks: v0.3.22 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  // sw.js checks: v0.3.23 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.22'"), 'sw.js must use nlfh-v0.3.22');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.23'"), 'sw.js must use nlfh-v0.3.23');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6448,7 +6449,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.22';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.23';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -6614,4 +6615,73 @@ test('v0.3.22 [2/2]: bulkInstallRoomItem installs furniture & upgrades atomicall
   const kBulkUpg = getSheetViewKey('building', okUpg.state, { modal: { kind: 'building', tab: 'bulk', bulkCategory: 'upgrade', bulkItemId: 'thick_wall' } });
   assert.equal(kBulkA, kBulkB);
   assert.notEqual(kBulkA, kBulkUpg);
+});
+
+test('v0.3.23: secret_pet applicants answer honestly with zero shady tells when allowPets is true, and still lie when allowPets is false', () => {
+  // Case 1: allowPets = true -> honest answer, isLie = false, tell = null, no highlighted lie, honest firstImpression
+  let sAllow = createInitialState(32301);
+  sAllow.dormRules.allowPets = true;
+  const appAllow = {
+    ...sAllow.applicants[0],
+    id: 'app_pet_allow',
+    traits: ['quiet'],
+    secretTrait: 'secret_pet',
+    patience: 4,
+    askedTopics: [],
+    interviewLog: [],
+    interviewNotes: [],
+    revealedTraits: [],
+    negotiatedDeposit: false,
+    lastTell: null,
+  };
+  sAllow.applicants = [appAllow];
+
+  const rngAllowBefore = sAllow.rngState;
+  const impAllow = getApplicantFirstImpression(sAllow, appAllow);
+  assert.ok(impAllow.includes('อนุญาตสัตว์เลี้ยง'), 'firstImpression should reflect pet-friendly dorm');
+  assert.equal(sAllow.rngState, rngAllowBefore);
+
+  const qAllow = askInterviewQuestion(sAllow, 'app_pet_allow', 'occupants_pets');
+  assert.equal(qAllow.ok, true);
+  assert.equal(qAllow.entry.isLie, false);
+  assert.equal(qAllow.entry.tell, null);
+  assert.equal(qAllow.entry.highlighted, false);
+  assert.ok(qAllow.entry.text.includes('+250'));
+
+  // Deposit negotiation with allowPets = true should never emit shady 'shifty' tell
+  for (let seed = 32310; seed < 32330; seed++) {
+    const sDep = createInitialState(seed);
+    sDep.dormRules.allowPets = true;
+    sDep.applicants = [{
+      ...appAllow,
+      id: `app_dep_${seed}`,
+      traits: ['quiet'],
+      negotiatedDeposit: false,
+    }];
+    const resDep = negotiateApplicantDeposit(sDep, `app_dep_${seed}`, 'raise');
+    assert.equal(resDep.ok, true);
+    assert.notEqual(resDep.entry.tell, 'shifty', 'allowed pet applicant must not look shifty on deposit raise');
+  }
+
+  // Case 2: allowPets = false -> keeps original secret_pet lie, sweat tell, and shady firstImpression
+  let sBan = createInitialState(32302);
+  sBan.dormRules.allowPets = false;
+  const appBan = {
+    ...appAllow,
+    id: 'app_pet_ban',
+    askedTopics: [],
+    interviewLog: [],
+    interviewNotes: [],
+    revealedTraits: [],
+  };
+  sBan.applicants = [appBan];
+
+  const impBan = getApplicantFirstImpression(sBan, appBan);
+  assert.ok(impBan.includes('ขนเส้นเล็ก'), 'firstImpression should stay secretive when pets are banned');
+
+  const qBan = askInterviewQuestion(sBan, 'app_pet_ban', 'occupants_pets');
+  assert.equal(qBan.ok, true);
+  assert.equal(qBan.entry.isLie, true);
+  assert.equal(qBan.entry.tell, 'sweat');
+  assert.ok(qBan.entry.text.includes('ไม่ได้เลี้ยงสัตว์'));
 });
