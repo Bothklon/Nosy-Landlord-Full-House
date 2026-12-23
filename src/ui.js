@@ -682,6 +682,96 @@ function buildButtonWithNoWrap(attrs, parts) {
   return btn;
 }
 
+export function getSheetViewKey(activeKind, state, uiState) {
+  if (!activeKind) return '';
+  const modal = uiState?.modal || null;
+  switch (activeKind) {
+    case 'pendingEvent': {
+      const ev = state?.pendingEvent;
+      return `pendingEvent:${ev?.type || ''}:${ev?.id || ev?.arcId || ev?.title || ''}:${ev?.epIndex ?? ''}`;
+    }
+    case 'lifeNotice': {
+      const ln = uiState?.lifeNotice;
+      return `lifeNotice:${ln?.id || ln?.title || ''}`;
+    }
+    case 'monthly': {
+      const mr = uiState?.monthlyReport;
+      return `monthly:${mr?.month || mr?.week || ''}`;
+    }
+    case 'chat': {
+      const activeChatTab = modal?.tab === 'records' ? 'records' : 'feed';
+      return `chat:${activeChatTab}`;
+    }
+    case 'milestones': {
+      const activeTab = modal?.tab === 'missions'
+        ? 'missions'
+        : (modal?.tab === 'book' ? 'book' : 'legend');
+      const subTab = activeTab === 'legend'
+        ? (['tenants', 'events', 'titles', 'relics'].includes(modal?.subTab) ? modal.subTab : 'tenants')
+        : '';
+      return `milestones:${activeTab}:${subTab}`;
+    }
+    case 'moveSelect':
+      return `moveSelect:${modal?.roomId || ''}`;
+    case 'moveNegotiate':
+      return `moveNegotiate:${modal?.fromRoomId || ''}:${modal?.toRoomId || ''}`;
+    case 'buildStairs':
+      return `buildStairs:${modal?.floor ?? ''}`;
+    case 'buildRoom':
+      return `buildRoom:${modal?.floor ?? ''}:${modal?.slot ?? ''}`;
+    case 'f1Slot':
+      return `f1Slot:${modal?.slot ?? ''}`;
+    case 'room': {
+      const activeRoomTab = ['occupants', 'structure', 'furniture'].includes(modal?.tab) ? modal.tab : 'occupants';
+      return `room:${modal?.roomId || ''}:${activeRoomTab}`;
+    }
+    case 'demolishRoomConfirm':
+      return `demolishRoomConfirm:${modal?.roomId || ''}`;
+    case 'building': {
+      const activeBuildTab = modal?.tab === 'communal'
+        ? 'communal'
+        : (modal?.tab === 'staff'
+          ? 'staff'
+          : (modal?.tab === 'themes' ? 'themes' : 'structure'));
+      const selZone = activeBuildTab === 'communal'
+        ? (['B1', 'F1', 'R'].includes(modal?.zone) ? modal.zone : 'B1')
+        : '';
+      return `building:${activeBuildTab}:${selZone}`;
+    }
+    case 'applicants':
+      return `applicants:${modal?.roomId || ''}`;
+    case 'interview':
+      return `interview:${modal?.appId || ''}:${modal?.roomId || ''}`;
+    case 'alumni': {
+      const activeAlumniTab = modal?.tab === 'family' ? 'family' : 'registry';
+      const selPerson = activeAlumniTab === 'family' ? (modal?.selectedPersonId || '') : '';
+      return `alumni:${activeAlumniTab}:${selPerson}`;
+    }
+    case 'endingNewspaper':
+      return `endingNewspaper:${state?.endingReached?.id || ''}`;
+    case 'confirmNewGame':
+      return `confirmNewGame:${modal?.mode || ''}:${modal?.mutatorId || ''}`;
+    case 'support':
+    case 'donate':
+      return 'support';
+    case 'guide': {
+      const activeTab = GUIDE_TABS.some((t) => t.id === modal?.tab) ? modal.tab : 'start';
+      return `guide:${activeTab}`;
+    }
+    case 'guideImages':
+      return `guideImages:${modal?.page ?? 0}`;
+    default:
+      return String(activeKind);
+  }
+}
+
+function cancelSheetScrollRestore(sheetEl) {
+  if (sheetEl && sheetEl._scrollRestoreRaf && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(sheetEl._scrollRestoreRaf);
+    sheetEl._scrollRestoreRaf = 0;
+  }
+}
+
 export function renderSheet(sheetEl, state, uiState) {
   const data = getGameData();
   const modal = uiState.modal;
@@ -706,19 +796,26 @@ export function renderSheet(sheetEl, state, uiState) {
   }
 
   if (!activeKind) {
+    cancelSheetScrollRestore(sheetEl);
+    delete sheetEl.dataset.sheetViewKey;
     if (sheetEl.open) sheetEl.close();
     return;
   }
 
-  sheetEl.className = (activeKind === 'guide' || activeKind === 'guideImages') ? 'center guide-sheet' : (isCenter ? 'center' : '');
-  clear(sheetEl);
+  const wasOpen = Boolean(sheetEl.open);
+  const prevViewKey = sheetEl.dataset.sheetViewKey || '';
+  const nextViewKey = getSheetViewKey(activeKind, state, uiState);
+  let headEl = sheetEl.querySelector(':scope > .sheet-head');
+  let bodyEl = sheetEl.querySelector(':scope > .sheet-body');
+  const shouldPreserveScroll = Boolean(wasOpen && bodyEl && prevViewKey && prevViewKey === nextViewKey);
+  const savedScrollTop = shouldPreserveScroll ? Number(bodyEl.scrollTop || 0) : 0;
 
-  const head = h('div', { class: 'sheet-head' });
+  sheetEl.className = (activeKind === 'guide' || activeKind === 'guideImages') ? 'center guide-sheet' : (isCenter ? 'center' : '');
+  sheetEl.dataset.sheetViewKey = nextViewKey;
+
   const titleEl = h('h2', { id: 'sheet-title' }, '');
   const closeBtn = h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'closeModal', 'aria-label': 'ปิด' }, 'ปิด');
-  head.append(titleEl, closeBtn);
-  const body = h('div', { class: 'sheet-body' });
-  sheetEl.append(head, body);
+  const body = document.createDocumentFragment();
 
   if (activeKind === 'pendingEvent') {
     closeBtn.hidden = true;
@@ -4464,5 +4561,41 @@ export function renderSheet(sheetEl, state, uiState) {
     body.append(card, h('button', { type: 'button', class: 'btn-primary', 'data-act': 'closeModal' }, 'ลุยเลย'));
   }
 
+  if (!headEl || !bodyEl) {
+    if (headEl) headEl.remove();
+    if (bodyEl) bodyEl.remove();
+    headEl = h('div', { class: 'sheet-head' });
+    bodyEl = h('div', { class: 'sheet-body' });
+    sheetEl.prepend(headEl, bodyEl);
+  }
+  headEl.replaceChildren(titleEl, closeBtn);
+  bodyEl.replaceChildren(body);
+
   if (!sheetEl.open) sheetEl.showModal();
+
+  cancelSheetScrollRestore(sheetEl);
+  if (shouldPreserveScroll && savedScrollTop > 0) {
+    const restoreScroll = () => {
+      const maxScroll = Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight);
+      const targetTop = Math.max(0, Math.min(savedScrollTop, maxScroll));
+      bodyEl.scrollTop = targetTop;
+      return targetTop;
+    };
+    restoreScroll();
+    if (typeof requestAnimationFrame === 'function') {
+      sheetEl._scrollRestoreRaf = requestAnimationFrame(() => {
+        sheetEl._scrollRestoreRaf = 0;
+        if (!sheetEl.open || sheetEl.dataset.sheetViewKey !== nextViewKey) return;
+        const curBody = sheetEl.querySelector(':scope > .sheet-body');
+        if (!curBody) return;
+        const maxScroll = Math.max(0, curBody.scrollHeight - curBody.clientHeight);
+        const targetTop = Math.max(0, Math.min(savedScrollTop, maxScroll));
+        if (Math.abs(curBody.scrollTop - targetTop) > 1) {
+          curBody.scrollTop = targetTop;
+        }
+      });
+    }
+  } else {
+    bodyEl.scrollTop = 0;
+  }
 }
