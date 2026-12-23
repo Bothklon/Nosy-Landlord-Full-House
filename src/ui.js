@@ -59,6 +59,7 @@ import {
   VALID_VEHICLE_TYPES,
   VEHICLE_LABELS,
   CURB_GRACE_QUOTA,
+  getParkingAmenities,
   getParkingAmenity,
   getParkingCapacity,
   getParkingBayIds,
@@ -2872,7 +2873,8 @@ export function renderSheet(sheetEl, state, uiState) {
 
       // Phase 2: B1 Parking & Curb Policy Management Panel (keeps upgrade/demolish card above intact)
       if (selZone === 'B1') {
-        const parkZone = getParkingAmenity(state);
+        const parkZones = getParkingAmenities(state);
+        const parkZone = parkZones[0] || null;
         const curbList = getCurbParkedList(state);
         if (parkZone) {
           const parkCard = h('div', { class: 'card-item' });
@@ -2888,10 +2890,13 @@ export function renderSheet(sheetEl, state, uiState) {
           const activeAssigned = parkedEntries.length;
           const projMonthly = activeAssigned * curFee;
           const freeCap = Math.max(0, parkCap - activeAssigned);
+          const parkTitle = parkZones.length > 1
+            ? `โรงจอดรถใต้หอ B1 (${parkZones.length} แห่ง · ${activeAssigned}/${parkCap} คัน · คาดรับ +${projMonthly.toLocaleString()}/เดือน)`
+            : `โรงจอดรถใต้หอ B1 Lv.${parkLv} (${activeAssigned}/${parkCap} คัน · คาดรับ +${projMonthly.toLocaleString()}/เดือน)`;
 
           parkCard.append(
-            h('span', { class: 'card-title' }, `โรงจอดรถใต้หอ B1 Lv.${parkLv} (${activeAssigned}/${parkCap} คัน · คาดรับ +${projMonthly.toLocaleString()}/เดือน)`),
-            h('p', { class: 'card-desc' }, 'เก็บค่าจอดทุก 4 สัปดาห์ · จัดเข้าจอดอัตโนมัติตามงบ · รถที่ลงไปจอดจะเก็บเข้าชั้นใน (Lv.1=10 · Lv.2=25 · Lv.3=50 คัน)')
+            h('span', { class: 'card-title' }, parkTitle),
+            h('p', { class: 'card-desc' }, 'เก็บค่าจอดทุก 4 สัปดาห์ · สร้างเพิ่มหลายแห่งเพื่อรวมความจุได้ · จัดเข้าจอดอัตโนมัติตามงบ (Lv.1=10 · Lv.2=25 · Lv.3=50 คัน/แห่ง)')
           );
 
           // Monthly Fee Stepper (>= 44px touch targets)

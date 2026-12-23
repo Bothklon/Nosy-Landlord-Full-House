@@ -221,6 +221,8 @@ import {
   DEFAULT_PARKING_FEE,
   MAX_WEEKLY_CURB_RISK_ADD,
   MAX_WEEKLY_CURB_FINE_VEHICLES,
+  getParkingAmenities,
+  getMaxParkingLevel,
   getParkingCapacity,
   getParkingOccupancy,
   deriveVehicleType,
@@ -313,7 +315,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.27');
+  assert.equal(GAME_VERSION, '0.3.28');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4642,7 +4644,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.27');
+  assert.equal(GAME_VERSION, '0.3.28');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5217,7 +5219,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.27';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.28';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5880,7 +5882,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.27'"), 'sw.js must use nlfh-v0.3.27');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.28'"), 'sw.js must use nlfh-v0.3.28');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6492,7 +6494,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.27';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.28';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -8023,4 +8025,101 @@ test('B1 Garage Portal 10/25/50 capacity, auto-park on upgrade, weekly curbRisk/
   assert.equal(imp.state.rngState, rngBefore);
   assert.equal(imp.state.hrRngState, hrBefore);
   assert.equal(MAX_CONCURRENT_RAMP_TRIPS, 5);
+});
+
+test('v0.3.28: stackable B1 parking garages sum capacity (10+10=20, 50+50=100), auto-park on build, render per-garage counters, and demolish cleanly', () => {
+  let s = createInitialState(32801);
+  s.cash = 900000;
+  s.week = 24;
+  // Expand building width to 6 slots so two 3-slot B1 parking garages fit side by side (slots 0-2 and 3-5)
+  const exp = expandBuildingWidth(s);
+  assert.equal(exp.ok, true);
+  s = exp.state;
+  s = buildStairs(s, 2).state;
+  const roomIds = [];
+  for (let i = 0; i < 6; i += 1) {
+    const r = buildRoom(s, 2, i, 1);
+    assert.equal(r.ok, true);
+    s = r.state;
+    roomIds.push(r.roomId);
+  }
+
+  // Create 18 vehicle-owning residents
+  for (let i = 0; i < 18; i += 1) {
+    const rid = roomIds[i % roomIds.length];
+    const pid = `p_multi_${i}`;
+    const hid = `hh_multi_${i}`;
+    s.persons[pid] = {
+      id: pid,
+      name: `ลูกบ้านรถ ${i + 1}`,
+      age: 28,
+      status: 'active',
+      jobId: 'office_clerk',
+      shift: 'morning',
+      mood: 80,
+      vehicleType: i % 2 === 0 ? 'sedan' : 'scooter',
+    };
+    if (!s.rooms[rid].householdId) {
+      s.households[hid] = { id: hid, memberIds: [pid], rentArrears: 0 };
+      s.rooms[rid].householdId = hid;
+    } else {
+      s.households[s.rooms[rid].householdId].memberIds.push(pid);
+    }
+  }
+
+  s = setParkingFee(s, 400).state;
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+
+  // 1. Build 1st B1 parking (slots 0-2): cap=10, auto-parks 10 immediately, 8 remain on curb
+  const p1 = buildCommunalAmenity(s, 'B1', 'parking', 0);
+  assert.equal(p1.ok, true);
+  s = p1.state;
+  assert.equal(getParkingAmenities(s).length, 1);
+  assert.equal(getParkingCapacity(s), 10);
+  assert.equal(getParkingOccupancy(s).used, 10);
+  assert.equal(getCurbParkedList(s).length, 8);
+
+  // 2. Build 2nd B1 parking (slots 3-5): cap=20, auto-parks remaining 8 immediately -> 18/20!
+  const p2 = buildCommunalAmenity(s, 'B1', 'parking', 3);
+  assert.equal(p2.ok, true);
+  s = p2.state;
+  assert.equal(getParkingAmenities(s).length, 2);
+  assert.equal(getParkingCapacity(s), 20);
+  assert.equal(getParkingOccupancy(s).used, 18);
+  assert.equal(getCurbParkedList(s).length, 0);
+
+  // 3. Layout computes 2 per-garage counters (10/10 on garage 1, 8/10 on garage 2) and distinct portalEntryX
+  const layout = computeVehicleLayout(s, { DIM, slotLeftX, floorTopY, bounds: { buildingW: 6 * DIM.slotW } });
+  assert.equal(layout.b1Occupancy.counters.length, 2);
+  assert.equal(layout.b1Occupancy.counters[0].used, 10);
+  assert.equal(layout.b1Occupancy.counters[0].capacity, 10);
+  assert.equal(layout.b1Occupancy.counters[1].used, 8);
+  assert.equal(layout.b1Occupancy.counters[1].capacity, 10);
+  assert.notEqual(layout.b1Occupancy.counters[0].portalEntryX, layout.b1Occupancy.counters[1].portalEntryX);
+
+  // 4. Upgrade both to Lv.3 -> combined capacity = 100, getMaxParkingLevel = 3
+  s = upgradeCommunalAmenity(s, 'B1', 0).state;
+  s = upgradeCommunalAmenity(s, 'B1', 0).state;
+  s = upgradeCommunalAmenity(s, 'B1', 3).state;
+  s = upgradeCommunalAmenity(s, 'B1', 3).state;
+  assert.equal(getMaxParkingLevel(s), 3);
+  assert.equal(getParkingCapacity(s), 100);
+
+  // 5. Demolish 2nd parking (startSlot=3): capacity drops cleanly to 50, all 18 cars stay parked!
+  const dem = demolishCommunalAmenity(s, 'B1', 3);
+  assert.equal(dem.ok, true);
+  s = dem.state;
+  assert.equal(getParkingAmenities(s).length, 1);
+  assert.equal(getParkingCapacity(s), 50);
+  assert.equal(getParkingOccupancy(s).used, 18);
+
+  // 6. Zero RNG drift & NLFH1 round-trip with 0 NaN
+  assert.equal(s.rngState, rngBefore);
+  assert.equal(s.hrRngState, hrBefore);
+  const imp = importSaveCode(exportSaveCode(s));
+  assert.equal(imp.ok, true);
+  assert.equal(hasAnyNaN(imp.state), false);
+  assert.equal(getParkingCapacity(imp.state), 50);
+  assert.equal(getParkingOccupancy(imp.state).used, 18);
 });

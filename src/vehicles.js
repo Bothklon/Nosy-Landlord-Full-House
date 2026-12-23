@@ -12,6 +12,7 @@
 import { el, thaiLabel } from './core/scene-kit.js';
 import { fnv1a } from './rng.js';
 import {
+  getParkingAmenities,
   getParkingAmenity,
   getParkingBayIds,
   getParkingCapacity,
@@ -378,23 +379,42 @@ function buildGarageCounterSvg(used, capacity, level, cx, cy) {
 export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds }, { timeOfDay = null, includeWorking = false, keepParkedIds = null } = {}) {
   const bX = DIM.padX;
   const streetY = floorTopY(state, 1) + DIM.floor;
-  const parkItem = getParkingAmenity(state);
+  const parkItems = getParkingAmenities(state);
+  const parkItem = parkItems[0] || null;
   const b1FloorY = streetY + B1_GROUND_GAP + B1_HEIGHT - 10;
   const curbLaneY = streetY + VEHICLE_CURB_LANE_OFFSET_Y;
   const driveLaneY = streetY + VEHICLE_DRIVE_LANE_OFFSET_Y;
   const hideWorking = Boolean(timeOfDay && !includeWorking);
   const isOwnerAway = (p) => hideWorking && !(keepParkedIds && p && keepParkedIds.has(p.id)) && isPersonWorking(p, timeOfDay);
 
-  // 1. B1 Garage Portal (Lv.1=10, Lv.2=25, Lv.3=50): parked cars stay hidden inside underground garage
+  // 1. B1 Garage Portal (Lv.1=10, Lv.2=25, Lv.3=50 per garage, stackable across multiple B1 garages)
   const b1Vehicles = [];
   let b1Occupancy = null;
-  if (parkItem) {
-    const startSlot = Math.max(0, Math.floor(Number(parkItem.startSlot) || 0));
-    const slots = Math.max(1, Math.floor(Number(parkItem.slots) || 3));
-    const garageCenterX = slotLeftX(startSlot) + (slots * DIM.slotW) / 2;
-    const portalEntryX = slotLeftX(startSlot) + 34;
+  if (parkItems.length > 0) {
+    let capCursor = 0;
+    let maxLevel = 1;
+    const garageSpecs = parkItems.map((it) => {
+      const startSlot = Math.max(0, Math.floor(Number(it.startSlot) || 0));
+      const slots = Math.max(1, Math.floor(Number(it.slots) || 3));
+      const lv = Math.max(1, Math.min(3, Math.floor(Number(it.level) || 1)));
+      if (lv > maxLevel) maxLevel = lv;
+      const cap = lv === 3 ? 50 : (lv === 2 ? 25 : 10);
+      const spec = {
+        startSlot,
+        slots,
+        level: lv,
+        capacity: cap,
+        startIdx: capCursor,
+        endIdx: capCursor + cap,
+        x: slotLeftX(startSlot) + (slots * DIM.slotW) / 2,
+        y: streetY + B1_GROUND_GAP + 20,
+        portalEntryX: slotLeftX(startSlot) + 34,
+        used: 0,
+      };
+      capCursor += cap;
+      return spec;
+    });
     const capacity = getParkingCapacity(state);
-    const level = Math.max(1, Math.min(3, Math.floor(Number(parkItem.level) || 1)));
     const assign = state?.parking?.assignments || {};
     const seen = new Set();
     let totalAssigned = 0;
@@ -404,13 +424,16 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
       const p = state.persons?.[pid];
       if (!p || p.status !== 'active' || !VALID_VEHICLE_TYPES.includes(p.vehicleType)) continue;
       seen.add(pid);
+      const assignedIdx = totalAssigned;
       totalAssigned += 1;
+      const ownerGarage = garageSpecs.find((g) => assignedIdx >= g.startIdx && assignedIdx < g.endIdx) || garageSpecs[garageSpecs.length - 1];
+      ownerGarage.used += 1;
       if (!isOwnerAway(p)) {
         b1Vehicles.push({
           personId: p.id,
           slotId,
           vehicleType: p.vehicleType,
-          x: portalEntryX,
+          x: ownerGarage.portalEntryX,
           y: b1FloorY,
           facing: 1,
         });
@@ -421,10 +444,11 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
       used: totalAssigned,
       parkedNow: b1Vehicles.length,
       capacity,
-      level,
-      x: garageCenterX,
-      y: streetY + B1_GROUND_GAP + 20,
-      portalEntryX,
+      level: maxLevel,
+      x: garageSpecs[0].x,
+      y: garageSpecs[0].y,
+      portalEntryX: garageSpecs[0].portalEntryX,
+      counters: garageSpecs,
     };
   }
 
@@ -513,7 +537,10 @@ export function syncVehiclesLayer(worldEl, state, geom, { activeTransitIds = nul
     clearChildren(b1Layer);
     if (layout.hasParking && layout.b1Occupancy) {
       const occ = layout.b1Occupancy;
-      b1Layer.appendChild(buildGarageCounterSvg(occ.used, occ.capacity, occ.level, occ.x, occ.y));
+      const counters = Array.isArray(occ.counters) && occ.counters.length > 0 ? occ.counters : [occ];
+      for (const c of counters) {
+        b1Layer.appendChild(buildGarageCounterSvg(c.used, c.capacity, c.level, c.x, c.y));
+      }
     }
   }
 

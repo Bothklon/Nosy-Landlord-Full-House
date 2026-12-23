@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.27';
+export const GAME_VERSION = '0.3.28';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -564,16 +564,36 @@ export function deriveVehicleType(seedKey, jobId, age = 25) {
   }
 }
 
-export function getParkingAmenity(state) {
+export function getParkingAmenities(state) {
   const list = Array.isArray(state?.communal?.B1) ? state.communal.B1 : [];
-  return list.find((it) => it && it.id === 'parking') || null;
+  return list.filter((it) => it && it.id === 'parking');
+}
+
+export function getParkingAmenity(state) {
+  const list = getParkingAmenities(state);
+  return list[0] || null;
+}
+
+export function getMaxParkingLevel(state) {
+  const list = getParkingAmenities(state);
+  if (!list.length) return 0;
+  let maxLv = 1;
+  for (const it of list) {
+    const lv = clamp(Math.floor(safeNum(it.level, 1)), 1, 3);
+    if (lv > maxLv) maxLv = lv;
+  }
+  return maxLv;
 }
 
 export function getParkingCapacity(state) {
-  const park = getParkingAmenity(state);
-  if (!park) return 0;
-  const lv = clamp(Math.floor(safeNum(park.level, 1)), 1, 3);
-  return PARKING_CAPACITY_BY_LEVEL[lv] || 10;
+  const list = getParkingAmenities(state);
+  if (!list.length) return 0;
+  let total = 0;
+  for (const park of list) {
+    const lv = clamp(Math.floor(safeNum(park.level, 1)), 1, 3);
+    total += PARKING_CAPACITY_BY_LEVEL[lv] || 10;
+  }
+  return total;
 }
 
 export function getParkingBayIds(state) {
@@ -710,7 +730,7 @@ export function autoAssignEligibleParking(state) {
 
 export function getCurbParkedList(state) {
   const park = getParkingAmenity(state);
-  const parkLv = park ? clamp(Math.floor(safeNum(park.level, 1)), 1, 3) : 1;
+  const parkLv = park ? getMaxParkingLevel(state) : 1;
   const assign = state?.parking?.assignments || {};
   const assignedSet = new Set(Object.values(assign).filter((pid) => typeof pid === 'string' && pid));
   const fee = clamp(Math.round(safeNum(state?.parking?.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000);
@@ -850,7 +870,7 @@ export function resolveCurbVehicleAction(state, personId, action) {
   if (action === 'move_b1') {
     const park = getParkingAmenity(state);
     if (!park) return { ok: false, error: 'NO_PARKING_ZONE', state };
-    const parkLv = clamp(Math.floor(safeNum(park.level, 1)), 1, 3);
+    const parkLv = getMaxParkingLevel(state);
     const curFee = clamp(Math.round(safeNum(state?.parking?.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000);
     const maxAcceptable = getParkingBudgetCap(p, parkLv) + 150;
     if (curFee > maxAcceptable) {
@@ -1922,6 +1942,9 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
     level: 1,
   });
   next.communal[z].sort((a, b) => a.startSlot - b.startSlot);
+  if (z === 'B1' && item.id === 'parking') {
+    autoAssignEligibleParking(next);
+  }
   pushLog(next, `ติดตั้ง ${item.name} ที่ชั้น ${z} (ใช้ ${needSlots} ช่อง)`, 'build');
   return { ok: true, state: next, amenity: item, startSlot, slots: needSlots };
 }
@@ -7831,7 +7854,7 @@ export function tickWeek(state) {
   pruneParkingAssignments(next);
   const parkAmenity = getParkingAmenity(next);
   if (parkAmenity) {
-    const parkLv = clamp(Math.floor(safeNum(parkAmenity.level, 1)), 1, 3);
+    const parkLv = getMaxParkingLevel(next);
     const curFee = clamp(Math.round(safeNum(next.parking.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000);
     for (const [sKey, pid] of Object.entries({ ...next.parking.assignments })) {
       if (!pid) continue;
