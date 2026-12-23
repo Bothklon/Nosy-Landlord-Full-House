@@ -7,3 +7,4 @@ SYSTEM_AUDIT.md
 prototype/
 *.png
 !assets/icons/*.png
+!assets/guide/*.png

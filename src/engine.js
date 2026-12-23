@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.14';
+export const GAME_VERSION = '0.3.15';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -749,6 +749,12 @@ export function markChatNoticesRead(state) {
   return { ok: true, state: next };
 }
 
+const PET_BAN_ARC_IDS = new Set(['arc_duck_noise']);
+
+function isPetRuleExempt(state, secretTrait) {
+  return secretTrait === 'secret_pet' && Boolean(state?.dormRules?.allowPets);
+}
+
 export function setDormRule(state, ruleKey, value) {
   if (!['allowPets', 'quietHours', 'strictScreen'].includes(ruleKey)) {
     return { ok: false, error: 'INVALID_RULE', state };
@@ -758,6 +764,24 @@ export function setDormRule(state, ruleKey, value) {
     next.dormRules = { allowPets: false, quietHours: false, strictScreen: false };
   }
   next.dormRules[ruleKey] = Boolean(value);
+  if (ruleKey === 'allowPets' && next.dormRules.allowPets) {
+    if (next.activeArc && PET_BAN_ARC_IDS.has(next.activeArc.arcId)) {
+      next.activeArc = null;
+    }
+    if (next.pendingEvent?.type === 'arc' && PET_BAN_ARC_IDS.has(next.pendingEvent.arcId)) {
+      next.pendingEvent = null;
+    }
+    for (const r of Object.values(next.rooms || {})) {
+      if (!r || !r.householdId || !r.lastClueWeek) continue;
+      const hh = next.households?.[r.householdId];
+      if (!hh) continue;
+      const otherSecret = (hh.memberIds || []).some((pid) => {
+        const p = next.persons?.[pid];
+        return p && p.status === 'active' && p.secretTrait && p.secretTrait !== 'secret_pet';
+      });
+      if (!otherSecret) r.lastClueWeek = 0;
+    }
+  }
   const labels = {
     allowPets: 'อนุญาตสัตว์เลี้ยง',
     quietHours: 'งดเสียงหลัง 4 ทุ่ม',
@@ -1455,7 +1479,7 @@ export function inspectRoom(state, roomId) {
 
   const hiddenSecrets = hh.memberIds
     .map((pid) => next.persons[pid])
-    .filter((p) => p && p.status === 'active' && p.secretTrait && !p.hiddenRevealed);
+    .filter((p) => p && p.status === 'active' && p.secretTrait && !p.hiddenRevealed && !isPetRuleExempt(next, p.secretTrait));
 
   if (hiddenSecrets.length === 0) {
     pushLog(next, `เคาะตรวจห้องชั้น ${room.floor} แล้ว ไม่พบสิ่งผิดปกติเพิ่มเติม`, 'info');
@@ -1564,6 +1588,9 @@ export function decideShadyResident(state, roomId, action) {
   }
 
   if (action === 'fine') {
+    if (isPetRuleExempt(next, revealedSecret.secretTrait)) {
+      return { ok: false, error: 'PETS_ALLOWED', state };
+    }
     if (!hasEvidence && !isRuleBreakerSecret(revealedSecret.secretTrait)) {
       return { ok: false, error: 'NO_CONTRACT_FINE_BASIS', state };
     }
@@ -1587,6 +1614,9 @@ export function decideShadyResident(state, roomId, action) {
   }
 
   if (action === 'evict_breach') {
+    if (isPetRuleExempt(next, revealedSecret.secretTrait)) {
+      return { ok: false, error: 'PETS_ALLOWED', state };
+    }
     if (!hasEvidence) return { ok: false, error: 'NO_BINDING_EVIDENCE', state };
     vacateHousehold(next, hh.id, 'evicted', 'ถูกเชิญออกฐานผิดคำให้การตามสัญญา', { triggerDepositDrama: true, hasEvidence: true });
     if (isShady) next.heat = clamp(next.heat - 6, 0, 100);
@@ -5170,18 +5200,44 @@ export function resolveAnnualAward(state) {
   return { ok: true, state: next };
 }
 
+export function formatDeductionSummary(deductions) {
+  const list = Array.isArray(deductions)
+    ? deductions.filter((d) => d && Number(d.amount) > 0)
+    : [];
+  if (list.length === 0) return null;
+  const total = Math.round(list.reduce((s, d) => s + Number(d.amount), 0));
+  if (list.length === 1) {
+    const d = list[0];
+    return {
+      total,
+      count: 1,
+      toastText: `${d.reason}: -${total.toLocaleString()} บาท`,
+      floatText: `-${total.toLocaleString()} บ.`,
+    };
+  }
+  const primary = list[list.length - 1];
+  return {
+    total,
+    count: list.length,
+    toastText: `${primary.reason} และอีก ${list.length - 1} รายการ: รวม -${total.toLocaleString()} บาท`,
+    floatText: `-${total.toLocaleString()} บ.`,
+  };
+}
+
 export function computeMonthlyUpkeep(state) {
   const cfg = activeData.catalog.BUILDING;
   const baseW = Math.max(5, Math.floor(safeNum(cfg.baseSlotsPerFloor, 5)));
   const extraCols = Math.max(0, getBuildingWidth(state) - baseW);
   const perExtraSlot = safeNum(cfg.upkeepPerFloorPerExtraSlot, 220);
-  const floorUpkeep = (state.floors || []).reduce(
-    (sum, f) => sum
-      + safeNum(cfg.upkeepPerFloor, 820)
-      + extraCols * perExtraSlot
-      + Math.max(0, f.floor - 2) * safeNum(cfg.progressiveFloorStep, 2150),
-    0
-  );
+  const basePerFloor = safeNum(cfg.upkeepPerFloor, 820);
+  const progStep = safeNum(cfg.progressiveFloorStep, 2150);
+  let floorBaseUpkeep = 0;
+  let floorProgressiveUpkeep = 0;
+  for (const f of (state.floors || [])) {
+    floorBaseUpkeep += basePerFloor + extraCols * perExtraSlot;
+    floorProgressiveUpkeep += Math.max(0, f.floor - 2) * progStep;
+  }
+  const floorUpkeep = floorBaseUpkeep + floorProgressiveUpkeep;
   const rooms = Object.values(state.rooms || {});
   const roomCount = rooms.length;
   let furnCount = 0;
@@ -5196,9 +5252,9 @@ export function computeMonthlyUpkeep(state) {
       hiddenRoommateUpkeep += safeNum(sm?.hiddenUpkeep, 180);
     }
   }
-  const roomUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 700)
-    + furnCount * safeNum(cfg.upkeepPerFurniture, 110)
-    + hiddenRoommateUpkeep;
+  const roomBaseUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 700);
+  const furnUpkeep = furnCount * safeNum(cfg.upkeepPerFurniture, 110);
+  const roomUpkeep = roomBaseUpkeep + furnUpkeep + hiddenRoommateUpkeep;
   const repairCost = safeNum(cfg.monthlyRepairBase, 350)
     + roomCount * safeNum(cfg.monthlyRepairPerRoom, 140)
     + extraCols * 180;
@@ -5213,7 +5269,12 @@ export function computeMonthlyUpkeep(state) {
   const mutatorSurcharge = state.mutator === 'permanent_flood' ? Math.round(rawTotal * 0.2) : 0;
   const total = Math.max(0, Math.round((rawTotal + mutatorSurcharge) * (1 + relicUpkeepPct)));
   return {
+    floorBaseUpkeep: Math.round(floorBaseUpkeep * themeUpkeepMult),
+    floorProgressiveUpkeep: Math.round(floorProgressiveUpkeep * themeUpkeepMult),
     floorUpkeep: adjFloorUpkeep,
+    roomBaseUpkeep,
+    furnUpkeep,
+    hiddenRoommateUpkeep,
     roomUpkeep,
     repairCost,
     seasonSurcharge,
@@ -5276,6 +5337,13 @@ export function computeMonthlyPreview(state) {
     }
   }
   const f1Monthly = f1Weekly * 4;
+  let staffWeekly = 0;
+  if (state.staff && typeof state.staff === 'object') {
+    for (const stMeta of getStaffCatalog()) {
+      if (state.staff[stMeta.id]) staffWeekly += Math.max(0, Math.round(safeNum(stMeta.weeklySalary, 0)));
+    }
+  }
+  const staffMonthly = staffWeekly * 4;
   const upkeep = computeMonthlyUpkeep(state);
   const netNormal = Math.round(rentTotal + f1Monthly - upkeep.total);
   const netWithBribe = Math.round(netNormal + bribeProjected);
@@ -5285,6 +5353,7 @@ export function computeMonthlyPreview(state) {
     rentTotal: Math.round(rentTotal),
     f1Monthly: Math.round(f1Monthly),
     bribeProjected: Math.round(bribeProjected),
+    staffMonthly,
     upkeep,
     netNormal,
     netWithBribe,
@@ -5312,6 +5381,7 @@ export function tickWeek(state) {
   }
 
   // v0.2.9: Weekly Building Staff payroll & passive effects (auto-quit if cash < salary to prevent softlock)
+  const deductions = [];
   if (next.staff && typeof next.staff === 'object') {
     for (const stMeta of getStaffCatalog()) {
       if (!next.staff[stMeta.id]) continue;
@@ -5326,6 +5396,10 @@ export function tickWeek(state) {
         pushLog(next, stMeta.quitMsg, 'crisis');
       } else {
         next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - salary));
+        next.monthlyStaffPaid = Math.round(safeNum(next.monthlyStaffPaid, 0) + salary);
+        if (salary > 0) {
+          deductions.push({ category: 'staff', reason: `ค่าแรง${stMeta.name}`, amount: salary });
+        }
         if (stMeta.id === 'guard') {
           next.heat = clamp(safeNum(next.heat, 0) - 1, 0, 100);
         } else if (stMeta.id === 'maid') {
@@ -6306,6 +6380,9 @@ export function tickWeek(state) {
     const netRentMinusUpkeep = rentTotal - upkeepInfo.total;
     next.cash = Math.round(Math.max(0, next.cash + netRentMinusUpkeep));
     next.stats.totalRentCollected += rentTotal;
+    if (upkeepInfo.total > 0) {
+      deductions.push({ category: 'upkeep', reason: 'ค่าดูแลตึก/ห้อง/ซ่อมประจำเดือน', amount: upkeepInfo.total });
+    }
 
     const occupiedCount = Object.keys(next.households).length;
     if (next.cash < 1000 && occupiedCount === 0) {
@@ -6316,6 +6393,8 @@ export function tickWeek(state) {
     const f1Monthly = Math.round(safeNum(next.monthlyF1Income, 0));
     const bribeMonthly = Math.round(safeNum(next.monthlyBribeIncome, 0));
     const fineMonthly = Math.round(safeNum(next.monthlyFineIncome, 0));
+    const staffMonthly = Math.round(safeNum(next.monthlyStaffPaid, 0));
+    const eventExpenseMonthly = Math.round(safeNum(next.monthlyEventExpense, 0));
     const netTotal = Math.round(rentTotal + f1Monthly + bribeMonthly + fineMonthly - upkeepInfo.total);
 
     monthlyReport = {
@@ -6326,6 +6405,9 @@ export function tickWeek(state) {
       bribeMonthly,
       fineMonthly,
       upkeep: upkeepInfo.total,
+      upkeepBreakdown: upkeepInfo,
+      staffMonthly,
+      eventExpenseMonthly,
       repairCost: upkeepInfo.repairCost,
       netTotal,
       unpaidCount,
@@ -6340,6 +6422,8 @@ export function tickWeek(state) {
     next.monthlyF1Income = 0;
     next.monthlyBribeIncome = 0;
     next.monthlyFineIncome = 0;
+    next.monthlyStaffPaid = 0;
+    next.monthlyEventExpense = 0;
   }
 
   // 5. High-Risk Punishment Events (Police Raid on heat >= 75/95, Page Expose on pageRisk >= 75)
@@ -6436,6 +6520,9 @@ export function tickWeek(state) {
 
   // 6. Mini-Arc trigger
   if (!next.pendingEvent && Object.keys(next.households).length > 0) {
+    if (next.activeArc && next.dormRules?.allowPets && PET_BAN_ARC_IDS.has(next.activeArc.arcId)) {
+      next.activeArc = null;
+    }
     if (next.activeArc && next.week >= next.activeArc.nextTriggerWeek) {
       const arc = (activeData.arcs.arcs || []).find((a) => a.id === next.activeArc.arcId);
       const ep = arc?.episodes?.[next.activeArc.epIndex];
@@ -6452,6 +6539,7 @@ export function tickWeek(state) {
     } else if (!next.activeArc && next.week >= 3 && rand.chance(0.18)) {
       const uncompleted = (activeData.arcs.arcs || []).filter((a) => !next.completedArcs.includes(a.id));
       const eligible = uncompleted.filter((a) => {
+        if (next.dormRules?.allowPets && (PET_BAN_ARC_IDS.has(a.id) || a.forbidWhenAllowPets)) return false;
         if (!a.requireSecret) return true;
         return Object.values(next.persons).some((p) => p.status === 'active' && p.secretTrait === a.requireSecret);
       });
@@ -6506,6 +6594,7 @@ export function tickWeek(state) {
       roomOutputs,
       lifeNotices,
       monthlyReport,
+      deductions,
       pendingEvent: next.pendingEvent,
       decadeTriggered,
       endingReached: triggeredEnding,

@@ -30,7 +30,7 @@ function getRoomClueText(state, roomObj) {
   if (!hh) return null;
   const shadyP = (hh.memberIds || [])
     .map((id) => state.persons?.[id])
-    .find((p) => p && p.secretTrait);
+    .find((p) => p && p.secretTrait && !(p.secretTrait === 'secret_pet' && state.dormRules?.allowPets));
   if (!shadyP) return null;
   if (shadyP.hiddenRevealed) {
     const clueMap = {

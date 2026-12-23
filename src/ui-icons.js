@@ -243,6 +243,13 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M6 11.5 V18.2 C6 19.2 6.8 20 7.8 20 H16.2 C17.2 20 18 19.2 18 18.2 V11.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.1, 'stroke-linecap': 'round' })
     );
   },
+  book: (g) => {
+    g.append(
+      sEl('path', { d: 'M4.5 5.2 C4.5 4.2 5.3 3.5 6.3 3.5 H11.2 C11.6 3.5 12 3.9 12 4.3 V19.5 C11.2 18.7 9.8 18.3 8.2 18.3 H6.3 C5.3 18.3 4.5 17.5 4.5 16.5 Z', fill: '#FBF5E6', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M19.5 5.2 C19.5 4.2 18.7 3.5 17.7 3.5 H12.8 C12.4 3.5 12 3.9 12 4.3 V19.5 C12.8 18.7 14.2 18.3 15.8 18.3 H17.7 C18.7 18.3 19.5 17.5 19.5 16.5 Z', fill: '#F5EBD6', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M7 8 H9.8 M7 11.2 H9.8 M14.2 8 H17 M14.2 11.2 H17', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round' })
+    );
+  },
 };
 
 export function createUiIcon(name, size = 16, extraClass = '') {

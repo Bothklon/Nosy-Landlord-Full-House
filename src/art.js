@@ -815,7 +815,7 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
     if (hh && roomObj.lastClueWeek > 0) {
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
-      const shadyP = members.find((p) => p.secretTrait);
+      const shadyP = members.find((p) => p.secretTrait && !(p.secretTrait === 'secret_pet' && state.dormRules?.allowPets));
       if (shadyP) {
         const clueMap = {
           powder_dealer: 'สายขายแป้ง!',

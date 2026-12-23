@@ -2958,3 +2958,279 @@ dialog#sheet[open] #toast.show {
   font-weight: 600;
   opacity: 0.92;
 }
+
+/* v0.3.14: In-Game Visual Guide Modal (6-Page Paper Cut Carousel, Zero Blur) */
+dialog#sheet.guide-sheet {
+  width: calc(100% - 16px);
+  max-width: 420px;
+  max-height: calc((100dvh - var(--notice, 0px) - var(--update, 0px)) * 0.92);
+}
+
+dialog#sheet.guide-sheet .sheet-body {
+  padding: 10px;
+  gap: 8px;
+}
+
+.guide-page-bar {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.guide-page-pill {
+  min-height: 44px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1.5px solid var(--navy);
+  background: var(--cream);
+  color: var(--navy);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 0 rgba(20, 35, 60, 0.18);
+}
+
+.guide-page-pill.is-active {
+  background: var(--navy);
+  color: #FFE49E;
+  border-color: var(--navy);
+  box-shadow: 0 2px 0 var(--brick);
+}
+
+.guide-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.guide-page-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.4;
+  min-width: 0;
+  flex: 1;
+}
+
+.guide-zoom-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.guide-stage {
+  width: 100%;
+  background: #F5EBD6;
+  border: 2px solid var(--navy);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 3px 0 rgba(20, 35, 60, 0.22);
+  touch-action: pan-y;
+}
+
+.guide-stage.is-zoomed {
+  max-height: 54dvh;
+  overflow: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.guide-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.guide-stage.is-zoomed .guide-img {
+  width: 170%;
+  max-width: none;
+}
+
+.guide-nav-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.guide-nav-btn {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.guide-nav-counter {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--navy);
+  text-align: center;
+  min-width: 48px;
+}
+
+/* v0.3.15: Deduction Breakdown & Low-Cash Warning */
+.deduction-breakdown {
+  background: #FAF3E3;
+  border: 1.5px dashed rgba(20, 35, 60, 0.3);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.deduction-breakdown-head {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--brick-d);
+  margin-bottom: 2px;
+}
+
+.event-choice-warn {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  color: #FFF3D4;
+  background: #8C251B;
+  padding: 2px 8px;
+  border-radius: 4px;
+  margin-top: 2px;
+}
+
+/* v0.3.15: 4-Tab Player Guide & Non-Blocking 4-Step Coach Card */
+.guide-tabs-4 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.guide-tab-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1.5px solid var(--navy);
+  background: var(--cream);
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.3;
+  box-shadow: 0 2px 0 rgba(20, 35, 60, 0.16);
+}
+
+.guide-tab-btn.is-active {
+  background: var(--navy);
+  color: #FFE49E;
+  box-shadow: 0 2px 0 var(--brick);
+}
+
+.guide-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.guide-section-item {
+  background: #FFFDF7;
+  border: 1.5px solid rgba(20, 35, 60, 0.2);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.guide-item-head {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--navy);
+  line-height: 1.4;
+  margin-bottom: 2px;
+}
+
+.guide-visual-btn {
+  min-height: 44px;
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.guide-coach-card {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(max(68px, env(safe-area-inset-bottom) + 64px) + 10px);
+  width: min(calc(100% - 16px), 374px);
+  z-index: 42;
+  background: var(--paper);
+  color: var(--ink);
+  border: 2px solid var(--navy);
+  border-top: 5px solid var(--brick);
+  border-radius: 10px;
+  padding: 8px 10px;
+  box-shadow: 0 4px 0 rgba(20, 35, 60, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+}
+
+.guide-coach-card[hidden] {
+  display: none;
+}
+
+.guide-coach-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.guide-coach-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--navy);
+  color: #FFE49E;
+  font-size: 14px;
+  font-weight: 800;
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+
+.guide-coach-skip {
+  min-height: 44px;
+  min-width: 56px;
+  padding: 4px 12px;
+  font-size: 14px;
+}
+
+.guide-coach-text {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--navy);
+}
+
+.guide-coach-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.guide-coach-btn {
+  flex: 1;
+  min-height: 44px;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}

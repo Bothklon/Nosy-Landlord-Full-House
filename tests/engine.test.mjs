@@ -8,7 +8,16 @@ import {
   shouldPersonSleepAtNight,
   resolveActorAnimPose,
 } from '../src/anim.js';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import {
+  GUIDE_PREFS_KEY,
+  GUIDE_TABS,
+  GUIDE_VISUAL_PAGES,
+  loadGuidePrefs,
+  saveGuidePrefs,
+  getGuideCoachStep,
+  buildGuideSections,
+} from '../src/guide.js';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,6 +37,7 @@ import {
 } from '../src/audio-bgm.js';
 import {
   GAME_VERSION,
+  formatDeductionSummary,
   SAVE_VERSION,
   FURN_SLOTS,
   WEEKS_PER_YEAR,
@@ -221,7 +231,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.14');
+  assert.equal(GAME_VERSION, '0.3.15');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4543,13 +4553,13 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.14');
+  assert.equal(GAME_VERSION, '0.3.15');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
   assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
-  assert.equal(shouldNotifyVersionChange('0.3.13', '0.3.14'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.14', '0.3.14'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.14', '0.3.15'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.15', '0.3.15'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -5117,5 +5127,142 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.14';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.15';"));
+});
+
+test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
+  let s = createInitialState(31501);
+  s.cash = 90000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = acc.state;
+  const pid = acc.personId;
+  s.persons[pid].traits = [];
+  s.persons[pid].secretTrait = 'secret_pet';
+  s.persons[pid].hiddenRevealed = true;
+  s.persons[pid].interviewNotes = [{ q: 'occupants_pets', text: 'ไม่มีสัตว์เลี้ยง' }];
+
+  // Enable allowPets while arc_duck_noise is pending -> must clear pet-ban arc
+  s.pendingEvent = { type: 'arc', arcId: 'arc_duck_noise', arcTitle: 'เสียงก๊าบในห้องห้ามเลี้ยงสัตว์', epIndex: 0 };
+  s.activeArc = { arcId: 'arc_duck_noise', epIndex: 1, nextTriggerWeek: s.week + 2 };
+  s = setDormRule(s, 'allowPets', true).state;
+  assert.equal(s.pendingEvent, null, 'enabling allowPets must clear pending pet-ban arc');
+  assert.equal(s.activeArc, null, 'enabling allowPets must clear active pet-ban arc');
+
+  // Cannot fine or evict_breach secret_pet under allowPets
+  const fineRes = decideShadyResident(s, r1.roomId, 'fine');
+  assert.equal(fineRes.ok, false);
+  assert.equal(fineRes.error, 'PETS_ALLOWED');
+  const breachRes = decideShadyResident(s, r1.roomId, 'evict_breach');
+  assert.equal(breachRes.ok, false);
+  assert.equal(breachRes.error, 'PETS_ALLOWED');
+
+  // inspectRoom must not accuse unrevealed secret_pet when allowPets=true
+  s.persons[pid].hiddenRevealed = false;
+  const insp = inspectRoom(s, r1.roomId);
+  assert.equal(insp.ok, true);
+  assert.equal(insp.found, false, 'inspectRoom must not flag secret_pet when allowPets=true');
+
+  // Rent bonus (+250) still applies under allowPets
+  const sBaseRent = { ...s, marketTrend: null };
+  const rentWithPets = getRoomRent(sBaseRent, r1.roomId);
+  const sNoPets = setDormRule(sBaseRent, 'allowPets', false).state;
+  const rentNoPets = getRoomRent(sNoPets, r1.roomId);
+  assert.equal(rentWithPets - rentNoPets, 250, 'allowPets must preserve +250/mo pet rent bonus');
+
+  // 220 weeks soak with allowPets=true must NEVER trigger arc_duck_noise
+  let sim = s;
+  for (let i = 0; i < 220; i++) {
+    const t = tickWeek(sim);
+    sim = t.state;
+    if (sim.pendingEvent?.type === 'arc') {
+      assert.notEqual(sim.pendingEvent.arcId, 'arc_duck_noise', 'arc_duck_noise must never trigger when allowPets=true');
+    }
+    sim.pendingEvent = null;
+    sim.endingReached = null;
+  }
+});
+
+test('v0.3.15: deductions report exact staff payroll & itemized monthly upkeep without formula drift', () => {
+  let s = createInitialState(31502);
+  s.cash = 80000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  s.staff = { ...(s.staff || {}), tech: true }; // 550/wk
+
+  const cashBefore = s.cash;
+  const t1 = tickWeek(s);
+  const staffDed = (t1.report.deductions || []).find((d) => d.category === 'staff');
+  assert.ok(staffDed, 'staff payroll must appear in report.deductions');
+  assert.equal(staffDed.amount, 550);
+  assert.ok(t1.state.cash <= cashBefore - 550);
+
+  const summary = formatDeductionSummary(t1.report.deductions);
+  assert.ok(summary && summary.toastText.includes('-550 บาท') && summary.floatText === '-550 บ.');
+
+  // Advance to week 4 for monthly upkeep breakdown
+  let cur = t1.state;
+  let mRep = null;
+  let mDeds = null;
+  while (cur.week % 4 !== 0) {
+    const res = tickWeek(cur);
+    cur = res.state;
+    mRep = res.report.monthlyReport;
+    mDeds = res.report.deductions;
+  }
+  assert.ok(mRep && mRep.upkeepBreakdown, 'monthlyReport must include upkeepBreakdown');
+  assert.ok(Number.isFinite(mRep.upkeepBreakdown.floorUpkeep));
+  assert.ok(Number.isFinite(mRep.upkeepBreakdown.roomBaseUpkeep));
+  assert.ok(Number.isFinite(mRep.upkeepBreakdown.repairCost));
+  const upDed = (mDeds || []).find((d) => d.category === 'upkeep');
+  assert.ok(upDed && upDed.amount === mRep.upkeep, 'monthly upkeep deduction must match monthlyReport.upkeep');
+});
+
+test('v0.3.15: src/guide.js 4-step coach, safe prefs, zero gift-code leaks, zero RNG drift & sw.js precache', () => {
+  let s = createInitialState(31503);
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+
+  // Step 1 -> 2 -> 3 -> 4 -> null
+  assert.equal(getGuideCoachStep(s, { dismissed: false, completedStep4: false })?.step, 1);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  assert.equal(getGuideCoachStep(s, { dismissed: false, completedStep4: false })?.step, 2);
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  assert.equal(getGuideCoachStep(s, { dismissed: false, completedStep4: false })?.step, 3);
+  const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = acc.state;
+  assert.equal(getGuideCoachStep(s, { dismissed: false, completedStep4: false })?.step, 4);
+  assert.equal(getGuideCoachStep(s, { dismissed: true, completedStep4: false }), null);
+  assert.equal(getGuideCoachStep(s, { dismissed: false, completedStep4: true }), null);
+
+  // Node-safe prefs (no localStorage)
+  assert.equal(GUIDE_PREFS_KEY, 'nlfh_guide_prefs_v1');
+  const defPrefs = loadGuidePrefs(null);
+  assert.equal(defPrefs.dismissed, false);
+  assert.equal(saveGuidePrefs({ dismissed: true }, null), false);
+
+  // Build 4 tabs with live catalog & verify zero gift-code leaks and zero RNG mutation
+  const fresh = createInitialState(31503);
+  const sections = buildGuideSections(fresh, data.catalog, {
+    weeksPerYear: WEEKS_PER_YEAR,
+    endingTargetYear: ENDING_TARGET_YEAR,
+    endingTargetWeek: ENDING_TARGET_WEEK,
+    getUnlockStatus,
+    prestigeProps: getPrestigePropsCatalog(),
+  });
+  assert.equal(GUIDE_TABS.length, 4);
+  const fullText = JSON.stringify(sections);
+  assert.equal(fullText.includes('SOI9BOOM'), false, 'Guide must never leak SOI9BOOM');
+  assert.equal(fullText.includes('BOTHKLON1K'), false, 'Guide must never leak BOTHKLON1K');
+  assert.ok(fullText.includes('B1') && fullText.includes('R'), 'Guide must explain B1 and R unlock conditions');
+  assert.equal(fresh.rngState, rngBefore, 'Guide must never mutate rngState');
+  assert.equal(fresh.hrRngState, hrBefore, 'Guide must never mutate hrRngState');
+
+  // Verify sw.js precaches ./src/guide.js and all 6 visual guide assets exist
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("'./src/guide.js'"), 'sw.js must precache ./src/guide.js');
+  assert.equal(GUIDE_VISUAL_PAGES.length, 6);
+  for (const p of GUIDE_VISUAL_PAGES) {
+    assert.ok(existsSync(resolve(rootDir, p.src.replace(/^\.\//, ''))), `Guide asset missing: ${p.src}`);
+  }
 });

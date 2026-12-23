@@ -51,6 +51,14 @@ import {
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
 import { createUiIcon } from './ui-icons.js';
+import {
+  GUIDE_TABS,
+  GUIDE_VISUAL_PAGES,
+  buildGuideSections,
+  getGuideCoachStep,
+} from './guide.js';
+
+export const GUIDE_PAGES = GUIDE_VISUAL_PAGES;
 
 const SLOT_LABELS = {
   bed: 'เตียงนอน',
@@ -208,6 +216,7 @@ export function renderTitleScreen(titleEl, state, uiState) {
     );
   }
   actions.append(
+    hIcon('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openGuideFromTitle' }, 'book', 'วิธีเล่น', 16),
     hIcon('button', { type: 'button', class: 'btn-sage', 'data-act': 'openSettingsFromTitle' }, 'settings', 'ตั้งค่า / เสียง', 16)
   );
   card.appendChild(actions);
@@ -409,6 +418,9 @@ export function renderStageBubbles(containerEl, activeBubble) {
 
 export function spawnFloatBadge(containerEl, label, kind = 'clean', { x = null, y = null, delayMs = 0 } = {}) {
   if (!containerEl || !label) return;
+  while (containerEl.childElementCount >= 8 && containerEl.firstElementChild) {
+    containerEl.firstElementChild.remove();
+  }
   const b = h('div', { class: `float-badge ${kind}` }, label);
   if (Number.isFinite(x)) b.style.left = `${Math.round(x)}px`;
   if (Number.isFinite(y)) b.style.top = `${Math.round(y)}px`;
@@ -438,6 +450,9 @@ export function spawnSceneJuiceFx(worldEl, { x, y, text, icon = 'coin', kind = '
   if (!worldEl || !text || typeof worldEl.querySelector !== 'function') return null;
   const layer = worldEl.querySelector('#fx-juice-layer');
   if (!layer) return null;
+  while (layer.childElementCount >= 10 && layer.firstElementChild) {
+    layer.firstElementChild.remove();
+  }
 
   const palette = {
     money: { fill: '#FFFDF7', stroke: '#2A727E', text: '#1D545E' },
@@ -560,6 +575,43 @@ export function renderTutorialCard(cardEl, uiState) {
   cardEl.hidden = false;
 }
 
+export function renderGuideCoachCard(cardEl, state, uiState) {
+  if (!cardEl) return;
+  if (
+    !uiState.guideCoachEnabled
+    || uiState.showTitle
+    || uiState.modal
+    || uiState.monthlyReport
+    || uiState.lifeNotice
+    || uiState.tutorialStep
+    || state?.pendingEvent
+    || state?.endingReached
+  ) {
+    cardEl.hidden = true;
+    return;
+  }
+  const stepInfo = getGuideCoachStep(state, uiState.guidePrefs);
+  if (!stepInfo) {
+    cardEl.hidden = true;
+    return;
+  }
+  clear(cardEl);
+  cardEl.dataset.coachStep = String(stepInfo.step);
+  const top = h('div', { class: 'guide-coach-top' });
+  top.append(
+    hIcon('span', { class: 'guide-coach-badge' }, 'book', `ก้าวแรก ${stepInfo.step}/${stepInfo.total}`, 14),
+    h('button', { type: 'button', class: 'btn-ghost guide-coach-skip', 'data-act': 'dismissGuideCoach' }, 'ข้าม')
+  );
+  const body = h('p', { class: 'guide-coach-text' }, stepInfo.text);
+  const actions = h('div', { class: 'guide-coach-actions' });
+  actions.appendChild(hIcon('button', { type: 'button', class: 'btn-sage guide-coach-btn', 'data-act': 'openGuideFromCoach' }, 'book', 'ดูคู่มือ', 15));
+  if (stepInfo.isFinal) {
+    actions.appendChild(h('button', { type: 'button', class: 'btn-primary guide-coach-btn', 'data-act': 'finishGuideCoach' }, 'เริ่มเล่นต่อ'));
+  }
+  cardEl.append(top, body, actions);
+  cardEl.hidden = false;
+}
+
 function findPersonRoom(state, personId) {
   const person = state.persons?.[personId];
   if (!person || !person.householdId) return null;
@@ -638,7 +690,7 @@ export function renderSheet(sheetEl, state, uiState) {
   } else if (!activeKind && uiState.monthlyReport) {
     activeKind = 'monthly';
     isCenter = true;
-  } else if (activeKind === 'donate' || activeKind === 'support' || activeKind === 'whatsNew' || activeKind === 'ngPlus' || activeKind === 'endingNewspaper' || activeKind === 'confirmNewGame') {
+  } else if (activeKind === 'donate' || activeKind === 'support' || activeKind === 'whatsNew' || activeKind === 'ngPlus' || activeKind === 'endingNewspaper' || activeKind === 'confirmNewGame' || activeKind === 'guide' || activeKind === 'guideImages') {
     isCenter = true;
   }
 
@@ -647,7 +699,7 @@ export function renderSheet(sheetEl, state, uiState) {
     return;
   }
 
-  sheetEl.className = isCenter ? 'center' : '';
+  sheetEl.className = (activeKind === 'guide' || activeKind === 'guideImages') ? 'center guide-sheet' : (isCenter ? 'center' : '');
   clear(sheetEl);
 
   const head = h('div', { class: 'sheet-head' });
@@ -710,9 +762,19 @@ export function renderSheet(sheetEl, state, uiState) {
         }
       }
       const baseClass = idx === 0 ? 'btn-primary' : (idx === 1 && isDeposit ? 'btn-sage' : 'btn-ghost');
+      const choiceCost = ch.cost > 0
+        ? Math.round(ch.cost)
+        : (ch.cash < 0
+          ? Math.round(Math.abs(ch.cash))
+          : (ch.cleanCash < 0 ? Math.round(Math.abs(ch.cleanCash)) : 0));
+      const remainAfter = Math.round((state.cash || 0) - choiceCost);
+      const lowCashWarn = choiceCost > 0 && remainAfter < 500
+        ? `เตือน: หลังจ่ายจะเหลือ ${Math.max(0, remainAfter).toLocaleString()} บาท`
+        : '';
+      const hasAmountInLabel = choiceCost <= 0 || String(ch.label || choiceSub || '').includes(choiceCost.toLocaleString()) || String(ch.label || choiceSub || '').includes(String(choiceCost));
       const btn = h('button', {
         type: 'button',
-        class: (choiceTitle && choiceSub) ? `${baseClass} event-choice-btn` : baseClass,
+        class: (choiceTitle && choiceSub) || lowCashWarn ? `${baseClass} event-choice-btn` : baseClass,
         'data-act': actName,
         'data-idx': idx,
         disabled: !canPick,
@@ -720,10 +782,18 @@ export function renderSheet(sheetEl, state, uiState) {
       if (choiceTitle && choiceSub) {
         btn.append(
           h('span', { class: 'event-choice-title' }, choiceTitle),
-          h('span', { class: 'event-choice-sub' }, choiceSub)
+          h('span', { class: 'event-choice-sub' }, hasAmountInLabel ? choiceSub : `${choiceSub} (-${choiceCost.toLocaleString()} บาท)`)
         );
       } else {
-        btn.textContent = ch.label;
+        const baseLabel = hasAmountInLabel ? ch.label : `${ch.label} (-${choiceCost.toLocaleString()} บาท)`;
+        if (lowCashWarn) {
+          btn.append(h('span', { class: 'event-choice-title' }, baseLabel));
+        } else {
+          btn.textContent = baseLabel;
+        }
+      }
+      if (lowCashWarn) {
+        btn.append(h('span', { class: 'event-choice-warn' }, lowCashWarn));
       }
       body.appendChild(btn);
     });
@@ -744,14 +814,50 @@ export function renderSheet(sheetEl, state, uiState) {
     const r = uiState.monthlyReport;
     titleEl.textContent = `สรุปบัญชีเดือนที่ ${r.month}`;
     const trend = getMarketTrendInfo(state);
+    const ub = r.upkeepBreakdown || computeMonthlyUpkeep(state);
     const card = h('div', { class: 'card-item' });
+    const mRow = (lbl, val, cls = '') => {
+      const rEl = h('div', { class: 'acct-row' });
+      rEl.append(h('span', { class: 'card-desc' }, lbl), h('span', { class: `acct-val ${cls}` }, val));
+      return rEl;
+    };
     card.append(
       h('span', { class: `trend-chip trend-${trend.kind}` }, `ข่าวซอย 9: ${trend.name} (${trend.effect})`),
-      h('p', { class: 'card-desc' }, `ค่าเช่าที่เก็บได้: +${(r.rentTotal || 0).toLocaleString()} บาท`),
-      h('p', { class: 'card-desc' }, `ส่วนกลางชั้น 1: +${(r.f1Monthly || 0).toLocaleString()} บาท`),
-      h('p', { class: 'card-desc' }, `สินบนที่รับรอบนี้: +${(r.bribeMonthly || 0).toLocaleString()} บาท`),
-      h('p', { class: 'card-desc' }, `ค่าปรับตามสัญญา: +${(r.fineMonthly || 0).toLocaleString()} บาท`),
-      h('p', { class: 'card-desc' }, `ค่าดูแลตึกและห้อง: -${(r.upkeep || 0).toLocaleString()} บาท`),
+      mRow('ค่าเช่าที่เก็บได้', `+${(r.rentTotal || 0).toLocaleString()} บาท`, 'pos'),
+      mRow('ส่วนกลางชั้น 1', `+${(r.f1Monthly || 0).toLocaleString()} บาท`, 'pos'),
+      mRow('สินบนที่รับรอบนี้', `+${(r.bribeMonthly || 0).toLocaleString()} บาท`, 'shady'),
+      mRow('ค่าปรับตามสัญญา', `+${(r.fineMonthly || 0).toLocaleString()} บาท`, 'pos')
+    );
+    const breakdown = h('div', { class: 'deduction-breakdown' });
+    breakdown.appendChild(h('div', { class: 'deduction-breakdown-head' }, `รายละเอียดรายจ่ายรวม: -${(r.upkeep || 0).toLocaleString()} บาท`));
+    const floorLbl = (ub.floorProgressiveUpkeep || 0) > 0
+      ? `ค่าดูแลตึก (รวมชั้น F3+ ${(ub.floorProgressiveUpkeep || 0).toLocaleString()})`
+      : 'ค่าดูแลโครงสร้างตึก';
+    breakdown.append(
+      mRow(floorLbl, `-${(ub.floorUpkeep || 0).toLocaleString()} บาท`, 'neg'),
+      mRow('ค่าดูแลห้องพัก', `-${(ub.roomBaseUpkeep ?? ub.roomUpkeep ?? 0).toLocaleString()} บาท`, 'neg')
+    );
+    if ((ub.furnUpkeep || 0) > 0) {
+      breakdown.appendChild(mRow('ค่าดูแลเฟอร์นิเจอร์', `-${ub.furnUpkeep.toLocaleString()} บาท`, 'neg'));
+    }
+    if ((ub.hiddenRoommateUpkeep || 0) > 0) {
+      breakdown.appendChild(mRow('ค่าน้ำไฟคนแอบหารห้อง', `-${ub.hiddenRoommateUpkeep.toLocaleString()} บาท`, 'neg'));
+    }
+    breakdown.appendChild(mRow('ค่าซ่อมบำรุงพื้นฐาน', `-${(ub.repairCost || 0).toLocaleString()} บาท`, 'neg'));
+    if ((ub.seasonSurcharge || 0) > 0) {
+      breakdown.appendChild(mRow('ค่าไฟหน้าร้อน (+12%)', `-${ub.seasonSurcharge.toLocaleString()} บาท`, 'neg'));
+    }
+    if ((ub.mutatorSurcharge || 0) > 0) {
+      breakdown.appendChild(mRow('ค่าบำรุงโหมดท้าทาย', `-${ub.mutatorSurcharge.toLocaleString()} บาท`, 'neg'));
+    }
+    if ((r.staffMonthly || 0) > 0) {
+      breakdown.appendChild(mRow('ค่าจ้างพนักงาน (หักรายสัปดาห์แล้ว)', `-${r.staffMonthly.toLocaleString()} บาท`, 'neg'));
+    }
+    if ((r.eventExpenseMonthly || 0) > 0) {
+      breakdown.appendChild(mRow('ค่าซ่อม/ค่าปรับเหตุการณ์รอบเดือน', `-${r.eventExpenseMonthly.toLocaleString()} บาท`, 'neg'));
+    }
+    card.append(
+      breakdown,
       h('p', { class: 'card-title' }, `สุทธิรอบเดือนนี้: ${(r.netTotal || 0) >= 0 ? '+' : ''}${(r.netTotal || 0).toLocaleString()} บาท`),
       h('p', { class: 'card-desc' }, `ห้องมีผู้เช่า ${r.occupiedRooms}/${r.totalRooms} ห้อง · ค้างจ่าย ${r.unpaidCount} ห้อง`)
     );
@@ -782,8 +888,36 @@ export function renderSheet(sheetEl, state, uiState) {
       h('span', { class: 'card-title' }, `เงินหอปัจจุบัน: ${Math.round(state.cash || 0).toLocaleString()} บาท`),
       row('ค่าเช่าฐาน + เฟอร์นิเจอร์', `+${pv.rentTotal.toLocaleString()} บาท`, 'pos'),
       row('รายได้ส่วนกลางชั้น 1 (4 สัปดาห์)', `+${pv.f1Monthly.toLocaleString()} บาท`, 'pos'),
-      row(`สินบนรายเดือน (${pv.activeBribeRooms} ห้อง)`, `+${pv.bribeProjected.toLocaleString()} บาท`, 'shady'),
-      row('ค่าดูแลตึก ห้อง และซ่อมบำรุง', `-${pv.upkeep.total.toLocaleString()} บาท`, 'neg'),
+      row(`สินบนรายเดือน (${pv.activeBribeRooms} ห้อง)`, `+${pv.bribeProjected.toLocaleString()} บาท`, 'shady')
+    );
+    const ub = pv.upkeep || {};
+    const breakdown = h('div', { class: 'deduction-breakdown' });
+    breakdown.appendChild(h('div', { class: 'deduction-breakdown-head' }, `หมวดรายจ่ายประจำเดือน: -${(ub.total || 0).toLocaleString()} บาท`));
+    const floorLbl = (ub.floorProgressiveUpkeep || 0) > 0
+      ? `ค่าดูแลตึก (รวมชั้น F3+ ${(ub.floorProgressiveUpkeep || 0).toLocaleString()})`
+      : 'ค่าดูแลโครงสร้างตึก';
+    breakdown.append(
+      row(floorLbl, `-${(ub.floorUpkeep || 0).toLocaleString()} บาท`, 'neg'),
+      row('ค่าดูแลห้องพัก', `-${(ub.roomBaseUpkeep ?? ub.roomUpkeep ?? 0).toLocaleString()} บาท`, 'neg')
+    );
+    if ((ub.furnUpkeep || 0) > 0) {
+      breakdown.appendChild(row('ค่าดูแลเฟอร์นิเจอร์', `-${ub.furnUpkeep.toLocaleString()} บาท`, 'neg'));
+    }
+    if ((ub.hiddenRoommateUpkeep || 0) > 0) {
+      breakdown.appendChild(row('ค่าน้ำไฟคนแอบหารห้อง', `-${ub.hiddenRoommateUpkeep.toLocaleString()} บาท`, 'neg'));
+    }
+    breakdown.appendChild(row('ค่าซ่อมบำรุงพื้นฐาน', `-${(ub.repairCost || 0).toLocaleString()} บาท`, 'neg'));
+    if ((ub.seasonSurcharge || 0) > 0) {
+      breakdown.appendChild(row('ค่าไฟหน้าร้อน (+12%)', `-${ub.seasonSurcharge.toLocaleString()} บาท`, 'neg'));
+    }
+    if ((ub.mutatorSurcharge || 0) > 0) {
+      breakdown.appendChild(row('ค่าบำรุงโหมดท้าทาย', `-${ub.mutatorSurcharge.toLocaleString()} บาท`, 'neg'));
+    }
+    if ((pv.staffMonthly || 0) > 0) {
+      breakdown.appendChild(row('ค่าจ้างพนักงาน (4 สัปดาห์)', `-${pv.staffMonthly.toLocaleString()} บาท`, 'neg'));
+    }
+    card.append(
+      breakdown,
       row('คงเหลือสุทธิ (ไม่รวมสินบน)', `${pv.netNormal >= 0 ? '+' : ''}${pv.netNormal.toLocaleString()} บาท`, pv.netNormal >= 0 ? 'pos' : 'neg'),
       row('คงเหลือสุทธิ (รวมสินบน)', `${pv.netWithBribe >= 0 ? '+' : ''}${pv.netWithBribe.toLocaleString()} บาท`, pv.netWithBribe >= 0 ? 'pos' : 'neg')
     );
@@ -2000,20 +2134,28 @@ export function renderSheet(sheetEl, state, uiState) {
             );
             occCard.appendChild(dealBox);
           } else if (revealedPerson && isRuleBreaker) {
+            const petAllowed = revealedPerson.secretTrait === 'secret_pet' && Boolean(state.dormRules?.allowPets);
             const ruleBox = h('div', { class: 'card-item' });
-            ruleBox.appendChild(h('span', { class: 'card-title' }, `จับโป๊ะผิดกฎหอ: ${secretMeta?.name || ''}`));
-            ruleBox.append(
-              h('button', { type: 'button', class: 'btn-sage', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'fine' }, 'ปรับตามสัญญา (+800)'),
-              hasEvidence
-                ? buildButtonWithNoWrap({
-                  type: 'button',
-                  class: 'btn-primary',
-                  'data-act': 'decideShady',
-                  'data-room-id': room.id,
-                  'data-shady-act': 'evict_breach',
-                }, ['เชิญออก (ผิดคำพูด · ', { nowrap: 'เพจแฉ +0%' }, ')'])
-                : h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'evict' }, 'เชิญออก')
-            );
+            if (petAllowed) {
+              ruleBox.append(
+                h('span', { class: 'card-title' }, 'ห้องนี้เลี้ยงสัตว์ (เปิดกฎอนุญาตสัตว์เลี้ยงแล้ว)'),
+                h('p', { class: 'card-desc' }, 'รับค่าเช่าเพิ่ม +250 บาท/เดือน โดยไม่ผิดกฎหอพัก')
+              );
+            } else {
+              ruleBox.appendChild(h('span', { class: 'card-title' }, `จับโป๊ะผิดกฎหอ: ${secretMeta?.name || ''}`));
+              ruleBox.append(
+                h('button', { type: 'button', class: 'btn-sage', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'fine' }, 'ปรับตามสัญญา (+800)'),
+                hasEvidence
+                  ? buildButtonWithNoWrap({
+                    type: 'button',
+                    class: 'btn-primary',
+                    'data-act': 'decideShady',
+                    'data-room-id': room.id,
+                    'data-shady-act': 'evict_breach',
+                  }, ['เชิญออก (ผิดคำพูด · ', { nowrap: 'เพจแฉ +0%' }, ')'])
+                  : h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'evict' }, 'เชิญออก')
+              );
+            }
             occCard.appendChild(ruleBox);
           }
 
@@ -3483,6 +3625,7 @@ export function renderSheet(sheetEl, state, uiState) {
     if (installCard) body.appendChild(installCard);
     body.append(
       hIcon('button', { type: 'button', class: 'btn-primary', 'data-act': 'openNgPlus' }, 'trophy', 'เริ่มเกมใหม่ / โหมดท้าทาย', 16),
+      hIcon('button', { type: 'button', class: 'btn-sage', 'data-act': 'openGuide' }, 'book', 'คู่มือช่วยเล่น', 16),
       h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openWhatsNew' }, 'มีอะไรใหม่'),
       h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'restartTutorial' }, 'ดูบทสอน 6 ขั้นซ้ำ')
     );
@@ -3669,6 +3812,128 @@ export function renderSheet(sheetEl, state, uiState) {
     const closeSupportBtn = h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'closeModal' }, 'ปิด');
     btnRow.append(saveLink, closeSupportBtn);
     body.append(card, btnRow);
+  } else if (activeKind === 'guide') {
+    const activeTab = GUIDE_TABS.some((t) => t.id === modal?.tab) ? modal.tab : 'start';
+    titleEl.textContent = 'คู่มือช่วยเล่น';
+
+    const tabBar = h('div', { class: 'guide-tabs-4', role: 'tablist', 'aria-label': 'หมวดคู่มือช่วยเล่น' });
+    for (const t of GUIDE_TABS) {
+      const isCur = t.id === activeTab;
+      tabBar.appendChild(h('button', {
+        type: 'button',
+        role: 'tab',
+        class: isCur ? 'guide-tab-btn is-active' : 'guide-tab-btn',
+        'data-act': 'switchGuideTab',
+        'data-tab': t.id,
+        'aria-selected': String(isCur),
+      }, t.label));
+    }
+
+    const sections = buildGuideSections(state, data.catalog || {}, {
+      weeksPerYear: WEEKS_PER_YEAR,
+      endingTargetYear: ENDING_TARGET_YEAR,
+      endingTargetWeek: ENDING_TARGET_WEEK,
+      getUnlockStatus,
+      prestigeProps: getPrestigePropsCatalog(),
+    });
+    const curSec = sections[activeTab] || sections.start;
+    const card = h('div', { class: 'card-item guide-section-card' });
+    card.appendChild(h('div', { class: 'card-title' }, curSec.title));
+    const list = h('div', { class: 'guide-section-list' });
+    for (const item of curSec.items || []) {
+      const row = h('div', { class: 'guide-section-item' });
+      row.append(
+        h('div', { class: 'guide-item-head' }, item.heading),
+        h('p', { class: 'card-desc' }, item.body)
+      );
+      list.appendChild(row);
+    }
+    card.appendChild(list);
+
+    const visualBtn = hIcon('button', {
+      type: 'button',
+      class: 'btn-sage guide-visual-btn',
+      'data-act': 'openGuideImages',
+    }, 'book', 'ดูภาพคู่มือ 6 หน้า (แบบการ์ดภาพ)', 16);
+
+    body.append(tabBar, card, visualBtn);
+    if (activeTab === 'drama') {
+      body.appendChild(h('button', {
+        type: 'button',
+        class: 'btn-ghost confirm-btn',
+        'data-act': 'restartGuideCoach',
+      }, 'ดูคำแนะนำก้าวแรกอีกครั้ง'));
+    }
+    if (modal?.returnTo === 'settings') {
+      body.appendChild(h('button', { type: 'button', class: 'btn-ghost confirm-btn', 'data-act': 'openSettings' }, 'กลับหน้าตั้งค่า'));
+    }
+  } else if (activeKind === 'guideImages') {
+    const total = GUIDE_PAGES.length;
+    const pageIdx = Math.max(0, Math.min(total - 1, Math.floor(Number(modal?.page) || 0)));
+    const page = GUIDE_PAGES[pageIdx];
+    const isZoomed = Boolean(modal?.zoomed);
+    titleEl.textContent = `ภาพคู่มือเจ้าหอ (${pageIdx + 1}/${total})`;
+
+    const tabBar = h('div', { class: 'guide-page-bar', role: 'tablist', 'aria-label': 'เลือกหน้าภาพคู่มือ' });
+    GUIDE_PAGES.forEach((p, idx) => {
+      const isCur = idx === pageIdx;
+      tabBar.appendChild(h('button', {
+        type: 'button',
+        role: 'tab',
+        class: isCur ? 'guide-page-pill is-active' : 'guide-page-pill',
+        'data-act': 'guideGoPage',
+        'data-page': String(idx),
+        'aria-selected': String(isCur),
+        'aria-label': `หน้า ${idx + 1}: ${p.title}`,
+      }, String(idx + 1)));
+    });
+
+    const metaRow = h('div', { class: 'guide-meta-row' });
+    metaRow.append(
+      h('span', { class: 'guide-page-title' }, page.title),
+      h('button', {
+        type: 'button',
+        class: isZoomed ? 'btn-sage guide-zoom-btn' : 'btn-ghost guide-zoom-btn',
+        'data-act': 'toggleGuideZoom',
+        'aria-pressed': String(isZoomed),
+      }, isZoomed ? 'ย่อกลับ' : 'ขยายดูชัด')
+    );
+
+    const stage = h('div', {
+      class: isZoomed ? 'guide-stage is-zoomed' : 'guide-stage',
+      'data-guide-swipe': '1',
+    });
+    stage.appendChild(h('img', {
+      class: 'guide-img',
+      src: page.src,
+      alt: page.alt,
+      loading: 'eager',
+      draggable: 'false',
+    }));
+
+    const navRow = h('div', { class: 'guide-nav-row' });
+    navRow.append(
+      h('button', {
+        type: 'button',
+        class: 'btn-ghost guide-nav-btn',
+        'data-act': 'guidePrev',
+        disabled: pageIdx <= 0,
+      }, 'ก่อนหน้า'),
+      h('span', { class: 'guide-nav-counter' }, `${pageIdx + 1} / ${total}`),
+      h('button', {
+        type: 'button',
+        class: pageIdx < total - 1 ? 'btn-primary guide-nav-btn' : 'btn-sage guide-nav-btn',
+        'data-act': pageIdx < total - 1 ? 'guideNext' : 'closeModal',
+      }, pageIdx < total - 1 ? 'ถัดไป' : 'เข้าใจแล้ว')
+    );
+
+    body.append(
+      tabBar,
+      metaRow,
+      stage,
+      navRow,
+      h('button', { type: 'button', class: 'btn-ghost confirm-btn', 'data-act': 'openGuide' }, 'กลับคู่มือช่วยเล่น')
+    );
   } else if (activeKind === 'whatsNew') {
     const wn = data.whatsNew || {};
     titleEl.textContent = wn.title || `อัปเดต v${state.gameVersion}`;

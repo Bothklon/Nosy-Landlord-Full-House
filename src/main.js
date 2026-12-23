@@ -73,6 +73,7 @@ import {
   continueEndlessMode,
   startNewGameWithMutator,
   tickWeek,
+  formatDeductionSummary,
 } from './engine.js';
 import { createTimeController } from './time.js';
 import { createVisualRng } from './rng.js';
@@ -121,9 +122,16 @@ import {
   spawnSceneJuiceFx,
   highlightRoomInWorld,
   renderTutorialCard,
+  renderGuideCoachCard,
   renderTitleScreen,
   renderSheet,
+  GUIDE_PAGES,
 } from './ui.js';
+import {
+  loadGuidePrefs,
+  saveGuidePrefs,
+  isDormEmptyStarter,
+} from './guide.js';
 
 const hudEl = document.getElementById('hud');
 const stageEl = document.getElementById('stage');
@@ -135,6 +143,7 @@ const dockEl = document.getElementById('dock');
 const toastEl = document.getElementById('toast');
 const sheetEl = document.getElementById('sheet');
 const tutorialCardEl = document.getElementById('tutorial-card');
+const guideCoachEl = document.getElementById('guide-coach-card');
 const titleScreenEl = document.getElementById('title-screen');
 const noticeBarEl = document.getElementById('notice-bar');
 const updateBarEl = document.getElementById('update-bar');
@@ -342,6 +351,40 @@ if (typeof window !== 'undefined') {
       renderAll();
       return true;
     },
+    openGuide: (tab = 'start') => {
+      uiState.showTitle = false;
+      uiState.modal = { kind: 'guide', tab: String(tab || 'start'), returnTo: null };
+      renderAll();
+      return true;
+    },
+    openGuideImages: (page = 0) => {
+      const idx = Math.max(0, Math.min(GUIDE_PAGES.length - 1, Math.floor(Number(page) || 0)));
+      uiState.showTitle = false;
+      uiState.modal = { kind: 'guideImages', page: idx, zoomed: false, returnTo: null };
+      renderAll();
+      return true;
+    },
+    openAccount: () => {
+      uiState.showTitle = false;
+      uiState.modal = { kind: 'account' };
+      renderAll();
+      return true;
+    },
+    getPauseSnapshot: () => timeCtrl.getSnapshot(),
+    tickWeeksFast: (n = 1) => {
+      const count = Math.max(0, Math.min(400, Math.floor(Number(n) || 0)));
+      let lastReport = null;
+      for (let i = 0; i < count; i++) {
+        const res = tickWeek(state);
+        state = res.state;
+        lastReport = res.report;
+        if (state.pendingEvent) state.pendingEvent = null;
+        if (state.endingReached) state.endingReached = null;
+      }
+      persistState(state);
+      renderAll();
+      return { week: state.week, cash: state.cash, lastReport };
+    },
     openDecadeHistory: () => {
       uiState.showTitle = false;
       uiState.modal = { kind: 'decadeHistory' };
@@ -397,6 +440,8 @@ const uiState = {
   lifeNotice: null,
   lifeQueue: [],
   tutorialStep: null,
+  guidePrefs: loadGuidePrefs(),
+  guideCoachEnabled: false,
   activeBubble: null,
   nextBubbleCooldownMs: null,
   inAppWarning: false,
@@ -487,6 +532,7 @@ function showToast(text) {
 const dialogObserver = new MutationObserver(() => {
   appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
   if (sheetEl.open) {
+    resetStagePointers();
     if (toastEl.parentElement !== sheetEl) sheetEl.appendChild(toastEl);
     if (updateBarEl && updateBarEl.parentElement !== sheetEl) sheetEl.appendChild(updateBarEl);
   } else {
@@ -495,6 +541,24 @@ const dialogObserver = new MutationObserver(() => {
   }
 });
 dialogObserver.observe(sheetEl, { attributes: true, attributeFilter: ['open'] });
+
+// Prevent Escape / native dialog cancel from desyncing modalOpen / eventPending pause flags
+sheetEl.addEventListener('cancel', (ev) => {
+  if (state?.pendingEvent || state?.endingReached) {
+    ev.preventDefault();
+    return;
+  }
+  if (uiState.modal) {
+    uiState.modal = null;
+    renderAll();
+  } else if (uiState.lifeNotice) {
+    uiState.lifeNotice = uiState.lifeQueue.shift() || null;
+    renderAll();
+  } else if (uiState.monthlyReport) {
+    uiState.monthlyReport = null;
+    renderAll();
+  }
+});
 
 function getTutorialTargetKey() {
   if (!uiState.tutorialStep) return null;
@@ -552,6 +616,7 @@ function renderAll(forceWorld = false) {
   renderStageBubbles(bubblesEl, uiState.showTitle ? null : uiState.activeBubble);
   renderTitleScreen(titleScreenEl, state, uiState);
   renderTutorialCard(tutorialCardEl, uiState);
+  renderGuideCoachCard(guideCoachEl, state, uiState);
   renderSheet(sheetEl, state, uiState);
   appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
   redrawCtrl.redraw(state, {
@@ -564,7 +629,12 @@ function renderAll(forceWorld = false) {
 
 let lastStorageWarnTs = 0;
 function persistState(st) {
-  const ok = saveLocal(st);
+  let ok = false;
+  try {
+    ok = Boolean(saveLocal(st));
+  } catch {
+    ok = false;
+  }
   if (!ok) {
     const now = Date.now();
     if (now - lastStorageWarnTs >= 30000) {
@@ -656,6 +726,74 @@ function handleAction(target) {
   }
   if (act === 'openSettingsFromTitle') {
     uiState.modal = { kind: 'settings', fromTitle: true };
+    renderAll();
+    return;
+  }
+  if (act === 'openGuideFromTitle') {
+    uiState.modal = { kind: 'guide', tab: 'start', returnTo: 'title' };
+    renderAll();
+    return;
+  }
+  if (act === 'openGuide' || act === 'openGuideFromCoach') {
+    const ret = uiState.modal?.kind === 'settings' ? 'settings' : (uiState.modal?.returnTo || null);
+    uiState.modal = { kind: 'guide', tab: 'start', returnTo: ret };
+    renderAll();
+    return;
+  }
+  if (act === 'switchGuideTab' && uiState.modal?.kind === 'guide') {
+    uiState.modal = { ...uiState.modal, tab: target.dataset.tab || 'start' };
+    renderAll();
+    return;
+  }
+  if (act === 'openGuideImages') {
+    const ret = uiState.modal?.returnTo || null;
+    uiState.modal = { kind: 'guideImages', page: 0, zoomed: false, returnTo: ret };
+    renderAll();
+    return;
+  }
+  if (act === 'guideGoPage' && uiState.modal?.kind === 'guideImages') {
+    const idx = Math.max(0, Math.min(GUIDE_PAGES.length - 1, Math.floor(Number(target.dataset.page) || 0)));
+    uiState.modal = { ...uiState.modal, page: idx, zoomed: false };
+    renderAll();
+    return;
+  }
+  if (act === 'guidePrev' && uiState.modal?.kind === 'guideImages') {
+    const idx = Math.max(0, (Math.floor(Number(uiState.modal.page) || 0)) - 1);
+    uiState.modal = { ...uiState.modal, page: idx, zoomed: false };
+    renderAll();
+    return;
+  }
+  if (act === 'guideNext' && uiState.modal?.kind === 'guideImages') {
+    const idx = Math.min(GUIDE_PAGES.length - 1, (Math.floor(Number(uiState.modal.page) || 0)) + 1);
+    uiState.modal = { ...uiState.modal, page: idx, zoomed: false };
+    renderAll();
+    return;
+  }
+  if (act === 'toggleGuideZoom' && uiState.modal?.kind === 'guideImages') {
+    uiState.modal = { ...uiState.modal, zoomed: !uiState.modal.zoomed };
+    renderAll();
+    return;
+  }
+  if (act === 'dismissGuideCoach') {
+    uiState.guidePrefs = { ...uiState.guidePrefs, dismissed: true };
+    uiState.guideCoachEnabled = false;
+    saveGuidePrefs(uiState.guidePrefs);
+    renderAll();
+    return;
+  }
+  if (act === 'finishGuideCoach') {
+    uiState.guidePrefs = { ...uiState.guidePrefs, completedStep4: true };
+    uiState.guideCoachEnabled = false;
+    saveGuidePrefs(uiState.guidePrefs);
+    renderAll();
+    return;
+  }
+  if (act === 'restartGuideCoach') {
+    uiState.guidePrefs = { dismissed: false, completedStep4: false, coachStarted: true };
+    uiState.guideCoachEnabled = true;
+    saveGuidePrefs(uiState.guidePrefs);
+    uiState.modal = null;
+    showToast('เปิดคำแนะนำก้าวแรกอีกครั้งแล้ว');
     renderAll();
     return;
   }
@@ -1367,33 +1505,63 @@ function handleAction(target) {
     return;
   }
   if (act === 'pickBubbleChoice' && state.pendingEvent?.type === 'bubble') {
+    const prevCash = Number(state.cash || 0);
     const res = resolveBubble(state, state.pendingEvent.id, Number(target.dataset.idx));
-    if (res.ok) commit(res.state, 'จัดการเรื่องหน้าห้องเรียบร้อย');
+    if (res.ok) {
+      const diff = Math.round(prevCash - Number(res.state.cash || 0));
+      if (diff > 0) spawnFloatBadge(floatsEl, `-${diff.toLocaleString()} บ.`, 'warn');
+      commit(res.state, diff > 0 ? `จัดการเรื่องหน้าห้อง (-${diff.toLocaleString()} บาท)` : 'จัดการเรื่องหน้าห้องเรียบร้อย');
+    }
     return;
   }
   if (act === 'pickArcChoice' && state.pendingEvent?.type === 'arc') {
+    const prevCash = Number(state.cash || 0);
     const res = resolveArcChoice(state, Number(target.dataset.idx));
-    if (res.ok) commit(res.state);
+    if (res.ok) {
+      const diff = Math.round(prevCash - Number(res.state.cash || 0));
+      if (diff > 0) spawnFloatBadge(floatsEl, `-${diff.toLocaleString()} บ.`, 'warn');
+      commit(res.state, diff > 0 ? `จ่ายค่าจัดการเหตุการณ์ -${diff.toLocaleString()} บาท` : null);
+    }
     return;
   }
   if (act === 'pickRaidChoice' && state.pendingEvent?.type === 'police_raid') {
+    const prevCash = Number(state.cash || 0);
     const res = resolvePoliceRaid(state, Number(target.dataset.idx));
-    if (res.ok) commit(res.state, 'เคลียร์เหตุสายตรวจบุกแล้ว');
+    if (res.ok) {
+      const diff = Math.round(prevCash - Number(res.state.cash || 0));
+      if (diff > 0) spawnFloatBadge(floatsEl, `-${diff.toLocaleString()} บ.`, 'warn');
+      commit(res.state, diff > 0 ? `เคลียร์เหตุสายตรวจบุก (-${diff.toLocaleString()} บาท)` : 'เคลียร์เหตุสายตรวจบุกแล้ว');
+    }
     return;
   }
   if (act === 'pickExposeChoice' && state.pendingEvent?.type === 'page_expose') {
+    const prevCash = Number(state.cash || 0);
     const res = resolvePageExpose(state, Number(target.dataset.idx));
-    if (res.ok) commit(res.state, 'รับมือดราม่าเพจแฉแล้ว');
+    if (res.ok) {
+      const diff = Math.round(prevCash - Number(res.state.cash || 0));
+      if (diff > 0) spawnFloatBadge(floatsEl, `-${diff.toLocaleString()} บ.`, 'warn');
+      commit(res.state, diff > 0 ? `ชดเชยเคลียร์เพจแฉ (-${diff.toLocaleString()} บาท)` : 'รับมือดราม่าเพจแฉแล้ว');
+    }
     return;
   }
   if (act === 'pickDepositChoice' && state.pendingEvent?.type === 'deposit_drama') {
+    const prevCash = Number(state.cash || 0);
     const res = resolveDepositDrama(state, Number(target.dataset.idx));
-    if (res.ok) commit(res.state, 'เคลียร์เรื่องคืนมัดจำเรียบร้อย');
+    if (res.ok) {
+      const diff = Math.round(prevCash - Number(res.state.cash || 0));
+      if (diff > 0) spawnFloatBadge(floatsEl, `-${diff.toLocaleString()} บ.`, 'warn');
+      commit(res.state, diff > 0 ? `ออกค่าซ่อมห้องเอง (-${diff.toLocaleString()} บาท)` : 'เคลียร์เรื่องคืนมัดจำเรียบร้อย');
+    }
     return;
   }
   if (act === 'pickBuildingEventChoice' && state.pendingEvent?.type === 'building_event') {
+    const prevCash = Number(state.cash || 0);
     const res = resolveBuildingEvent(state, Number(target.dataset.idx));
-    if (res.ok) commit(res.state, 'จัดการเหตุการณ์ทั้งตึกเรียบร้อย');
+    if (res.ok) {
+      const diff = Math.round(prevCash - Number(res.state.cash || 0));
+      if (diff > 0) spawnFloatBadge(floatsEl, `-${diff.toLocaleString()} บ.`, 'warn');
+      commit(res.state, diff > 0 ? `จ่ายค่าจัดการเหตุการณ์ทั้งตึก (-${diff.toLocaleString()} บาท)` : 'จัดการเหตุการณ์ทั้งตึกเรียบร้อย');
+    }
     return;
   }
   if (act === 'ackAnnualAward' && state.pendingEvent?.type === 'annual_award') {
@@ -1588,6 +1756,22 @@ stageEl.addEventListener('pointermove', (e) => {
   }
 });
 
+function resetStagePointers() {
+  if (activePointers.size > 0) {
+    for (const pid of Array.from(activePointers.keys())) {
+      try {
+        if (stageEl.hasPointerCapture?.(pid)) stageEl.releasePointerCapture(pid);
+      } catch {}
+    }
+    activePointers.clear();
+  }
+  lastPinchDist = 0;
+  lastPinchMid = null;
+  isDraggingStage = false;
+  timeCtrl.setPauseFlag('pointerHeld', false);
+  stageEl.classList.remove('moving');
+}
+
 function endPointer(e) {
   try {
     if (stageEl.hasPointerCapture?.(e.pointerId)) stageEl.releasePointerCapture(e.pointerId);
@@ -1606,8 +1790,11 @@ function endPointer(e) {
 }
 stageEl.addEventListener('pointerup', endPointer);
 stageEl.addEventListener('pointercancel', endPointer);
+stageEl.addEventListener('lostpointercapture', endPointer);
+window.addEventListener('blur', resetStagePointers);
 
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetStagePointers();
   syncPauseFlags();
   applyAnimPrefsToDom(stageEl, { enabled: uiState.sceneAnimEnabled }, {
     hidden: document.hidden,
@@ -1624,6 +1811,7 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 window.addEventListener('pagehide', () => {
+  resetStagePointers();
   audioBgm.setHidden(true);
   audioSfx.suspend();
 });
@@ -1634,18 +1822,22 @@ window.addEventListener('pageshow', () => {
 });
 new ResizeObserver(() => fitCamera()).observe(stageEl);
 
-// Main rAF loop
+// Main rAF loop (hardened against dt spikes, stuck pointerHeld & uncaught exceptions at 8x)
 const BUBBLE_TTL_MS = 8000;
+const MAX_LIFE_QUEUE = 8;
 let lastTs = performance.now();
 let lastLoopTod = '';
+let lastLoopErrTs = 0;
 function loop(ts) {
-  const dt = ts - lastTs;
-  lastTs = ts;
-  const safeDt = Math.max(0, Math.min(dt, 250));
+  const nowTs = Number.isFinite(ts) ? ts : performance.now();
+  const rawDt = Number.isFinite(lastTs) ? (nowTs - lastTs) : 16;
+  lastTs = nowTs;
+  const safeDt = Math.max(0, Math.min(rawDt, 250));
 
-  if (state) {
-    syncPauseFlags();
-    const ticks = timeCtrl.advance(dt);
+  try {
+    if (state) {
+      syncPauseFlags();
+      const ticks = timeCtrl.advance(safeDt);
     const snap = timeCtrl.getSnapshot();
     const running = timeCtrl.isRunning();
     updateTimeBarOnly(snap);
@@ -1669,12 +1861,12 @@ function loop(ts) {
         },
       });
     }
-    actorMotion.step(dt, state, {
+    actorMotion.step(safeDt, state, {
       running: running && uiState.sceneAnimEnabled !== false,
       speed: snap.speed,
       timeOfDay: snap.timeOfDay,
     });
-    banterCtrl.step(dt, state, {
+    banterCtrl.step(safeDt, state, {
       running,
       speed: snap.speed,
       timeOfDay: snap.timeOfDay,
@@ -1735,6 +1927,9 @@ function loop(ts) {
       }
       if (Array.isArray(res.report.lifeNotices) && res.report.lifeNotices.length > 0) {
         uiState.lifeQueue.push(...res.report.lifeNotices);
+        if (uiState.lifeQueue.length > MAX_LIFE_QUEUE) {
+          uiState.lifeQueue.splice(0, uiState.lifeQueue.length - MAX_LIFE_QUEUE);
+        }
         if (!uiState.lifeNotice) uiState.lifeNotice = uiState.lifeQueue.shift();
       }
       let playedCoin = false;
@@ -1742,6 +1937,11 @@ function loop(ts) {
         uiState.monthlyReport = res.report.monthlyReport;
         audioSfx.play('coin', { speed: snap.speed });
         playedCoin = true;
+      }
+      const dedSummary = formatDeductionSummary(res.report.deductions);
+      if (dedSummary) {
+        showToast(dedSummary.toastText);
+        spawnFloatBadge(floatsEl, dedSummary.floatText, 'warn');
       }
       const outEntries = Object.entries(res.report.roomOutputs || {});
       if (outEntries.length > 0) {
@@ -1764,8 +1964,17 @@ function loop(ts) {
       }
       renderAll();
     }
+    }
+  } catch (err) {
+    const errNow = Date.now();
+    if (errNow - lastLoopErrTs >= 10000) {
+      lastLoopErrTs = errNow;
+      try { showToast('ระบบรีเฟรชจังหวะเวลาชั่วคราว เล่นต่อได้ตามปกติ'); } catch {}
+    }
+    resetStagePointers();
+  } finally {
+    requestAnimationFrame(loop);
   }
-  requestAnimationFrame(loop);
 }
 
 // Boot
@@ -1793,10 +2002,17 @@ async function boot() {
     uiState.hasSavedGame = false;
   }
 
-  let seenTutorial = false;
-  try { seenTutorial = localStorage.getItem(TUTORIAL_KEY) === '1'; } catch {}
-  if (!seenTutorial && Object.keys(state.rooms).length === 0) {
-    uiState.tutorialStep = 'build_stairs';
+  uiState.guidePrefs = loadGuidePrefs();
+  if (!uiState.guidePrefs.dismissed && !uiState.guidePrefs.completedStep4) {
+    if (isDormEmptyStarter(state)) {
+      uiState.guideCoachEnabled = true;
+      if (!uiState.guidePrefs.coachStarted) {
+        uiState.guidePrefs = { ...uiState.guidePrefs, coachStarted: true };
+        saveGuidePrefs(uiState.guidePrefs);
+      }
+    } else if (uiState.guidePrefs.coachStarted) {
+      uiState.guideCoachEnabled = true;
+    }
   }
 
   const meta = loadMeta();
@@ -1819,6 +2035,50 @@ async function boot() {
   fitCamera();
   requestAnimationFrame(loop);
 }
+
+// Guide carousel horizontal swipe & keyboard navigation (no RNG/state mutation)
+let guideSwipeStart = null;
+sheetEl.addEventListener('pointerdown', (ev) => {
+  if (uiState.modal?.kind !== 'guideImages' || uiState.modal.zoomed) return;
+  if (!ev.target?.closest?.('[data-guide-swipe]')) return;
+  guideSwipeStart = { x: ev.clientX, y: ev.clientY };
+});
+sheetEl.addEventListener('pointerup', (ev) => {
+  if (!guideSwipeStart) return;
+  const start = guideSwipeStart;
+  guideSwipeStart = null;
+  if (uiState.modal?.kind !== 'guideImages' || uiState.modal.zoomed) return;
+  const dx = ev.clientX - start.x;
+  const dy = ev.clientY - start.y;
+  if (Math.abs(dx) < 44 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+  const cur = Math.floor(Number(uiState.modal.page) || 0);
+  const next = dx < 0 ? Math.min(GUIDE_PAGES.length - 1, cur + 1) : Math.max(0, cur - 1);
+  if (next !== cur) {
+    uiState.modal = { ...uiState.modal, page: next, zoomed: false };
+    renderAll();
+  }
+});
+sheetEl.addEventListener('pointercancel', () => {
+  guideSwipeStart = null;
+});
+window.addEventListener('keydown', (ev) => {
+  if (uiState.modal?.kind !== 'guideImages') return;
+  if (ev.key === 'ArrowRight') {
+    const cur = Math.floor(Number(uiState.modal.page) || 0);
+    if (cur < GUIDE_PAGES.length - 1) {
+      ev.preventDefault();
+      uiState.modal = { ...uiState.modal, page: cur + 1, zoomed: false };
+      renderAll();
+    }
+  } else if (ev.key === 'ArrowLeft') {
+    const cur = Math.floor(Number(uiState.modal.page) || 0);
+    if (cur > 0) {
+      ev.preventDefault();
+      uiState.modal = { ...uiState.modal, page: cur - 1, zoomed: false };
+      renderAll();
+    }
+  }
+});
 
 boot().catch((err) => {
   showToast(`โหลดข้อมูลเกมไม่สำเร็จ: ${err.message}`);
