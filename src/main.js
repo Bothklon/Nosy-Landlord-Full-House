@@ -1974,7 +1974,11 @@ function handleAction(target) {
   }
   if (act === 'decideShady') {
     const res = decideShadyResident(state, target.dataset.roomId, target.dataset.shadyAct);
-    if (!res.ok) return showToast('ยังดำเนินการไม่ได้ในตอนนี้');
+    if (!res.ok) {
+      if (res.error === 'ALREADY_FINED') return showToast('ห้องนี้ถูกปรับตามสัญญาไปแล้ว');
+      if (res.error === 'DEAL_ALREADY_ACTIVE') return showToast('ห้องนี้กำลังเปิดรับสินบนอยู่แล้ว');
+      return showToast('ยังดำเนินการไม่ได้ในตอนนี้');
+    }
     if (['evict', 'report', 'evict_breach'].includes(target.dataset.shadyAct)) uiState.modal = null;
     commit(res.state, 'ดำเนินการเรียบร้อย');
     return;

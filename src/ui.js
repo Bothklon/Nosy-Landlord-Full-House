@@ -2332,8 +2332,16 @@ export function renderSheet(sheetEl, state, uiState) {
               }, ['แจ้งสายตรวจ (+1,000 · ', { nowrap: 'เพ่งเล็ง -14%' }, ')'])
             );
             if (hasEvidence) {
+              const alreadyFined = Boolean(hh.shadyFined);
               shadyBox.append(
-                h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'decideShady', 'data-room-id': room.id, 'data-shady-act': 'fine' }, 'ปรับตามสัญญา (+800)'),
+                h('button', {
+                  type: 'button',
+                  class: 'btn-ghost',
+                  'data-act': 'decideShady',
+                  'data-room-id': room.id,
+                  'data-shady-act': 'fine',
+                  disabled: alreadyFined,
+                }, alreadyFined ? 'ปรับตามสัญญาแล้ว' : 'ปรับตามสัญญา (+800)'),
                 buildButtonWithNoWrap({
                   type: 'button',
                   class: 'btn-ghost',

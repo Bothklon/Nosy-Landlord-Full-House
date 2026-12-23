@@ -418,6 +418,7 @@ export function normalizeState(raw) {
         rentArrears: Math.max(0, Math.floor(safeNum(h.rentArrears, 0))),
         shadyDealActive: Boolean(h.shadyDealActive),
         shadyDecision: typeof h.shadyDecision === 'string' ? h.shadyDecision : null,
+        shadyFined: Boolean(h.shadyFined),
         shadyDealCooldownUntil: Math.max(0, Math.floor(safeNum(h.shadyDealCooldownUntil, 0))),
         moveLockUntil: Math.max(0, Math.floor(safeNum(h.moveLockUntil, 0))),
         pendingRentDefer: h.pendingRentDefer && typeof h.pendingRentDefer === 'object'

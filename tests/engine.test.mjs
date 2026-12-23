@@ -242,6 +242,9 @@ import {
 import {
   MAX_CANVAS_SIDE,
   MAX_CANVAS_AREA,
+  IOS_MAX_CANVAS_SIDE,
+  IOS_MAX_CANVAS_AREA,
+  isIOSDevice,
   clampBakeScale,
   createLayerBaker,
 } from '../src/core/layer-baker.js';
@@ -279,7 +282,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.23');
+  assert.equal(GAME_VERSION, '0.3.24');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4599,7 +4602,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.23');
+  assert.equal(GAME_VERSION, '0.3.24');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5174,7 +5177,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.23';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.24';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5835,9 +5838,9 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
   assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
-  // sw.js checks: v0.3.23 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.23'"), 'sw.js must use nlfh-v0.3.23');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.24'"), 'sw.js must use nlfh-v0.3.24');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6449,7 +6452,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.23';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.24';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -6684,4 +6687,81 @@ test('v0.3.23: secret_pet applicants answer honestly with zero shady tells when 
   assert.equal(qBan.entry.isLie, true);
   assert.equal(qBan.entry.tell, 'sweat');
   assert.ok(qBan.entry.text.includes('ไม่ได้เลี้ยงสัตว์'));
+});
+
+test('v0.3.24: decideShadyResident limits contract fine to once per shady household & blocks duplicate extort (0 RNG mutation, legacy-save safe)', () => {
+  let s = createInitialState(32401);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const appId = s.applicants[0].id;
+  s.applicants[0].secretTrait = 'secret_gamble';
+  // Give binding evidence via interviewNotes so contract fine is eligible
+  s.applicants[0].interviewNotes = ['คำให้การ: ยืนยันว่าไม่ได้ทำธุรกิจในห้อง'];
+  const acc = acceptApplicant(s, appId, r1.roomId);
+  assert.equal(acc.ok, true);
+  s = acc.state;
+
+  const hhId = s.rooms[r1.roomId].householdId;
+  const headId = s.households[hhId].memberIds[0];
+  s.persons[headId].hiddenRevealed = true;
+  assert.equal(s.households[hhId].shadyFined, false);
+
+  // First fine succeeds (+800, mood -10, shadyFined = true, 0 RNG mutation)
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+  const cashBefore = s.cash;
+  const moodBefore = s.persons[headId].mood;
+  const fine1 = decideShadyResident(s, r1.roomId, 'fine');
+  assert.equal(fine1.ok, true);
+  assert.equal(fine1.state.cash, cashBefore + 800);
+  assert.equal(fine1.state.persons[headId].mood, Math.max(0, moodBefore - 10));
+  assert.equal(fine1.state.households[hhId].shadyFined, true);
+  assert.equal(fine1.state.rngState, rngBefore);
+  assert.equal(fine1.state.hrRngState, hrBefore);
+
+  // Second fine on same shady household must be blocked (no infinite money exploit)
+  const fine2 = decideShadyResident(fine1.state, r1.roomId, 'fine');
+  assert.equal(fine2.ok, false);
+  assert.equal(fine2.error, 'ALREADY_FINED');
+  assert.equal(fine2.state.cash, cashBefore + 800);
+
+  // Save/load preserves shadyFined, and legacy save without shadyFined normalizes to false
+  const roundtrip = normalizeState(fine1.state);
+  assert.equal(roundtrip.households[hhId].shadyFined, true);
+  const legacyRaw = structuredClone(fine1.state);
+  delete legacyRaw.households[hhId].shadyFined;
+  const legacyNorm = normalizeState(legacyRaw);
+  assert.equal(legacyNorm.households[hhId].shadyFined, false);
+
+  // Duplicate extort while shadyDealActive is true must be rejected
+  const ext1 = decideShadyResident(fine1.state, r1.roomId, 'extort');
+  assert.equal(ext1.ok, true);
+  assert.equal(ext1.state.households[hhId].shadyDealActive, true);
+  const cashAfterExt1 = ext1.state.cash;
+  const ext2 = decideShadyResident(ext1.state, r1.roomId, 'extort');
+  assert.equal(ext2.ok, false);
+  assert.equal(ext2.error, 'DEAL_ALREADY_ACTIVE');
+  assert.equal(ext2.state.cash, cashAfterExt1);
+});
+
+test('v0.3.24: layer-baker enforces stricter iOS canvas safety clamp for giant 15x15 dorms & detects iOS/iPadOS', () => {
+  assert.equal(isIOSDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' }), true);
+  assert.equal(isIOSDevice({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', maxTouchPoints: 5 }), true);
+  assert.equal(isIOSDevice({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 0 }), false);
+
+  // Small building on iOS still stays crisp @2x
+  assert.equal(clampBakeScale(900, 420, 2, { isIOS: true }), 2);
+
+  // Giant 15x15 building (~2400x2400) on iOS clamps strictly within 2048 side & 3.5M area
+  const dprIOS = clampBakeScale(2400, 2400, 2, { isIOS: true });
+  assert.ok(2400 * dprIOS <= IOS_MAX_CANVAS_SIDE + 0.5, 'iOS side must stay <= 2048px');
+  assert.ok((2400 * dprIOS) * (2400 * dprIOS) <= IOS_MAX_CANVAS_AREA + 200, 'iOS area must stay <= 3,500,000 px');
+
+  // Desktop clamp remains <= 3200 side & <= 8M area
+  const dprDesk = clampBakeScale(2400, 2400, 2, { isIOS: false });
+  assert.ok(dprDesk > dprIOS, 'iOS clamp should be stricter than desktop on giant dorms');
+  assert.ok(2400 * dprDesk <= MAX_CANVAS_SIDE + 0.5);
+  assert.ok((2400 * dprDesk) * (2400 * dprDesk) <= MAX_CANVAS_AREA + 200);
 });

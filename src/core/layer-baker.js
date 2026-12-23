@@ -14,18 +14,41 @@ import { SVG_NS } from './shadowbox-kit.js';
 
 export const MAX_CANVAS_SIDE = 3200;
 export const MAX_CANVAS_AREA = 8_000_000;
+export const IOS_MAX_CANVAS_SIDE = 2048;
+export const IOS_MAX_CANVAS_AREA = 3_500_000;
+export const IOS_MAX_CACHE_ENTRIES = 1;
 const MAX_CACHE_ENTRIES = 3;
+
+export function isIOSDevice(nav = (typeof navigator !== 'undefined' ? navigator : null)) {
+  if (!nav) return false;
+  const ua = String(nav.userAgent || '');
+  if (/iPad|iPhone|iPod/i.test(ua)) return true;
+  if (/Macintosh/i.test(ua) && Number(nav.maxTouchPoints || 0) > 1) return true;
+  return false;
+}
+
+function releaseCanvas(canvas) {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {}
+}
 
 /**
  * iOS Canvas Safety Clamp:
- * Guarantees baked canvas never exceeds 3200px on any side or 8,000,000 total pixels.
+ * Guarantees baked canvas never exceeds side/area memory limits
+ * (Desktop: <=3200px side, <=8M area; iOS/iPadOS: <=2048px side, <=3.5M area).
  */
-export function clampBakeScale(w, h, targetDpr = 2) {
+export function clampBakeScale(w, h, targetDpr = 2, opts = null) {
   const safeW = Math.max(1, Number(w) || 1);
   const safeH = Math.max(1, Number(h) || 1);
   const desired = Math.max(0.25, Math.min(2, Number(targetDpr) || 2));
-  const bySide = MAX_CANVAS_SIDE / Math.max(safeW, safeH);
-  const byArea = Math.sqrt(MAX_CANVAS_AREA / (safeW * safeH));
+  const ios = opts && typeof opts.isIOS === 'boolean' ? opts.isIOS : isIOSDevice();
+  const maxSide = Number(opts?.maxSide) || (ios ? IOS_MAX_CANVAS_SIDE : MAX_CANVAS_SIDE);
+  const maxArea = Number(opts?.maxArea) || (ios ? IOS_MAX_CANVAS_AREA : MAX_CANVAS_AREA);
+  const bySide = maxSide / Math.max(safeW, safeH);
+  const byArea = Math.sqrt(maxArea / (safeW * safeH));
   const clamped = Math.min(desired, bySide, byArea);
   return Math.max(0.1, Number(clamped.toFixed(4)));
 }
@@ -36,12 +59,15 @@ function canBakeInEnv() {
   if (typeof Blob === 'undefined' || typeof Image === 'undefined') return false;
   if (typeof XMLSerializer === 'undefined') return false;
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return false;
+  let c = null;
   try {
-    const c = document.createElement('canvas');
+    c = document.createElement('canvas');
     if (!c || typeof c.getContext !== 'function') return false;
     return Boolean(c.getContext('2d'));
   } catch {
     return false;
+  } finally {
+    releaseCanvas(c);
   }
 }
 
@@ -67,12 +93,14 @@ function rasterizeLayerToBlobUrl(groupNode, defsNode, bakeBox, dpr) {
 
       const img = new Image();
       img.onload = () => {
+        let canvas = null;
         try {
-          const canvas = document.createElement('canvas');
+          canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(bakeBox.w * dpr));
           canvas.height = Math.max(1, Math.round(bakeBox.h * dpr));
           const ctx = canvas.getContext('2d');
           if (!ctx) {
+            releaseCanvas(canvas);
             URL.revokeObjectURL(svgUrl);
             reject(new Error('2d context unavailable'));
             return;
@@ -80,37 +108,74 @@ function rasterizeLayerToBlobUrl(groupNode, defsNode, bakeBox, dpr) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.scale(dpr, dpr);
           ctx.drawImage(img, 0, 0, bakeBox.w, bakeBox.h);
+          img.onload = null;
+          img.onerror = null;
+          img.src = '';
           URL.revokeObjectURL(svgUrl);
 
           const finishWithUrl = (finalUrl, isObjectUrl) => {
+            if (!finalUrl || finalUrl === 'data:,') {
+              if (isObjectUrl && finalUrl) {
+                try { URL.revokeObjectURL(finalUrl); } catch {}
+              }
+              reject(new Error('Empty rasterized plate'));
+              return;
+            }
             const preload = new Image();
+            const fail = () => {
+              if (isObjectUrl) {
+                try { URL.revokeObjectURL(finalUrl); } catch {}
+              }
+              reject(new Error('Baked plate decode failed'));
+            };
+            const done = () => {
+              if (preload.naturalWidth === 0 && preload.naturalHeight === 0) {
+                fail();
+                return;
+              }
+              resolve({ url: finalUrl, isObjectUrl });
+            };
             preload.src = finalUrl;
-            const done = () => resolve({ url: finalUrl, isObjectUrl });
             if (typeof preload.decode === 'function') {
-              preload.decode().then(done).catch(done);
+              preload.decode().then(done).catch(fail);
             } else {
               preload.onload = done;
-              preload.onerror = done;
+              preload.onerror = fail;
             }
+          };
+
+          const fallbackToDataUrl = () => {
+            let dataUrl = '';
+            try {
+              dataUrl = canvas.toDataURL('image/png');
+            } catch {
+              dataUrl = '';
+            }
+            releaseCanvas(canvas);
+            finishWithUrl(dataUrl, false);
           };
 
           if (typeof canvas.toBlob === 'function') {
             canvas.toBlob((pngBlob) => {
               if (!pngBlob) {
-                finishWithUrl(canvas.toDataURL('image/png'), false);
+                fallbackToDataUrl();
                 return;
               }
+              releaseCanvas(canvas);
               finishWithUrl(URL.createObjectURL(pngBlob), true);
             }, 'image/png');
           } else {
-            finishWithUrl(canvas.toDataURL('image/png'), false);
+            fallbackToDataUrl();
           }
         } catch (err) {
+          releaseCanvas(canvas);
           URL.revokeObjectURL(svgUrl);
           reject(err);
         }
       };
       img.onerror = () => {
+        img.onload = null;
+        img.onerror = null;
         URL.revokeObjectURL(svgUrl);
         reject(new Error('SVG rasterize load error'));
       };
@@ -144,6 +209,8 @@ function revokeEntry(entry) {
 
 export function createLayerBaker(svgRoot, opts = {}) {
   const targetDpr = opts.targetDpr || 2;
+  const ios = typeof opts.isIOS === 'boolean' ? opts.isIOS : isIOSDevice();
+  const maxCacheEntries = Math.max(1, Number(opts.maxCacheEntries) || (ios ? IOS_MAX_CACHE_ENTRIES : MAX_CACHE_ENTRIES));
   const cache = new Map(); // key: `${structureKey}|${timeOfDay}` -> { l2l3Url, l2l3IsObj, l5Url, l5IsObj, dpr, bakeBox }
   let currentStructureKey = '';
   let generation = 0;
@@ -310,14 +377,26 @@ export function createLayerBaker(svgRoot, opts = {}) {
       || svgRoot?.querySelector?.('defs')
       || null;
 
-    const dpr = clampBakeScale(bakeBox.w, bakeBox.h, targetDpr);
+    const dpr = clampBakeScale(bakeBox.w, bakeBox.h, targetDpr, { isIOS: ios });
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     try {
-      const [resBack, resFront] = await Promise.all([
-        rasterizeLayerToBlobUrl(sourceL2L3, defsNode, bakeBox, dpr),
-        rasterizeLayerToBlobUrl(sourceL5, defsNode, bakeBox, dpr),
-      ]);
+      let resBack;
+      let resFront;
+      if (ios) {
+        // Sequential rasterization on iOS halves peak GPU/canvas allocation
+        resBack = await rasterizeLayerToBlobUrl(sourceL2L3, defsNode, bakeBox, dpr);
+        if (myGen !== generation) {
+          revokeEntry({ l2l3Url: resBack.url, l2l3IsObj: resBack.isObjectUrl });
+          return getStats();
+        }
+        resFront = await rasterizeLayerToBlobUrl(sourceL5, defsNode, bakeBox, dpr);
+      } else {
+        [resBack, resFront] = await Promise.all([
+          rasterizeLayerToBlobUrl(sourceL2L3, defsNode, bakeBox, dpr),
+          rasterizeLayerToBlobUrl(sourceL5, defsNode, bakeBox, dpr),
+        ]);
+      }
 
       // Discard stale bake if a newer structure/TOD bake superseded it
       if (myGen !== generation) {
@@ -341,8 +420,8 @@ export function createLayerBaker(svgRoot, opts = {}) {
         bakeBox: { ...bakeBox },
       };
 
-      // Enforce 3-entry LRU limit
-      while (cache.size >= MAX_CACHE_ENTRIES) {
+      // Enforce LRU limit (1 slot on iOS, 3 slots on desktop)
+      while (cache.size >= maxCacheEntries) {
         const oldestKey = cache.keys().next().value;
         const oldest = cache.get(oldestKey);
         cache.delete(oldestKey);
@@ -354,7 +433,7 @@ export function createLayerBaker(svgRoot, opts = {}) {
       stats.lastBakeMs = Number((t1 - t0).toFixed(1));
       stats.cacheSize = cache.size;
     } catch {
-      // Graceful fallback: keep live SVG visible
+      // Graceful fallback: keep live SVG visible (never black screen)
       restoreVectors(worldEl);
     }
 

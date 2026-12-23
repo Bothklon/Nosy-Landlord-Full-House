@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.23';
+export const GAME_VERSION = '0.3.24';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -2285,6 +2285,7 @@ export function decideShadyResident(state, roomId, action) {
 
   if (action === 'extort') {
     if (!isShady) return { ok: false, error: 'NOT_SHADY_RESIDENT', state };
+    if (hh.shadyDealActive) return { ok: false, error: 'DEAL_ALREADY_ACTIVE', state };
     if (safeNum(hh.shadyDealCooldownUntil, 0) > next.week) {
       return { ok: false, error: 'DEAL_LOCKED', state };
     }
@@ -2308,6 +2309,9 @@ export function decideShadyResident(state, roomId, action) {
     if (!hasEvidence && !isRuleBreakerSecret(revealedSecret.secretTrait)) {
       return { ok: false, error: 'NO_CONTRACT_FINE_BASIS', state };
     }
+    if (hh.shadyFined) {
+      return { ok: false, error: 'ALREADY_FINED', state };
+    }
     next.cash = Math.round(next.cash + 800);
     next.monthlyFineIncome = Math.round(safeNum(next.monthlyFineIncome, 0) + 800);
     next.stats.totalFinesCollected = safeNum(next.stats.totalFinesCollected, 0) + 800;
@@ -2315,11 +2319,14 @@ export function decideShadyResident(state, roomId, action) {
       const p = next.persons[pid];
       if (p && p.status === 'active') p.mood = clamp(p.mood - 10, 0, 100);
     }
-    // Clear rule-breaker secret once fined if it's not a pet under allowPets
+    // Clear rule-breaker secret once fined if it's not a pet under allowPets;
+    // for shady secrets, mark fined once so contract fine cannot be farmed infinitely.
     if (isRuleBreakerSecret(revealedSecret.secretTrait)) {
       revealedSecret.secretTrait = null;
       revealedSecret.hiddenRevealed = false;
       room.lastClueWeek = 0;
+    } else if (isShady) {
+      hh.shadyFined = true;
     }
     const msg = `ปรับตามสัญญาห้องชั้น ${room.floor} (+800 บาท)`;
     pushLog(next, msg, 'event');
@@ -2972,6 +2979,7 @@ export function acceptApplicant(state, applicantId, roomId) {
     rentArrears: 0,
     shadyDealActive: false,
     shadyDecision: null,
+    shadyFined: false,
     shadyDealCooldownUntil: 0,
     moveLockUntil: 0,
     pendingRentDefer: null,
@@ -3289,6 +3297,7 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
       rentArrears: 0,
       shadyDealActive: false,
       shadyDecision: null,
+      shadyFined: false,
       shadyDealCooldownUntil: 0,
       moveLockUntil: 0,
       pendingRentDefer: null,
@@ -3518,6 +3527,7 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
           rentArrears: 0,
           shadyDealActive: false,
           shadyDecision: null,
+          shadyFined: false,
           shadyDealCooldownUntil: 0,
           moveLockUntil: 0,
           pendingRentDefer: null,
