@@ -17,6 +17,9 @@ import {
   getSideExpandCost,
   getStairCost,
   getRoomRent,
+  getRoomDemolishRefund,
+  canDemolishRoom,
+  getUpgradeRoomPlan,
   getChoiceAvailability,
   computeMonthlyPreview,
   getSecretTraitMeta,
@@ -2189,11 +2192,20 @@ export function renderSheet(sheetEl, state, uiState) {
           );
           body.appendChild(occCard);
         } else {
+          const demCheck = canDemolishRoom(state, room.id);
+          const refundVal = getRoomDemolishRefund(state, room.id);
           const vacCard = h('div', { class: 'card-item' });
           vacCard.append(
             h('span', { class: 'card-title' }, 'ห้องว่างพร้อมรับผู้เช่า'),
             h('p', { class: 'card-desc' }, `มีใบสมัครรอคัดเลือก ${state.applicants.length} คน`),
-            h('button', { type: 'button', class: 'btn-primary', 'data-act': 'openApplicants', 'data-room-id': room.id }, 'เลือกผู้เช่าเข้าห้องนี้')
+            h('button', { type: 'button', class: 'btn-primary', 'data-act': 'openApplicants', 'data-room-id': room.id }, 'เลือกผู้เช่าเข้าห้องนี้'),
+            h('button', {
+              type: 'button',
+              class: 'btn-ghost room-demolish-btn',
+              'data-act': 'openDemolishRoomConfirm',
+              'data-room-id': room.id,
+              disabled: !demCheck.ok,
+            }, demCheck.ok ? `รื้อห้อง (คืน +${refundVal.toLocaleString()} บาท)` : (demCheck.reason || 'ยังไม่สามารถรื้อได้'))
           );
           body.appendChild(vacCard);
         }
@@ -2220,10 +2232,14 @@ export function renderSheet(sheetEl, state, uiState) {
         );
         body.appendChild(legacyCard);
 
-        // Upgrade Lv.1 -> Lv.2 -> Lv.3 (supports expanding right or left + progressive unlock)
+        // Upgrade Lv.1 -> Lv.2 -> Lv.3 (supports expanding right or left + progressive unlock + empty neighbor shortcut)
         const nextTier = data.catalog.ROOM_TIERS[String(room.level + 1)];
         if (nextTier) {
           const ul = getUnlockStatus(state, `room_lv${nextTier.level}`);
+          const upPlan = ul.unlocked ? getUpgradeRoomPlan(state, room.id) : null;
+          const blockedByEmpty = Boolean(ul.unlocked && upPlan && !upPlan.ok && upPlan.blockingEmptyRoom);
+          const blockedOther = Boolean(ul.unlocked && upPlan && !upPlan.ok && !upPlan.blockingEmptyRoom);
+          const canExpandNow = Boolean(ul.unlocked && upPlan && upPlan.ok);
           const upCard = h('div', { class: ul.unlocked ? 'card-item' : 'card-item card-locked' });
           const top = h('div', { class: 'card-top' });
           top.append(
@@ -2238,20 +2254,57 @@ export function renderSheet(sheetEl, state, uiState) {
           );
           if (!ul.unlocked) {
             upCard.appendChild(hIcon('p', { class: 'lock-banner' }, 'lock', ul.reason, 14));
+          } else if (blockedByEmpty) {
+            const blk = upPlan.blockingEmptyRoom;
+            const sideText = blk.direction === 'left' ? 'ซ้าย' : 'ขวา';
+            upCard.appendChild(h('p', { class: 'card-desc room-expand-hint' }, `ช่องด้าน${sideText} (ช่อง ${blk.slot + 1}) เป็นห้อง Lv.${blk.level} ที่ว่างอยู่ รื้อออกก่อนแล้วค่อยขยายได้`));
+            upCard.appendChild(h('button', {
+              type: 'button',
+              class: 'btn-ghost room-demolish-btn',
+              'data-act': 'openDemolishRoomConfirm',
+              'data-room-id': blk.id,
+              'data-return-room-id': room.id,
+            }, `รื้อห้องข้าง ๆ (Lv.${blk.level} · คืน +${blk.refund.toLocaleString()} บาท)`));
+          } else if (blockedOther) {
+            upCard.appendChild(h('p', { class: 'card-desc cost-hint' }, 'ช่องข้าง ๆ มีห้องที่มีผู้เช่าอยู่หรือสุดขอบตึก ต้องรอห้องข้าง ๆ ว่างหรือขยายตึกด้านข้างก่อน'));
           }
           upCard.appendChild(h('button', {
             type: 'button',
-            class: ul.unlocked ? 'btn-sage' : 'btn-ghost',
+            class: canExpandNow ? 'btn-sage' : 'btn-ghost',
             'data-act': 'confirmUpgradeRoom',
             'data-room-id': room.id,
-            disabled: !ul.unlocked,
-          }, ul.unlocked ? 'ขยายห้อง' : 'ยังไม่ปลดล็อก'));
+            disabled: !canExpandNow,
+          }, !ul.unlocked ? 'ยังไม่ปลดล็อก' : (canExpandNow ? 'ขยายห้อง' : 'ช่องข้าง ๆ ไม่ว่าง')));
           body.appendChild(upCard);
         } else {
           const maxCard = h('div', { class: 'card-item' });
           maxCard.appendChild(hIcon('p', { class: 'card-desc note-line' }, 'star', 'ห้องนี้ขยายถึงขนาดสูงสุด (Lv.3) แล้ว', 14));
           body.appendChild(maxCard);
         }
+
+        // Demolish Empty Room Card (returns 1/2/3 slots + 50% refund; disabled when occupied)
+        const demCheck = canDemolishRoom(state, room.id);
+        const demRefund = getRoomDemolishRefund(state, room.id);
+        const demCard = h('div', { class: 'card-item' });
+        const demTop = h('div', { class: 'card-top' });
+        demTop.append(
+          h('span', { class: 'card-title' }, 'รื้อห้องเพื่อคืนพื้นที่ว่าง'),
+          h('span', { class: 'tag' }, demCheck.ok ? `คืน +${demRefund.toLocaleString()} บาท` : 'ต้องเป็นห้องว่าง')
+        );
+        demCard.append(
+          demTop,
+          h('p', { class: 'card-desc' }, demCheck.ok
+            ? `รื้อห้อง Lv.${room.level} เพื่อคืนพื้นที่ว่าง ${tier.width} ช่อง สำหรับจัดผังใหม่หรือขยายห้องข้างเคียง (คืนเงิน 50%)`
+            : (demCheck.reason || 'รื้อได้เฉพาะห้องว่าง')),
+          h('button', {
+            type: 'button',
+            class: demCheck.ok ? 'btn-ghost room-demolish-btn' : 'btn-ghost',
+            'data-act': 'openDemolishRoomConfirm',
+            'data-room-id': room.id,
+            disabled: !demCheck.ok,
+          }, demCheck.ok ? `รื้อห้อง (คืน +${demRefund.toLocaleString()} บาท)` : 'รื้อได้เฉพาะห้องว่าง')
+        );
+        body.appendChild(demCard);
 
         // Structural Room Upgrades (thick_wall, seal_door, sound_floor — permanent)
         const roomUpgrades = data.catalog.ROOM_UPGRADES || [];
@@ -2304,6 +2357,58 @@ export function renderSheet(sheetEl, state, uiState) {
           body.appendChild(fCard);
         }
       }
+    }
+  } else if (activeKind === 'demolishRoomConfirm') {
+    const room = state.rooms[modal.roomId];
+    const check = canDemolishRoom(state, modal.roomId);
+    titleEl.textContent = 'ยืนยันรื้อห้องว่าง';
+    if (!room || !check.ok) {
+      const errCard = h('div', { class: 'card-item' });
+      errCard.append(
+        h('p', { class: 'card-desc cost-hint' }, check.reason || 'ไม่พบห้องที่ต้องการรื้อ'),
+        h('button', {
+          type: 'button',
+          class: 'btn-ghost',
+          'data-act': modal.returnRoomId ? 'openRoom' : 'closeModal',
+          'data-room-id': modal.returnRoomId || '',
+          'data-tab': modal.returnRoomId ? 'structure' : '',
+        }, 'กลับ')
+      );
+      body.appendChild(errCard);
+    } else {
+      const slotStart = check.slot + 1;
+      const slotEnd = check.slot + check.width;
+      const slotLabel = check.width > 1 ? `ช่องที่ ${slotStart}–${slotEnd}` : `ช่องที่ ${slotStart}`;
+      const hasExtras = Object.values(room.furniture || {}).some(Boolean)
+        || Object.values(room.upgrades || {}).some(Boolean);
+      const confirmCard = h('div', { class: 'card-item room-demolish-confirm-card' });
+      confirmCard.append(
+        h('span', { class: 'card-title' }, `ชั้น ${check.floor} · ${slotLabel} (ห้อง Lv.${check.level})`),
+        h('p', { class: 'card-desc' }, `คืนพื้นที่เป็นช่องว่าง: ${check.width} ช่อง (พร้อมสร้างห้องใหม่หรือขยายห้องข้างเคียง)`),
+        h('p', { class: 'card-desc room-demolish-refund-line' }, `เงินคืนเข้าหอ (50%): +${check.refund.toLocaleString()} บาท`),
+        hasExtras
+          ? h('p', { class: 'card-desc cost-hint' }, 'เฟอร์นิเจอร์และงานช่างในห้องนี้จะถูกรื้อออกพร้อมกัน (รวมอยู่ในเงินคืน 50% แล้ว)')
+          : h('p', { class: 'card-desc' }, 'การรื้อห้องว่างไม่กระทบผู้เช่าห้องอื่นและไม่เปลี่ยนเลขสุ่มของเกม')
+      );
+      const btnRow = h('div', { class: 'room-demolish-actions' });
+      btnRow.append(
+        h('button', {
+          type: 'button',
+          class: 'btn-primary room-demolish-confirm-btn',
+          'data-act': 'confirmDemolishRoom',
+          'data-room-id': room.id,
+          'data-return-room-id': modal.returnRoomId || '',
+        }, `ยืนยันรื้อห้อง (+${check.refund.toLocaleString()} บาท)`),
+        h('button', {
+          type: 'button',
+          class: 'btn-ghost',
+          'data-act': 'openRoom',
+          'data-room-id': modal.returnRoomId || room.id,
+          'data-tab': modal.returnRoomId ? 'structure' : 'occupants',
+        }, 'ยกเลิก')
+      );
+      confirmCard.appendChild(btnRow);
+      body.appendChild(confirmCard);
     }
   } else if (activeKind === 'building') {
     const floorCost = getFloorUnlockCost(state);

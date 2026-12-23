@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.18';
+export const GAME_VERSION = '0.3.19';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -1380,42 +1380,255 @@ export function buildRoom(state, floorNum, slot, level = 1) {
   return { ok: true, state: next, roomId, cost: check.tier.buildCost };
 }
 
-/**
- * Upgrade room Lv.1 -> Lv.2 -> Lv.3: tries expanding right first, then left if right is blocked.
- */
-export function upgradeRoom(state, roomId) {
-  const next = cloneState(state);
-  const room = next.rooms[roomId];
-  if (!room) return { ok: false, error: 'ROOM_NOT_FOUND', state };
-  const nextLevel = room.level + 1;
-  const unlock = getUnlockStatus(next, `room_lv${nextLevel}`);
-  if (!unlock.unlocked) return { ok: false, error: 'LOCKED', reason: unlock.reason, state };
-  const tier = activeData.catalog.ROOM_TIERS[String(nextLevel)];
-  if (!tier) return { ok: false, error: 'MAX_ROOM_LEVEL', state };
+function resolveRoomRef(state, roomOrRef) {
+  if (!state || !state.rooms || !roomOrRef) return null;
+  if (typeof roomOrRef === 'string') return state.rooms[roomOrRef] || null;
+  if (typeof roomOrRef === 'object') {
+    if (typeof roomOrRef.id === 'string' && state.rooms[roomOrRef.id]) {
+      return state.rooms[roomOrRef.id];
+    }
+    if (Number.isFinite(Number(roomOrRef.floor)) && Number.isFinite(Number(roomOrRef.slot))) {
+      const f = Math.floor(Number(roomOrRef.floor));
+      const c = Math.floor(Number(roomOrRef.slot));
+      return Object.values(state.rooms).find((r) => r && r.floor === f && c >= r.slot && c < r.slot + (r.width || 1)) || null;
+    }
+  }
+  return null;
+}
 
-  const floorObj = getFloorObj(next, room.floor);
-  const cap = getFloorCapacity(floorObj, next);
-  const occupied = getOccupiedSlots(next, room.floor, roomId);
+/**
+ * Computes 50% refund of invested room build + installed furniture + structural upgrades.
+ * Never returns negative or NaN; never mutates RNG.
+ */
+export function getRoomDemolishRefund(state, roomOrRef) {
+  const room = resolveRoomRef(state, roomOrRef);
+  if (!room) return 0;
+  const tier = activeData.catalog.ROOM_TIERS[String(room.level)] || activeData.catalog.ROOM_TIERS['1'];
+  let totalInvested = Math.max(0, safeNum(tier?.buildCost, 3200));
+
+  const furnCatalog = activeData.catalog.FURNITURE || [];
+  if (room.furniture && typeof room.furniture === 'object') {
+    for (const fid of Object.values(room.furniture)) {
+      if (!fid) continue;
+      const item = furnCatalog.find((f) => f && f.id === fid);
+      if (item) totalInvested += Math.max(0, safeNum(item.cost, 0));
+    }
+  }
+
+  const upgCatalog = activeData.catalog.ROOM_UPGRADES || [];
+  if (room.upgrades && typeof room.upgrades === 'object') {
+    for (const [uid, installed] of Object.entries(room.upgrades)) {
+      if (!installed) continue;
+      const u = upgCatalog.find((x) => x && x.id === uid);
+      if (u) totalInvested += Math.max(0, safeNum(u.cost, 0));
+    }
+  }
+
+  return Math.max(0, Math.round(totalInvested * 0.5));
+}
+
+export function canDemolishRoom(state, roomOrRef) {
+  const room = resolveRoomRef(state, roomOrRef);
+  if (!room) {
+    return { ok: false, error: 'ROOM_NOT_FOUND', reason: 'ไม่พบห้องพักที่ต้องการรื้อ' };
+  }
+  const floorObj = getFloorObj(state, room.floor);
+  if (!floorObj || floorObj.kind !== 'residential' || Number(room.floor) < 2) {
+    return { ok: false, error: 'NOT_RESIDENTIAL_ROOM', reason: 'รื้อได้เฉพาะห้องพักชั้น 2 ขึ้นไปเท่านั้น' };
+  }
+  const hasHouseholdRef = Boolean(room.householdId)
+    || Object.values(state.households || {}).some((hh) => hh && hh.roomId === room.id);
+  if (hasHouseholdRef) {
+    return { ok: false, error: 'ROOM_OCCUPIED', reason: 'รื้อได้เฉพาะห้องว่าง ต้องรอให้ผู้เช่าย้ายออกก่อน' };
+  }
+  const pe = state.pendingEvent;
+  if (pe && (pe.roomId === room.id || pe.fromRoomId === room.id || pe.toRoomId === room.id)) {
+    return { ok: false, error: 'ROOM_LOCKED_BY_EVENT', reason: 'ห้องนี้มีเหตุการณ์รอตัดสินใจอยู่ กรุณาจัดการให้เสร็จก่อนรื้อ' };
+  }
+  const freedCols = Math.max(1, Math.min(3, Math.floor(safeNum(room.width, room.level || 1))));
+  const refund = getRoomDemolishRefund(state, room);
+  return {
+    ok: true,
+    error: null,
+    reason: '',
+    roomId: room.id,
+    floor: room.floor,
+    slot: room.slot,
+    width: freedCols,
+    level: Math.max(1, Math.min(3, Math.floor(safeNum(room.level, 1)))),
+    refund,
+  };
+}
+
+/**
+ * Atomic empty-room demolition:
+ * - Validates via canDemolishRoom (never mutates state on failure)
+ * - Frees 1/2/3 slots back to empty buildable slots on the same floor
+ * - Clears any stale room references (moleRoomId, activeArcs, chats)
+ * - Credits 50% refund to state.cash and writes build log (zero RNG mutation)
+ */
+export function demolishRoom(state, roomOrRef) {
+  const check = canDemolishRoom(state, roomOrRef);
+  if (!check.ok) {
+    return {
+      ok: false,
+      error: check.error,
+      reason: check.reason,
+      refund: 0,
+      freedCols: 0,
+      floor: null,
+      state,
+    };
+  }
+
+  const next = cloneState(state);
+  const room = next.rooms[check.roomId];
+  if (!room) {
+    return {
+      ok: false,
+      error: 'ROOM_NOT_FOUND',
+      reason: 'ไม่พบห้องพักที่ต้องการรื้อ',
+      refund: 0,
+      freedCols: 0,
+      floor: null,
+      state,
+    };
+  }
+
+  const { roomId, floor, slot, width: freedCols, level, refund } = check;
+  delete next.rooms[roomId];
+
+  if (next.moleRoomId === roomId) next.moleRoomId = null;
+  if (Array.isArray(next.activeArcs)) {
+    next.activeArcs = next.activeArcs.filter((a) => a && a.roomId !== roomId);
+  }
+  if (Array.isArray(next.chats)) {
+    next.chats = next.chats.map((m) => {
+      if (!m) return m;
+      const hitsRoom = m.roomId === roomId || m.sourceRoomId === roomId || m.meta?.moleRoomId === roomId;
+      if (!hitsRoom) return m;
+      const nextMeta = m.meta && m.meta.moleRoomId === roomId
+        ? { ...m.meta, moleRoomId: null }
+        : m.meta;
+      return {
+        ...m,
+        roomId: m.roomId === roomId ? null : m.roomId,
+        sourceRoomId: m.sourceRoomId === roomId ? null : m.sourceRoomId,
+        actionState: (m.roomId === roomId && m.actionState === 'pending') ? 'resolved' : m.actionState,
+        meta: nextMeta,
+      };
+    });
+    next.chatNotices = next.chats;
+  }
+
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) + refund));
+  pushLog(next, `รื้อห้องว่าง Lv.${level} ชั้น ${floor} ช่อง ${slot + 1} คืน ${freedCols} ช่อง (ได้รับเงินคืน ${refund.toLocaleString()} บาท)`, 'build');
+  return {
+    ok: true,
+    error: null,
+    reason: '',
+    state: next,
+    refund,
+    freedCols,
+    floor,
+    slot,
+    level,
+    roomId,
+  };
+}
+
+/**
+ * Inspects whether a room can expand Lv.1 -> Lv.2 -> Lv.3, and if blocked by an adjacent
+ * empty room, identifies that empty room so the UI can offer a one-tap demolish shortcut.
+ */
+export function getUpgradeRoomPlan(state, roomId) {
+  const room = state?.rooms?.[roomId];
+  if (!room) return { ok: false, error: 'ROOM_NOT_FOUND', blockingEmptyRoom: null };
+  const nextLevel = room.level + 1;
+  const unlock = getUnlockStatus(state, `room_lv${nextLevel}`);
+  if (!unlock.unlocked) {
+    return { ok: false, error: 'LOCKED', reason: unlock.reason, blockingEmptyRoom: null };
+  }
+  const tier = activeData.catalog.ROOM_TIERS[String(nextLevel)];
+  if (!tier) return { ok: false, error: 'MAX_ROOM_LEVEL', blockingEmptyRoom: null };
+
+  const floorObj = getFloorObj(state, room.floor);
+  const cap = getFloorCapacity(floorObj, state);
+  const occupied = getOccupiedSlots(state, room.floor, roomId);
   const needed = tier.width - room.width;
 
-  const canFitAt = (startSlot) => {
+  const canFitAt = (startSlot, occSet = occupied) => {
     if (startSlot < 0 || startSlot + tier.width > cap) return false;
     for (let i = 0; i < tier.width; i += 1) {
-      if (occupied.has(startSlot + i)) return false;
+      if (occSet.has(startSlot + i)) return false;
     }
     return true;
   };
 
-  let targetSlot = null;
   if (canFitAt(room.slot)) {
-    targetSlot = room.slot;
-  } else if (canFitAt(room.slot - needed)) {
-    targetSlot = room.slot - needed;
+    return { ok: true, targetSlot: room.slot, nextLevel, tier, blockingEmptyRoom: null };
+  }
+  if (canFitAt(room.slot - needed)) {
+    return { ok: true, targetSlot: room.slot - needed, nextLevel, tier, blockingEmptyRoom: null };
   }
 
-  if (targetSlot === null) {
-    return { ok: false, error: 'ADJACENT_SLOT_OCCUPIED', state };
+  // Check if demolishing a single adjacent empty room (right first, then left) unblocks expansion
+  const floorRooms = Object.values(state.rooms || {}).filter((r) => r && r.floor === room.floor && r.id !== roomId);
+  const candidates = [
+    { startSlot: room.slot, direction: 'right' },
+    { startSlot: room.slot - needed, direction: 'left' },
+  ];
+  for (const cand of candidates) {
+    if (cand.startSlot < 0 || cand.startSlot + tier.width > cap) continue;
+    const blockers = new Set();
+    for (let s = cand.startSlot; s < cand.startSlot + tier.width; s += 1) {
+      if (!occupied.has(s)) continue;
+      const hit = floorRooms.find((r) => s >= r.slot && s < r.slot + (r.width || 1));
+      if (hit) blockers.add(hit);
+    }
+    if (blockers.size === 1) {
+      const [onlyBlocker] = Array.from(blockers);
+      const demCheck = canDemolishRoom(state, onlyBlocker.id);
+      if (demCheck.ok) {
+        return {
+          ok: false,
+          error: 'ADJACENT_SLOT_OCCUPIED',
+          nextLevel,
+          tier,
+          blockingEmptyRoom: {
+            id: onlyBlocker.id,
+            floor: onlyBlocker.floor,
+            slot: onlyBlocker.slot,
+            width: demCheck.width,
+            level: demCheck.level,
+            refund: demCheck.refund,
+            direction: cand.direction,
+          },
+        };
+      }
+    }
   }
+
+  return { ok: false, error: 'ADJACENT_SLOT_OCCUPIED', nextLevel, tier, blockingEmptyRoom: null };
+}
+
+/**
+ * Upgrade room Lv.1 -> Lv.2 -> Lv.3: tries expanding right first, then left if right is blocked.
+ */
+export function upgradeRoom(state, roomId) {
+  const plan = getUpgradeRoomPlan(state, roomId);
+  if (!plan.ok) {
+    return {
+      ok: false,
+      error: plan.error,
+      reason: plan.reason,
+      blockingEmptyRoom: plan.blockingEmptyRoom || null,
+      state,
+    };
+  }
+  const next = cloneState(state);
+  const room = next.rooms[roomId];
+  const { tier, targetSlot } = plan;
 
   const pay = spendCash(next, tier.upgradeCost);
   if (!pay.ok) return { ok: false, error: pay.error, state };

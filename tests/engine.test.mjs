@@ -100,6 +100,10 @@ import {
   getCommunalZoneSummary,
   COMMUNAL_MAX_SLOTS,
   buildRoom,
+  getRoomDemolishRefund,
+  canDemolishRoom,
+  demolishRoom,
+  getUpgradeRoomPlan,
   upgradeRoom,
   buyFurniture,
   buyRoomUpgrade,
@@ -268,7 +272,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.18');
+  assert.equal(GAME_VERSION, '0.3.19');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4590,7 +4594,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.18');
+  assert.equal(GAME_VERSION, '0.3.19');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5164,7 +5168,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.18';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.19';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5825,9 +5829,9 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
   assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
-  // sw.js checks: v0.3.18 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  // sw.js checks: v0.3.19 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.18'"), 'sw.js must use nlfh-v0.3.18');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.19'"), 'sw.js must use nlfh-v0.3.19');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -5900,4 +5904,187 @@ test('v0.3.18: iOS smooth panning & large-dorm performance guards (zero 60fps CS
   assert.equal(baseCss.includes('#stage.moving *'), false, 'paper-base.css must not use universal #stage.moving * selector');
   assert.ok(mainJs.includes("e.pointerType !== 'touch'"), 'main.js must avoid mid-move setPointerCapture on iOS Safari touch');
   assert.ok(mainJs.includes('if (isDraggingStage)'), 'main.js rAF loop must yield frame budget while dragging stage');
+});
+
+test('v0.3.19 [1/6]: demolish empty Lv.1 room frees 1 slot, credits 50% refund, updates log, clears stale refs & keeps RNG intact', () => {
+  let s = createInitialState(31901);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  const b1 = buildRoom(s, 2, 0, 1);
+  assert.equal(b1.ok, true);
+  s = b1.state;
+  const furnRes = buyFurniture(s, b1.roomId, 'bed_basic');
+  assert.equal(furnRes.ok, true);
+  s = furnRes.state;
+
+  // Inject stale references pointing to this empty room to verify cleanup
+  s.moleRoomId = b1.roomId;
+  s.activeArcs = [{ id: 'arc_stale', roomId: b1.roomId }];
+  s.chats = [{ id: 'c1', week: 1, kind: 'complaint', roomId: b1.roomId, sourceRoomId: b1.roomId, actionState: 'pending', text: 'เก่า', meta: { moleRoomId: b1.roomId } }];
+  s.chatNotices = s.chats;
+
+  const expectedRefund = getRoomDemolishRefund(s, b1.roomId);
+  const bedCost = data.catalog.FURNITURE.find((f) => f.id === 'bed_basic').cost;
+  assert.equal(expectedRefund, Math.round((data.catalog.ROOM_TIERS['1'].buildCost + bedCost) * 0.5));
+
+  const cashBefore = s.cash;
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+  const dem = demolishRoom(s, b1.roomId);
+  assert.equal(dem.ok, true);
+  assert.equal(dem.freedCols, 1);
+  assert.equal(dem.floor, 2);
+  assert.equal(dem.refund, expectedRefund);
+  assert.equal(dem.state.rooms[b1.roomId], undefined);
+  assert.equal(dem.state.cash, cashBefore + expectedRefund);
+  assert.equal(dem.state.moleRoomId, null);
+  assert.equal(dem.state.activeArcs.length, 0);
+  assert.equal(dem.state.chats[0].roomId, null);
+  assert.equal(dem.state.chats[0].sourceRoomId, null);
+  assert.equal(dem.state.chats[0].actionState, 'resolved');
+  assert.equal(dem.state.rngState, rngBefore, 'demolishRoom must never mutate rngState');
+  assert.equal(dem.state.hrRngState, hrBefore, 'demolishRoom must never mutate hrRngState');
+  assert.ok(dem.state.logs.some((l) => l.text.includes('รื้อห้องว่าง Lv.1')));
+  // Slot 0 is buildable again
+  assert.equal(buildRoom(dem.state, 2, 0, 1).ok, true);
+});
+
+test('v0.3.19 [2/6]: demolish empty Lv.2 and Lv.3 rooms frees 2 and 3 slots without affecting neighboring rooms', () => {
+  let s = createInitialState(31902);
+  s.cash = 150000;
+  s.week = 24;
+  s = buildStairs(s, 2).state;
+  s = expandBuildingWidth(s).state; // 6 cols
+  // Place Lv.2 at 0-1, Lv.1 at 2, Lv.3 at 3-5
+  const rKeep = buildRoom(s, 2, 2, 1); s = rKeep.state;
+  const rLv2 = buildRoom(s, 2, 0, 2); s = rLv2.state;
+  // Unlock Lv.3 requirements (needs 6 rooms + elevator or week >= 20 -> set rooms & elevator)
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  for (let i = 0; i < 4; i += 1) s = buildRoom(s, 3, i, 1).state;
+  s = buyFloorElevator(s, 2).state;
+  const rLv3 = buildRoom(s, 2, 3, 3);
+  assert.equal(rLv3.ok, true);
+  s = rLv3.state;
+
+  const d2 = demolishRoom(s, rLv2.roomId);
+  assert.equal(d2.ok, true);
+  assert.equal(d2.freedCols, 2);
+  assert.equal(d2.refund, Math.round(data.catalog.ROOM_TIERS['2'].buildCost * 0.5));
+  assert.ok(d2.state.rooms[rKeep.roomId], 'neighboring Lv.1 at slot 2 must remain intact');
+  assert.ok(d2.state.rooms[rLv3.roomId], 'neighboring Lv.3 at slots 3-5 must remain intact');
+
+  const d3 = demolishRoom(d2.state, rLv3.roomId);
+  assert.equal(d3.ok, true);
+  assert.equal(d3.freedCols, 3);
+  assert.equal(d3.refund, Math.round(data.catalog.ROOM_TIERS['3'].buildCost * 0.5));
+  assert.ok(d3.state.rooms[rKeep.roomId], 'neighboring Lv.1 at slot 2 must still remain intact');
+  assert.equal(buildRoom(d3.state, 2, 0, 1).ok, true);
+  assert.equal(buildRoom(d3.state, 2, 3, 1).ok, true);
+});
+
+test('v0.3.19 [3/6]: Jura Jura case (Lv.2 + Lv.2 + Lv.1 empty + Lv.1 occupied) -> detect blocker -> demolish empty -> upgrade Lv.2 to Lv.3', () => {
+  let s = createInitialState(31903);
+  s.cash = 200000;
+  s.week = 24;
+  s = buildStairs(s, 2).state;
+  s = expandBuildingWidth(s).state; // 6 cols: 0..5
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  for (let i = 0; i < 4; i += 1) s = buildRoom(s, 3, i, 1).state;
+  s = buyFloorElevator(s, 2).state;
+
+  // Floor 2: Lv.2 (0-1), Lv.2 (2-3), Lv.1 empty (4), Lv.1 occupied (5)
+  const rmA = buildRoom(s, 2, 0, 2); s = rmA.state;
+  const rmB = buildRoom(s, 2, 2, 2); s = rmB.state;
+  const rmEmpty = buildRoom(s, 2, 4, 1); s = rmEmpty.state;
+  const rmOcc = buildRoom(s, 2, 5, 1); s = rmOcc.state;
+  s = acceptApplicant(s, s.applicants[0].id, rmOcc.roomId).state;
+
+  // Upgrading rmB (slots 2-3) is blocked specifically by rmEmpty (slot 4)
+  const planBlocked = getUpgradeRoomPlan(s, rmB.roomId);
+  assert.equal(planBlocked.ok, false);
+  assert.equal(planBlocked.error, 'ADJACENT_SLOT_OCCUPIED');
+  assert.ok(planBlocked.blockingEmptyRoom, 'must detect adjacent empty room blocking upgrade');
+  assert.equal(planBlocked.blockingEmptyRoom.id, rmEmpty.roomId);
+  assert.equal(planBlocked.blockingEmptyRoom.direction, 'right');
+
+  // Demolish empty neighbor -> upgrade rmB to Lv.3 (slots 2-4) succeeds while rmOcc (slot 5) stays untouched
+  const dem = demolishRoom(s, planBlocked.blockingEmptyRoom.id);
+  assert.equal(dem.ok, true);
+  assert.equal(dem.freedCols, 1);
+  const up = upgradeRoom(dem.state, rmB.roomId);
+  assert.equal(up.ok, true);
+  assert.equal(up.state.rooms[rmB.roomId].level, 3);
+  assert.equal(up.state.rooms[rmB.roomId].width, 3);
+  assert.equal(up.state.rooms[rmB.roomId].slot, 2);
+  assert.ok(up.state.rooms[rmOcc.roomId].householdId, 'occupied neighbor at slot 5 must stay untouched');
+});
+
+test('v0.3.19 [4/6]: block demolishing occupied room, pending-event room & non-residential slots without mutating state', () => {
+  let s = createInitialState(31904);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  const rm1 = buildRoom(s, 2, 0, 1); s = rm1.state;
+  const rm2 = buildRoom(s, 2, 1, 1); s = rm2.state;
+  s = acceptApplicant(s, s.applicants[0].id, rm1.roomId).state;
+
+  // Occupied room cannot be demolished
+  const occCheck = canDemolishRoom(s, rm1.roomId);
+  assert.equal(occCheck.ok, false);
+  assert.equal(occCheck.error, 'ROOM_OCCUPIED');
+  assert.ok(occCheck.reason.includes('ห้องว่าง'));
+  const occDem = demolishRoom(s, rm1.roomId);
+  assert.equal(occDem.ok, false);
+  assert.equal(occDem.state, s, 'failed demolish must return original state untouched');
+  assert.ok(s.rooms[rm1.roomId]);
+
+  // Pending event room cannot be demolished
+  const sEv = structuredClone(s);
+  sEv.pendingEvent = { type: 'arc', roomId: rm2.roomId };
+  assert.equal(canDemolishRoom(sEv, rm2.roomId).error, 'ROOM_LOCKED_BY_EVENT');
+  assert.equal(demolishRoom(sEv, rm2.roomId).ok, false);
+
+  // Non-residential / F1 slot / missing room cannot be demolished
+  assert.equal(canDemolishRoom(s, { floor: 1, slot: 0 }).ok, false);
+  assert.equal(demolishRoom(s, 'rm_nonexistent').ok, false);
+});
+
+test('v0.3.19 [5/6]: NLFH1. save round-trip after room demolition & Lv.3 upgrade has zero NaN', () => {
+  let s = createInitialState(31905);
+  s.cash = 200000;
+  s.week = 24;
+  s = buildStairs(s, 2).state;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  for (let i = 0; i < 5; i += 1) s = buildRoom(s, 3, i, 1).state;
+  s = buyFloorElevator(s, 2).state;
+  const rm1 = buildRoom(s, 2, 0, 2); s = rm1.state;
+  const rmEmpty = buildRoom(s, 2, 2, 1); s = rmEmpty.state;
+  s = demolishRoom(s, rmEmpty.roomId).state;
+  const up = upgradeRoom(s, rm1.roomId);
+  assert.equal(up.ok, true);
+  s = up.state;
+
+  const code = exportSaveCode(s);
+  assert.ok(code.startsWith('NLFH1.'));
+  const loaded = importSaveCode(code);
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.rooms[rm1.roomId].level, 3);
+  assert.equal(loaded.state.rooms[rmEmpty.roomId], undefined);
+});
+
+test('v0.3.19 [6/6]: sw.js CACHE_NAME is nlfh-v0.3.19 and cloud-config.js / cloud-save.js guards remain untouched', () => {
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.19';"));
+  assert.ok(swCode.includes("cache: 'reload'"));
+  assert.ok(swCode.includes('function isBypassRequest'));
+
+  const cloudCfgSrc = readFileSync(resolve(rootDir, 'src/cloud-config.js'), 'utf8');
+  const cloudSaveSrc = readFileSync(resolve(rootDir, 'src/cloud-save.js'), 'utf8');
+  assert.ok(cloudCfgSrc.includes('sb_publishable_'));
+  assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudCfgSrc), false);
+  assert.ok(cloudSaveSrc.includes('KEEPALIVE_MAX_BYTES = 60000'));
+  assert.ok(cloudSaveSrc.includes('on_conflict=user_id,game_id'));
 });

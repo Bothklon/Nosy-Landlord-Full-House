@@ -23,6 +23,7 @@ import {
   petAlleyMascot,
   getUnlockStatus,
   buildRoom,
+  demolishRoom,
   upgradeRoom,
   buyFurniture,
   buyRoomUpgrade,
@@ -1401,6 +1402,17 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'openDemolishRoomConfirm') {
+    const rid = target.dataset.roomId;
+    if (!state.rooms?.[rid]) return;
+    uiState.modal = {
+      kind: 'demolishRoomConfirm',
+      roomId: rid,
+      returnRoomId: target.dataset.returnRoomId || null,
+    };
+    renderAll();
+    return;
+  }
   if (act === 'jumpToRoom') {
     const roomId = target.dataset.roomId;
     if (roomId && state.rooms?.[roomId]) {
@@ -1844,6 +1856,15 @@ function handleAction(target) {
     if (!res.ok) return showToast('เงินหอไม่พอขยายตึกด้านข้าง');
     uiState.modal = null;
     commit(res.state, `ขยายตึกเป็น ${res.buildingWidth} ช่อง/ชั้น สำเร็จ!`);
+    applyCamera();
+    return;
+  }
+  if (act === 'confirmDemolishRoom') {
+    const res = demolishRoom(state, target.dataset.roomId);
+    if (!res.ok) return showToast(res.reason || 'ไม่สามารถรื้อห้องนี้ได้');
+    audioSfx.play('build', { force: true });
+    uiState.modal = null;
+    commit(res.state, `รื้อห้องเรียบร้อย คืน ${res.freedCols} ช่อง · ได้รับเงินคืน ${res.refund.toLocaleString()} บาท`);
     applyCamera();
     return;
   }

@@ -723,6 +723,51 @@ html[data-tutorial-pos="top"] #stage-bubbles {
 
 /* Paper Glide actor outer layer (driven directly in rAF by actor-motion.js — avoid per-actor will-change on iOS) */
 
+/* v0.3.19: Empty Room Demolition & Expand Shortcut (flat papercraft, >= 44px touch targets) */
+.room-demolish-btn {
+  min-height: 44px;
+  border: 2px solid #D95C66;
+  color: #9E2B35;
+  background: #FFF7F5;
+  font-weight: 700;
+}
+.room-demolish-btn:disabled {
+  border-color: rgba(20, 35, 60, 0.2);
+  color: rgba(20, 35, 60, 0.48);
+  background: rgba(20, 35, 60, 0.05);
+}
+.room-expand-hint {
+  color: #8E2C34;
+  background: #FFF4EC;
+  border-left: 3px solid #D95C66;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.room-demolish-confirm-card {
+  border: 2px solid #D95C66;
+}
+.room-demolish-refund-line {
+  color: #1F606B;
+  font-weight: 800;
+  font-size: 15px;
+}
+.room-demolish-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+.room-demolish-actions button {
+  min-height: 44px;
+  width: 100%;
+}
+.room-demolish-confirm-btn {
+  background: #C94B57;
+  border-color: #14233C;
+  color: #FFFDF7;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .room-bubble-btn, .float-badge, .svg-spotlight-ring {
     animation: none !important;
