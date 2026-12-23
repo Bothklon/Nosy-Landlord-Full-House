@@ -28,10 +28,12 @@ import { fnv1aHex } from './rng.js';
 
 export const STORAGE_PREFIX = 'nlfh_';
 export const SAVE_KEY = `${STORAGE_PREFIX}save_v1`;
+export const SAVE_BAK_KEY = `${STORAGE_PREFIX}save_bak_v1`;
 export const META_KEY = `${STORAGE_PREFIX}meta_v1`;
 export const TUTORIAL_KEY = `${STORAGE_PREFIX}tutorial_seen`;
 export const TRANSFER_PREFIX = 'NLFH1.';
 export const SAVE_STORAGE_WARNING_MSG = 'บันทึกเซฟลงเครื่องไม่สำเร็จ (พื้นที่จัดเก็บเต็มหรือถูกปิดไว้) แนะนำให้คัดลอกรหัสย้ายเครื่องเก็บสำรองไว้ก่อน';
+export const SAVE_BACKUP_RESTORED_MSG = 'กู้เซฟล่าสุดจากข้อมูลสำรองในเครื่องเรียบร้อย';
 
 function utf8ToBase64(str) {
   if (typeof Buffer !== 'undefined') {
@@ -694,27 +696,89 @@ function getStorage(customStorage) {
   }
 }
 
-export function saveLocal(state, customStorage = null) {
-  const store = getStorage(customStorage);
-  if (!store) return false;
+function parseValidSaveJson(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
   try {
-    store.setItem(SAVE_KEY, JSON.stringify(normalizeState(state)));
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function backupStateToLocalBak(state, customStorage = null) {
+  const store = getStorage(customStorage);
+  if (!store || !state || typeof state !== 'object') return false;
+  try {
+    store.setItem(SAVE_BAK_KEY, JSON.stringify(normalizeState(state)));
     return true;
   } catch {
+    // Skip backup silently on QuotaExceededError or restricted storage
     return false;
   }
 }
 
-export function loadLocal(customStorage = null) {
+export function saveLocal(state, customStorage = null) {
   const store = getStorage(customStorage);
-  if (!store) return null;
+  if (!store) return false;
+  let prevValidRaw = null;
+  try {
+    const existingRaw = store.getItem(SAVE_KEY);
+    if (parseValidSaveJson(existingRaw)) {
+      prevValidRaw = existingRaw;
+    }
+  } catch {
+    prevValidRaw = null;
+  }
+  const nextJson = JSON.stringify(normalizeState(state));
+  try {
+    store.setItem(SAVE_KEY, nextJson);
+  } catch {
+    return false;
+  }
+  if (prevValidRaw && prevValidRaw !== nextJson) {
+    try {
+      store.setItem(SAVE_BAK_KEY, prevValidRaw);
+    } catch {
+      // Never fail main save if backup hits QuotaExceededError
+    }
+  }
+  return true;
+}
+
+export function loadLocalWithRecovery(customStorage = null) {
+  const store = getStorage(customStorage);
+  if (!store) return { state: null, restoredFromBackup: false };
   try {
     const raw = store.getItem(SAVE_KEY);
-    if (!raw) return null;
-    return normalizeState(JSON.parse(raw));
+    const parsed = parseValidSaveJson(raw);
+    if (parsed) {
+      return { state: normalizeState(parsed), restoredFromBackup: false };
+    }
   } catch {
-    return null;
+    // fall through to backup recovery
   }
+  try {
+    const bakRaw = store.getItem(SAVE_BAK_KEY);
+    const parsedBak = parseValidSaveJson(bakRaw);
+    if (parsedBak) {
+      const recovered = normalizeState(parsedBak);
+      try {
+        store.setItem(SAVE_KEY, JSON.stringify(recovered));
+      } catch {
+        // best-effort restore write
+      }
+      return { state: recovered, restoredFromBackup: true };
+    }
+  } catch {
+    // ignore backup read error
+  }
+  return { state: null, restoredFromBackup: false };
+}
+
+export function loadLocal(customStorage = null) {
+  return loadLocalWithRecovery(customStorage).state;
 }
 
 export function clearLocal(customStorage = null) {

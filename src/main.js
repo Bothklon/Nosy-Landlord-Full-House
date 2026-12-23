@@ -83,14 +83,29 @@ import { createVisualRng } from './rng.js';
 import {
   TUTORIAL_KEY,
   SAVE_STORAGE_WARNING_MSG,
+  SAVE_BACKUP_RESTORED_MSG,
   saveLocal,
-  loadLocal,
+  loadLocalWithRecovery,
+  backupStateToLocalBak,
   clearLocal,
   exportSaveCode,
   importSaveCode,
   loadMeta,
   saveMeta,
 } from './save.js';
+import {
+  isCloudConfigured,
+  loadAuthSession,
+  signUp,
+  signIn,
+  signOut,
+  requestPasswordReset,
+  fetchCloudSave,
+  uploadCloudSave,
+  deleteCloudSave,
+  decideSaveConflict,
+  createCloudAutoSyncController,
+} from './cloud-save.js';
 import {
   DIM,
   getWorldBounds,
@@ -443,6 +458,17 @@ const uiState = {
   lifeNotice: null,
   lifeQueue: [],
   tutorialStep: null,
+  cloud: {
+    configured: isCloudConfigured(),
+    session: loadAuthSession(),
+    authTab: 'login',
+    draftEmail: '',
+    busy: false,
+    statusMsg: '',
+    errorMsg: '',
+    lastSyncedAt: '',
+    conflict: null,
+  },
   guidePrefs: loadGuidePrefs(),
   guideCoachEnabled: false,
   activeBubble: null,
@@ -630,6 +656,140 @@ function renderAll(forceWorld = false) {
   });
 }
 
+const cloudSyncCtrl = createCloudAutoSyncController();
+
+function refreshCloudRuntimeState() {
+  uiState.cloud.configured = isCloudConfigured();
+  if (!uiState.cloud.session) {
+    uiState.cloud.session = loadAuthSession();
+  }
+}
+
+async function checkCloudConflictAfterAuth({ openModal = true, quiet = false } = {}) {
+  refreshCloudRuntimeState();
+  if (!uiState.cloud.configured || !uiState.cloud.session || !state) return;
+  uiState.cloud.busy = true;
+  if (!quiet) {
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = 'กำลังตรวจข้อมูลเซฟบนคลาวด์...';
+    renderAll();
+  }
+  try {
+    const res = await fetchCloudSave();
+    uiState.cloud.busy = false;
+    if (!res.ok) {
+      if (res.code === 'SESSION_EXPIRED') {
+        uiState.cloud.session = null;
+        uiState.cloud.conflict = null;
+        cloudSyncCtrl.disarm();
+      }
+      if (!quiet) {
+        uiState.cloud.statusMsg = '';
+        uiState.cloud.errorMsg = res.error;
+      }
+      renderAll();
+      return;
+    }
+    if (res.session) uiState.cloud.session = res.session;
+    const decision = decideSaveConflict(state, res.record);
+    if (decision.status === 'cloud_empty') {
+      uiState.cloud.conflict = { ...decision, cloudRecord: null };
+      uiState.cloud.lastSyncedAt = '';
+      cloudSyncCtrl.disarm();
+      if (!quiet) {
+        uiState.cloud.statusMsg = 'เข้าสู่ระบบแล้ว ยังไม่มีเซฟบนคลาวด์ สามารถกดอัปโหลดเซฟในเครื่องได้เลย';
+      }
+    } else {
+      const sameProgress = decision.localMeta.week === decision.cloudMeta.week
+        && decision.localMeta.cash === decision.cloudMeta.cash
+        && decision.localMeta.dormName === decision.cloudMeta.dormName;
+      uiState.cloud.lastSyncedAt = decision.cloudMeta.updatedAt || '';
+      if (quiet && sameProgress) {
+        uiState.cloud.conflict = null;
+        cloudSyncCtrl.arm();
+      } else {
+        uiState.cloud.conflict = { ...decision, cloudRecord: res.record };
+        cloudSyncCtrl.disarm();
+        if (!quiet) {
+          uiState.cloud.statusMsg = '';
+          uiState.cloud.errorMsg = '';
+        }
+      }
+    }
+    if (openModal) {
+      uiState.modal = { kind: 'cloudSave' };
+    }
+    renderAll();
+  } catch {
+    uiState.cloud.busy = false;
+    if (!quiet) {
+      uiState.cloud.statusMsg = '';
+      uiState.cloud.errorMsg = 'ตรวจสอบเซฟบนคลาวด์ไม่สำเร็จ ระบบยังคงบันทึกในเครื่องตามปกติ';
+    }
+    renderAll();
+  }
+}
+
+async function triggerCloudUpload(reason = 'manual', { keepalive = false, silent = false } = {}) {
+  refreshCloudRuntimeState();
+  if (!uiState.cloud.configured || !uiState.cloud.session || !state) return false;
+  if (reason !== 'manual' && uiState.cloud.conflict) return false;
+  const gate = cloudSyncCtrl.canUpload(reason);
+  if (!gate.allowed) {
+    if (!silent && reason === 'manual' && gate.reason === 'throttled') {
+      showToast(`เพิ่งซิงก์ไปสักครู่ รออีก ${gate.waitSec} วินาทีแล้วลองใหม่`);
+    }
+    return false;
+  }
+  cloudSyncCtrl.beginUpload();
+  if (!silent) {
+    uiState.cloud.busy = true;
+    uiState.cloud.errorMsg = '';
+    renderAll();
+  }
+  try {
+    const res = await uploadCloudSave(state, { keepalive });
+    if (res.ok) {
+      if (res.session) uiState.cloud.session = res.session;
+      const syncedAt = res.record?.updated_at || new Date().toISOString();
+      cloudSyncCtrl.arm();
+      cloudSyncCtrl.finishUpload(true, syncedAt);
+      uiState.cloud.lastSyncedAt = syncedAt;
+      uiState.cloud.conflict = null;
+      if (!silent) {
+        uiState.cloud.busy = false;
+        uiState.cloud.statusMsg = res.message;
+        showToast(res.message);
+        renderAll();
+      }
+      return true;
+    }
+    cloudSyncCtrl.finishUpload(false);
+    if (res.code === 'SESSION_EXPIRED') {
+      uiState.cloud.session = null;
+      uiState.cloud.conflict = null;
+      cloudSyncCtrl.disarm();
+    }
+    if (!silent) {
+      uiState.cloud.busy = false;
+      uiState.cloud.statusMsg = '';
+      uiState.cloud.errorMsg = res.error;
+      showToast(res.error);
+      renderAll();
+    }
+    return false;
+  } catch {
+    cloudSyncCtrl.finishUpload(false);
+    if (!silent) {
+      uiState.cloud.busy = false;
+      uiState.cloud.errorMsg = 'อัปโหลดขึ้นคลาวด์ไม่สำเร็จ เซฟในเครื่องยังปลอดภัย';
+      showToast(uiState.cloud.errorMsg);
+      renderAll();
+    }
+    return false;
+  }
+}
+
 let lastStorageWarnTs = 0;
 function persistState(st) {
   let ok = false;
@@ -638,7 +798,9 @@ function persistState(st) {
   } catch {
     ok = false;
   }
-  if (!ok) {
+  if (ok) {
+    cloudSyncCtrl.markDirty();
+  } else {
     const now = Date.now();
     if (now - lastStorageWarnTs >= 30000) {
       lastStorageWarnTs = now;
@@ -1280,8 +1442,184 @@ function handleAction(target) {
     return;
   }
   if (act === 'openSettings') {
+    refreshCloudRuntimeState();
     uiState.modal = { kind: 'settings' };
     renderAll();
+    return;
+  }
+  if (act === 'openCloudSave') {
+    refreshCloudRuntimeState();
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = '';
+    uiState.modal = { kind: 'cloudSave' };
+    renderAll();
+    return;
+  }
+  if (act === 'setCloudAuthTab') {
+    const tab = target.dataset.tab === 'signup' ? 'signup' : 'login';
+    const emailInp = document.getElementById('cloud-email-input');
+    if (emailInp) uiState.cloud.draftEmail = String(emailInp.value || '').trim();
+    uiState.cloud.authTab = tab;
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = '';
+    renderAll();
+    return;
+  }
+  if (act === 'cloudSignIn' || act === 'cloudSignUp') {
+    const emailInp = document.getElementById('cloud-email-input');
+    const passInp = document.getElementById('cloud-password-input');
+    const email = String(emailInp?.value || '').trim();
+    const password = String(passInp?.value || '');
+    uiState.cloud.draftEmail = email;
+    uiState.cloud.busy = true;
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = '';
+    renderAll();
+    const authPromise = act === 'cloudSignUp' ? signUp(email, password) : signIn(email, password);
+    authPromise.then((res) => {
+      uiState.cloud.busy = false;
+      if (!res.ok) {
+        uiState.cloud.errorMsg = res.error;
+        renderAll();
+        return;
+      }
+      if (res.needsEmailConfirm) {
+        uiState.cloud.statusMsg = res.message;
+        uiState.cloud.authTab = 'login';
+        renderAll();
+        return;
+      }
+      uiState.cloud.session = res.session;
+      uiState.cloud.statusMsg = res.message;
+      checkCloudConflictAfterAuth({ openModal: true, quiet: false });
+    }).catch(() => {
+      uiState.cloud.busy = false;
+      uiState.cloud.errorMsg = 'ไม่สามารถเชื่อมต่อเซฟออนไลน์ได้ในขณะนี้';
+      renderAll();
+    });
+    return;
+  }
+  if (act === 'cloudResetPassword') {
+    const emailInp = document.getElementById('cloud-email-input');
+    const email = String(emailInp?.value || '').trim();
+    uiState.cloud.draftEmail = email;
+    uiState.cloud.busy = true;
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = '';
+    renderAll();
+    requestPasswordReset(email).then((res) => {
+      uiState.cloud.busy = false;
+      if (!res.ok) {
+        uiState.cloud.errorMsg = res.error;
+      } else {
+        uiState.cloud.statusMsg = res.message;
+      }
+      renderAll();
+    }).catch(() => {
+      uiState.cloud.busy = false;
+      uiState.cloud.errorMsg = 'ส่งลิงก์รีเซ็ตรหัสผ่านไม่สำเร็จ กรุณาลองใหม่';
+      renderAll();
+    });
+    return;
+  }
+  if (act === 'cloudUseCloudSave') {
+    const rec = uiState.cloud.conflict?.cloudRecord;
+    if (!rec || !rec.save_code) {
+      uiState.cloud.errorMsg = 'ไม่พบข้อมูลเซฟบนคลาวด์';
+      renderAll();
+      return;
+    }
+    backupStateToLocalBak(state);
+    const imported = importSaveCode(rec.save_code);
+    if (!imported.ok) {
+      uiState.cloud.errorMsg = imported.error;
+      renderAll();
+      return;
+    }
+    state = imported.state;
+    persistState(state);
+    cloudSyncCtrl.arm();
+    cloudSyncCtrl.finishUpload(true, rec.updated_at || new Date().toISOString());
+    uiState.cloud.lastSyncedAt = rec.updated_at || new Date().toISOString();
+    uiState.cloud.conflict = null;
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = 'โหลดเซฟจากคลาวด์เรียบร้อย (สำรองเซฟเดิมไว้ในเครื่องแล้ว)';
+    uiState.hasSavedGame = true;
+    actorMotion.reset();
+    banterCtrl.clear();
+    fitCamera();
+    renderAll(true);
+    showToast('โหลดเซฟจากคลาวด์เรียบร้อย');
+    return;
+  }
+  if (act === 'cloudKeepLocalAndUpload') {
+    uiState.cloud.conflict = null;
+    cloudSyncCtrl.arm();
+    triggerCloudUpload('manual', { keepalive: false, silent: false });
+    return;
+  }
+  if (act === 'cloudSyncNow') {
+    if (uiState.cloud.conflict && uiState.cloud.conflict.status === 'conflict') {
+      uiState.modal = { kind: 'cloudSave' };
+      renderAll();
+      return;
+    }
+    triggerCloudUpload('manual', { keepalive: false, silent: false });
+    return;
+  }
+  if (act === 'cloudCheckRemote') {
+    checkCloudConflictAfterAuth({ openModal: true, quiet: false });
+    return;
+  }
+  if (act === 'cloudSignOut') {
+    uiState.cloud.busy = true;
+    renderAll();
+    signOut().then((res) => {
+      uiState.cloud.busy = false;
+      uiState.cloud.session = null;
+      uiState.cloud.conflict = null;
+      uiState.cloud.lastSyncedAt = '';
+      uiState.cloud.errorMsg = '';
+      uiState.cloud.statusMsg = res.message;
+      cloudSyncCtrl.disarm();
+      showToast(res.message);
+      renderAll();
+    }).catch(() => {
+      uiState.cloud.busy = false;
+      uiState.cloud.session = null;
+      uiState.cloud.conflict = null;
+      cloudSyncCtrl.disarm();
+      renderAll();
+    });
+    return;
+  }
+  if (act === 'cloudConfirmDelete') {
+    uiState.modal = { kind: 'confirmDeleteCloudSave' };
+    renderAll();
+    return;
+  }
+  if (act === 'cloudDeleteConfirmed') {
+    uiState.cloud.busy = true;
+    uiState.modal = { kind: 'cloudSave' };
+    renderAll();
+    deleteCloudSave().then((res) => {
+      uiState.cloud.busy = false;
+      if (!res.ok) {
+        uiState.cloud.errorMsg = res.error;
+        showToast(res.error);
+      } else {
+        uiState.cloud.lastSyncedAt = '';
+        uiState.cloud.conflict = { status: 'cloud_empty', recommended: 'upload_local', cloudRecord: null };
+        uiState.cloud.statusMsg = res.message;
+        cloudSyncCtrl.disarm();
+        showToast(res.message);
+      }
+      renderAll();
+    }).catch(() => {
+      uiState.cloud.busy = false;
+      uiState.cloud.errorMsg = 'ลบเซฟบนคลาวด์ไม่สำเร็จ กรุณาลองใหม่';
+      renderAll();
+    });
     return;
   }
   if (act === 'openDonate' || act === 'openSupport') {
@@ -1836,6 +2174,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     audioBgm.setHidden(true);
     audioSfx.suspend();
+    try {
+      Promise.resolve(triggerCloudUpload('hide', { keepalive: true, silent: true })).catch(() => {});
+    } catch {}
   } else {
     audioBgm.setHidden(false);
     try {
@@ -1847,6 +2188,9 @@ window.addEventListener('pagehide', () => {
   resetStagePointers();
   audioBgm.setHidden(true);
   audioSfx.suspend();
+  try {
+    Promise.resolve(triggerCloudUpload('hide', { keepalive: true, silent: true })).catch(() => {});
+  } catch {}
 });
 window.addEventListener('pageshow', () => {
   if (!document.hidden) {
@@ -1942,6 +2286,11 @@ function loop(ts) {
       const res = tickWeek(state);
       state = res.state;
       persistState(state);
+      if (state.week % 4 === 0 && uiState.cloud.session && uiState.cloud.configured) {
+        try {
+          Promise.resolve(triggerCloudUpload('month_end', { keepalive: false, silent: true })).catch(() => {});
+        } catch {}
+      }
       const nextMajor = state.majorEvent;
       const isNewMajorPending = Boolean(
         nextMajor && nextMajor.pendingChoice
@@ -2025,14 +2374,24 @@ async function boot() {
   uiState.pwa.inIframe = isEmbeddedIframe();
   registerPwaServiceWorker();
 
-  const saved = loadLocal();
-  if (saved) {
-    state = saved;
+  const loadRes = loadLocalWithRecovery();
+  if (loadRes.state) {
+    state = loadRes.state;
     uiState.hasSavedGame = true;
+    if (loadRes.restoredFromBackup) {
+      showToast(SAVE_BACKUP_RESTORED_MSG);
+    }
   } else {
     state = createInitialState(Date.now());
     persistState(state);
     uiState.hasSavedGame = false;
+  }
+
+  refreshCloudRuntimeState();
+  if (uiState.cloud.configured && uiState.cloud.session) {
+    try {
+      Promise.resolve(checkCloudConflictAfterAuth({ openModal: false, quiet: true })).catch(() => {});
+    } catch {}
   }
 
   uiState.guidePrefs = loadGuidePrefs();

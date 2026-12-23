@@ -257,6 +257,12 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M6.4 8.2 H9.8 M6.4 11.2 H9.8 M6.4 14.2 H9.2 M14.2 12.8 H17.6 M14.2 15.4 H17', stroke: '#14233C', 'stroke-width': 1.45, 'stroke-linecap': 'round' })
     );
   },
+  cloud: (g) => {
+    g.append(
+      sEl('path', { d: 'M6.8 18.2 H17.6 C19.8 18.2 21.5 16.5 21.5 14.4 C21.5 12.5 20 10.9 18.1 10.7 C17.4 7.8 14.9 5.8 11.9 5.8 C9 5.8 6.6 7.7 5.9 10.4 C3.9 10.8 2.5 12.5 2.5 14.5 C2.5 16.6 4.4 18.2 6.8 18.2 Z', fill: '#2A727E', stroke: '#14233C', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M12 15.6 V10.4 M9.6 12.6 L12 10.2 L14.4 12.6', fill: 'none', stroke: '#FFFDF7', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+    );
+  },
 };
 
 export function createUiIcon(name, size = 16, extraClass = '') {

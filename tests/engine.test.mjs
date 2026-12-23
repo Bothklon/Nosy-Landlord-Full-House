@@ -22,6 +22,32 @@ import {
   ALLEY_MASCOTS,
   resolveRoomPetInfo,
 } from '../src/pets.js';
+import { CLOUD_CONFIG } from '../src/cloud-config.js';
+import {
+  AUTH_STORAGE_KEY,
+  isCloudConfigured,
+  buildSavePreviewMeta,
+  isStarterEmptyDorm,
+  decideSaveConflict,
+  translateCloudError,
+  loadAuthSession,
+  signUp,
+  signIn,
+  refreshSession,
+  signOut,
+  requestPasswordReset,
+  fetchCloudSave,
+  uploadCloudSave,
+  deleteCloudSave,
+  createCloudAutoSyncController,
+} from '../src/cloud-save.js';
+import {
+  SAVE_KEY,
+  SAVE_BAK_KEY,
+  loadLocalWithRecovery,
+  backupStateToLocalBak,
+} from '../src/save.js';
+import { detectInAppBrowser } from '../src/notices.js';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -241,7 +267,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.16');
+  assert.equal(GAME_VERSION, '0.3.17');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4563,7 +4589,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.16');
+  assert.equal(GAME_VERSION, '0.3.17');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5137,7 +5163,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.16';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.17';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5433,4 +5459,319 @@ test('v0.3.16: 24 new events respect allowPets/quietHours, anti-repeat, Legend B
   // sw.js precaches ./src/pets.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/pets.js'"), 'sw.js must precache ./src/pets.js');
+});
+
+function createMemStorage(throwOnSetKeys = new Set()) {
+  const map = new Map();
+  return {
+    getItem(k) { return map.has(k) ? map.get(k) : null; },
+    setItem(k, v) {
+      if (throwOnSetKeys.has(k)) {
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      map.set(k, String(v));
+    },
+    removeItem(k) { map.delete(k); },
+    _map: map,
+  };
+}
+
+function mockJsonResponse(status, bodyObj) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    async text() {
+      return bodyObj === null || bodyObj === undefined ? '' : JSON.stringify(bodyObj);
+    },
+  };
+}
+
+test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refreshSession), 600k limit & Thai errors', async () => {
+  // Default config is empty and reports polite Thai unconfigured status
+  assert.equal(isCloudConfigured(), false);
+  const unconf = await signIn('a@b.com', '123456', { storage: createMemStorage() });
+  assert.equal(unconf.ok, false);
+  assert.equal(unconf.code, 'NOT_CONFIGURED');
+  assert.ok(unconf.error.includes('ยังไม่เปิดเชื่อมต่อเซิร์ฟเวอร์'));
+
+  const mockCfg = {
+    url: 'https://mock.supabase.local',
+    publishableKey: 'sb_publishable_test_key',
+    gameId: 'nosy-landlord',
+    maxSaveChars: 600000,
+  };
+
+  // 1. signUp when Confirm Email is ON (no access_token returned)
+  const store1 = createMemStorage();
+  const upConfirm = await signUp('landlord@soi9.th', 'secret123', {
+    config: mockCfg,
+    storage: store1,
+    fetchImpl: async () => mockJsonResponse(200, { user: { id: 'u1', email: 'landlord@soi9.th' } }),
+  });
+  assert.equal(upConfirm.ok, true);
+  assert.equal(upConfirm.needsEmailConfirm, true);
+  assert.ok(upConfirm.message.includes('ยืนยันบัญชี'));
+  assert.equal(loadAuthSession(store1), null);
+
+  // 2. signUp when Confirm Email is OFF (immediate session)
+  const store2 = createMemStorage();
+  const upDirect = await signUp('landlord@soi9.th', 'secret123', {
+    config: mockCfg,
+    storage: store2,
+    fetchImpl: async () => mockJsonResponse(200, {
+      access_token: 'tok_initial',
+      refresh_token: 'ref_initial',
+      expires_in: 3600,
+      user: { id: 'u1', email: 'landlord@soi9.th' },
+    }),
+  });
+  assert.equal(upDirect.ok, true);
+  assert.equal(upDirect.needsEmailConfirm, false);
+  assert.equal(loadAuthSession(store2)?.accessToken, 'tok_initial');
+
+  // 3. signIn + 401 triggers single automatic refreshSession + retry on fetchCloudSave
+  const store3 = createMemStorage();
+  let calls = [];
+  const resIn = await signIn('landlord@soi9.th', 'secret123', {
+    config: mockCfg,
+    storage: store3,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      return mockJsonResponse(200, {
+        access_token: 'tok_old',
+        refresh_token: 'ref_1',
+        expires_in: 3600,
+        user: { id: 'u1', email: 'landlord@soi9.th' },
+      });
+    },
+  });
+  assert.equal(resIn.ok, true);
+
+  let restTries = 0;
+  const fetched = await fetchCloudSave({
+    config: mockCfg,
+    storage: store3,
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url.includes('/rest/v1/game_saves')) {
+        restTries += 1;
+        if (restTries === 1) return mockJsonResponse(401, { message: 'JWT expired' });
+        return mockJsonResponse(200, [{
+          save_code: 'NLFH1.abc.def',
+          app_version: '0.3.17',
+          save_year: 12,
+          save_week: 48,
+          dorm_name: 'หอซอย 9',
+          cash: 45000,
+          updated_at: '2026-12-23T04:00:00Z',
+        }]);
+      }
+      if (url.includes('grant_type=refresh_token')) {
+        return mockJsonResponse(200, {
+          access_token: 'tok_refreshed',
+          refresh_token: 'ref_2',
+          expires_in: 3600,
+          user: { id: 'u1', email: 'landlord@soi9.th' },
+        });
+      }
+      return mockJsonResponse(404, {});
+    },
+  });
+  assert.equal(fetched.ok, true);
+  assert.equal(restTries, 2);
+  assert.equal(fetched.record?.save_week, 48);
+  assert.equal(loadAuthSession(store3)?.accessToken, 'tok_refreshed');
+
+  // 4. uploadCloudSave checks 600,000 char ceiling and never sends updated_at
+  const tooBig = await uploadCloudSave({
+    save_code: 'NLFH1.x.' + 'a'.repeat(600001),
+    app_version: '0.3.17',
+    save_year: 1,
+    save_week: 1,
+    dorm_name: 'หอใหญ่',
+    cash: 18500,
+  }, { config: mockCfg, storage: store3, fetchImpl: async () => mockJsonResponse(200, []) });
+  assert.equal(tooBig.ok, false);
+  assert.equal(tooBig.code, 'SAVE_TOO_LARGE');
+  assert.ok(tooBig.error.includes('600,000'));
+
+  let uploadedBody = null;
+  let uploadedHeaders = null;
+  const st = createInitialState(31701);
+  const upOk = await uploadCloudSave(st, {
+    config: mockCfg,
+    storage: store3,
+    keepalive: true,
+    fetchImpl: async (url, init) => {
+      uploadedBody = JSON.parse(init.body);
+      uploadedHeaders = init.headers;
+      return mockJsonResponse(200, [{ ...uploadedBody, updated_at: '2026-12-23T05:00:00Z' }]);
+    },
+  });
+  assert.equal(upOk.ok, true);
+  assert.equal('updated_at' in uploadedBody, false, 'uploadCloudSave must not send updated_at');
+  assert.equal(uploadedBody.game_id, 'nosy-landlord');
+  assert.ok(uploadedBody.save_code.startsWith('NLFH1.'));
+  assert.ok(String(uploadedHeaders.Prefer || '').includes('merge-duplicates'));
+
+  // 5. signOut clears auth session without touching local save; password reset & delete work
+  store3.setItem(SAVE_KEY, JSON.stringify(st));
+  const delRes = await deleteCloudSave({
+    config: mockCfg,
+    storage: store3,
+    fetchImpl: async () => mockJsonResponse(204, null),
+  });
+  assert.equal(delRes.ok, true);
+  const resetRes = await requestPasswordReset('landlord@soi9.th', {
+    config: mockCfg,
+    fetchImpl: async () => mockJsonResponse(200, {}),
+  });
+  assert.equal(resetRes.ok, true);
+  const outRes = await signOut({
+    config: mockCfg,
+    storage: store3,
+    fetchImpl: async () => mockJsonResponse(204, null),
+  });
+  assert.equal(outRes.ok, true);
+  assert.equal(store3.getItem(AUTH_STORAGE_KEY), null);
+  assert.ok(store3.getItem(SAVE_KEY), 'signOut must never delete local save');
+
+  // 6. Thai error translations
+  assert.ok(translateCloudError('Invalid login credentials', 400).includes('อีเมลหรือรหัสผ่านไม่ถูกต้อง'));
+  assert.ok(translateCloudError('User already registered', 422).includes('สมัครใช้งานแล้ว'));
+  assert.ok(translateCloudError('Password should be at least 6 characters', 422).includes('อย่างน้อย 6'));
+  assert.ok(translateCloudError('timeout', 0).includes('นานเกินกำหนด'));
+});
+
+test('v0.3.17: conflict picker blocks auto-sync before choice, highlights cloud on starter & enforces 90s/30s/10s gaps', () => {
+  const starter = createInitialState(31702);
+  assert.equal(isStarterEmptyDorm(starter), true);
+  const meta = buildSavePreviewMeta(starter, '0.3.17');
+  assert.equal(meta.year, 1);
+  assert.equal(meta.week, 1);
+
+  // Cloud has Year 30 (week 120) save while local is fresh Year 1 starter
+  const cloudYear30 = {
+    save_code: exportSaveCode({ ...starter, week: 120, cash: 550000 }),
+    app_version: '0.3.17',
+    save_year: 30,
+    save_week: 120,
+    dorm_name: 'หอเศรษฐีซอย 9',
+    cash: 550000,
+    updated_at: '2026-12-23T03:00:00Z',
+  };
+  const conflict = decideSaveConflict(starter, cloudYear30);
+  assert.equal(conflict.status, 'conflict');
+  assert.equal(conflict.recommended, 'use_cloud');
+  assert.equal(conflict.cloudMeta.year, 30);
+
+  // Auto-sync controller refuses month_end & hide until armed (prevents Year 1 overwriting Year 30)
+  let now = 1000000;
+  const ctrl = createCloudAutoSyncController({ nowFn: () => now });
+  ctrl.markDirty();
+  assert.equal(ctrl.canUpload('month_end').allowed, false);
+  assert.equal(ctrl.canUpload('hide').allowed, false);
+
+  // After user resolves conflict and arms controller
+  ctrl.arm();
+  assert.equal(ctrl.canUpload('month_end').allowed, true);
+  ctrl.beginUpload();
+  ctrl.finishUpload(true, '2026-12-23T03:10:00Z');
+
+  // 90s month-end interval
+  now += 50000;
+  assert.equal(ctrl.canUpload('month_end').allowed, false);
+  now += 41000;
+  assert.equal(ctrl.canUpload('month_end').allowed, true);
+
+  // 30s hide interval (only when dirty)
+  ctrl.beginUpload();
+  ctrl.finishUpload(true);
+  assert.equal(ctrl.canUpload('hide').allowed, false);
+  ctrl.markDirty();
+  now += 20000;
+  assert.equal(ctrl.canUpload('hide').allowed, false);
+  now += 11000;
+  assert.equal(ctrl.canUpload('hide').allowed, true);
+
+  // 10s manual interval
+  ctrl.beginUpload();
+  ctrl.finishUpload(true);
+  now += 5000;
+  assert.equal(ctrl.canUpload('manual').allowed, false);
+  now += 6000;
+  assert.equal(ctrl.canUpload('manual').allowed, true);
+});
+
+test('v0.3.17: rolling local backup (nlfh_save_bak_v1) auto-recovers corrupt save & survives QuotaExceededError', () => {
+  const store = createMemStorage();
+  const s1 = { ...createInitialState(31703), week: 10, cash: 25000 };
+  const s2 = { ...createInitialState(31703), week: 14, cash: 38000 };
+  assert.equal(saveLocal(s1, store), true);
+  assert.equal(saveLocal(s2, store), true);
+  assert.ok(store.getItem(SAVE_BAK_KEY), 'second saveLocal must back up previous valid save into nlfh_save_bak_v1');
+
+  // Corrupt primary save -> loadLocalWithRecovery auto-restores from backup
+  store.setItem(SAVE_KEY, '{corrupt_json_!!!');
+  const recovered = loadLocalWithRecovery(store);
+  assert.equal(recovered.restoredFromBackup, true);
+  assert.equal(recovered.state.week, 10);
+  assert.equal(recovered.state.cash, 25000);
+
+  // Explicit backup helper before cloud import
+  assert.equal(backupStateToLocalBak(s2, store), true);
+
+  // QuotaExceededError on backup key must never break primary save
+  const tightStore = createMemStorage(new Set([SAVE_BAK_KEY]));
+  assert.equal(saveLocal(s1, tightStore), true);
+  assert.equal(saveLocal(s2, tightStore), true);
+  assert.equal(loadLocal(tightStore).week, 14);
+
+  // Storage throwing everywhere must return safe fallback without crashing
+  const brokenStore = {
+    getItem() { throw new Error('SecurityError'); },
+    setItem() { throw new Error('QuotaExceededError'); },
+    removeItem() { throw new Error('SecurityError'); },
+  };
+  assert.equal(saveLocal(s1, brokenStore), false);
+  assert.equal(loadLocalWithRecovery(brokenStore).state, null);
+
+  // In-app browser detection covers Facebook, Messenger, LINE
+  assert.equal(detectInAppBrowser('Mozilla/5.0 FBAN/FBIOS FBAV/420.0'), 'Facebook');
+  assert.equal(detectInAppBrowser('Mozilla/5.0 Orca-Android Messenger'), 'Messenger');
+  assert.equal(detectInAppBrowser('Mozilla/5.0 Line/14.0'), 'LINE');
+});
+
+test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses Supabase & precaches cloud modules', () => {
+  const fresh = createInitialState(31704);
+  const rngBefore = fresh.rngState;
+  const hrBefore = fresh.hrRngState;
+  decideSaveConflict(fresh, null);
+  buildSavePreviewMeta(fresh);
+  assert.equal(fresh.rngState, rngBefore, 'cloud helpers must never mutate rngState');
+  assert.equal(fresh.hrRngState, hrBefore, 'cloud helpers must never mutate hrRngState');
+
+  // Config & cloud module safety checks
+  assert.equal(CLOUD_CONFIG.gameId, 'nosy-landlord');
+  assert.equal(CLOUD_CONFIG.maxSaveChars, 600000);
+  const cloudConfigSrc = readFileSync(resolve(rootDir, 'src/cloud-config.js'), 'utf8');
+  const cloudSaveSrc = readFileSync(resolve(rootDir, 'src/cloud-save.js'), 'utf8');
+  const guideSrc = readFileSync(resolve(rootDir, 'src/guide.js'), 'utf8');
+  for (const [name, txt] of [['src/cloud-config.js', cloudConfigSrc], ['src/cloud-save.js', cloudSaveSrc], ['src/guide.js', guideSrc]]) {
+    assert.equal(txt.includes('SOI9BOOM'), false, `${name} must not leak SOI9BOOM`);
+    assert.equal(txt.includes('BOTHKLON1K'), false, `${name} must not leak BOTHKLON1K`);
+    assert.equal(/\.innerHTML\b|<filter\b|\bblur\s*\(|backdrop-filter/i.test(txt), false, `${name} forbidden DOM/CSS`);
+    assert.equal(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u23E9-\u23FA\u25B6\u2605]/u.test(txt), false, `${name} must have zero emojis`);
+  }
+  assert.equal(/eyJ[A-Za-z0-9_-]{20,}/.test(cloudConfigSrc), false, 'cloud-config must not contain hardcoded JWT/service_role token');
+
+  // sw.js checks: v0.3.17 cache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.17'"), 'sw.js must use nlfh-v0.3.17');
+  assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
+  assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
+  assert.ok(swCode.includes('/auth/v1/') && swCode.includes('/rest/v1/'), 'sw.js must bypass Supabase /auth/v1/ and /rest/v1/');
+  assert.ok(swCode.includes('url.origin !== self.location.origin'), 'sw.js must bypass cross-origin requests');
 });

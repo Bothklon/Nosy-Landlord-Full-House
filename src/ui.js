@@ -53,6 +53,7 @@ import {
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
 import { createUiIcon } from './ui-icons.js';
+import { IN_APP_CLOUD_BANNER_MSG } from './notices.js';
 import {
   GUIDE_TABS,
   GUIDE_VISUAL_PAGES,
@@ -3566,6 +3567,91 @@ export function renderSheet(sheetEl, state, uiState) {
     );
     animCard.appendChild(animRow);
 
+    const cloud = uiState.cloud || {};
+    const pwaInfo = uiState.pwa || {};
+    const formatCloudDate = (iso) => {
+      if (!iso) return '';
+      try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleString('th-TH', {
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      } catch {
+        return '';
+      }
+    };
+
+    const cloudCard = h('div', { class: 'card-item cloud-card' });
+    const cloudTop = h('div', { class: 'card-top' });
+    let cloudStatusText = 'ยังไม่ได้ล็อกอิน';
+    let cloudStatusClass = 'cloud-status-pill';
+    if (!cloud.configured) {
+      cloudStatusText = 'ยังไม่เปิดเชื่อมต่อเซิร์ฟเวอร์';
+      cloudStatusClass = 'cloud-status-pill is-warn';
+    } else if (cloud.session) {
+      if (cloud.conflict) {
+        cloudStatusText = 'รอเลือกฝั่งเซฟ';
+        cloudStatusClass = 'cloud-status-pill is-warn';
+      } else {
+        cloudStatusText = 'เชื่อมต่อแล้ว';
+        cloudStatusClass = 'cloud-status-pill is-connected';
+      }
+    }
+    cloudTop.append(
+      hIcon('span', { class: 'card-title' }, 'cloud', 'เซฟออนไลน์ (Cloud Save)', 16),
+      h('span', { class: cloudStatusClass }, cloudStatusText)
+    );
+    cloudCard.appendChild(cloudTop);
+
+    if (pwaInfo.inAppBrowser) {
+      const inAppNote = h('div', { class: 'cloud-inapp-banner' });
+      inAppNote.append(
+        createUiIcon('warn', 16),
+        h('span', {}, `กำลังเปิดผ่าน ${pwaInfo.inAppBrowser}: ${IN_APP_CLOUD_BANNER_MSG}`)
+      );
+      cloudCard.appendChild(inAppNote);
+    }
+
+    if (!cloud.configured) {
+      cloudCard.append(
+        h('p', { class: 'card-desc' }, 'ยังไม่เปิดเชื่อมต่อเซิร์ฟเวอร์เซฟออนไลน์ เล่นและบันทึกในเครื่องได้ตามปกติ (มีระบบสำรองอัตโนมัติในเครื่องและรหัส NLFH1.)'),
+        h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openCloudSave' }, 'ดูรายละเอียดเซฟออนไลน์')
+      );
+    } else if (!cloud.session) {
+      cloudCard.append(
+        h('p', { class: 'card-desc' }, 'ล็อกอินหรือสมัครด้วยอีเมลเพื่อสำรองเซฟข้ามเครื่อง และเทียบเซฟก่อนทับทุกครั้ง'),
+        hIcon('button', { type: 'button', class: 'btn-primary', 'data-act': 'openCloudSave' }, 'cloud', 'เข้าสู่ระบบ / สมัครเซฟออนไลน์', 16)
+      );
+    } else {
+      const syncedLabel = formatCloudDate(cloud.lastSyncedAt);
+      cloudCard.append(
+        h('div', { class: 'cloud-email-text' }, cloud.session.email || 'บัญชีที่เชื่อมต่อแล้ว'),
+        h('p', { class: 'card-desc' }, cloud.conflict
+          ? 'พบเซฟทั้งในเครื่องและบนคลาวด์ กรุณากดเลือกฝั่งเซฟก่อนเริ่มซิงก์อัตโนมัติ'
+          : (syncedLabel ? `เชื่อมต่อแล้ว · ซิงก์ล่าสุด ${syncedLabel}` : 'เชื่อมต่อแล้ว · พร้อมซิงก์อัตโนมัติสิ้นเดือนและตอนสลับหน้า'))
+      );
+      const cloudBtns = h('div', { class: 'cloud-actions-stack' });
+      if (cloud.conflict) {
+        cloudBtns.appendChild(h('button', { type: 'button', class: 'btn-primary', 'data-act': 'openCloudSave' }, 'เทียบเซฟในเครื่อง vs บนคลาวด์'));
+      } else {
+        cloudBtns.appendChild(h('button', {
+          type: 'button',
+          class: 'btn-primary',
+          'data-act': 'cloudSyncNow',
+          disabled: cloud.busy ? 'true' : null,
+        }, cloud.busy ? 'กำลังซิงก์...' : 'บันทึกขึ้นคลาวด์ตอนนี้'));
+      }
+      cloudBtns.append(
+        h('button', { type: 'button', class: 'btn-sage', 'data-act': 'openCloudSave' }, 'จัดการเซฟออนไลน์'),
+        h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'cloudSignOut', disabled: cloud.busy ? 'true' : null }, 'ออกจากระบบ')
+      );
+      cloudCard.appendChild(cloudBtns);
+    }
+
     const saveCard = h('div', { class: 'card-item' });
     saveCard.append(
       h('span', { class: 'card-title' }, 'รหัสย้ายเครื่อง (NLFH1.)'),
@@ -3653,6 +3739,7 @@ export function renderSheet(sheetEl, state, uiState) {
       bgmCard,
       ambCard,
       animCard,
+      cloudCard,
       saveCard,
       giftCard
     );
@@ -3671,6 +3758,270 @@ export function renderSheet(sheetEl, state, uiState) {
       class: 'card-desc settings-copyright',
       style: 'text-align:center;font-size:14px;opacity:0.75;margin:4px 0 0;',
     }, 'สงวนลิขสิทธิ์ (c) 2026 Bothklon'));
+  } else if (activeKind === 'cloudSave') {
+    titleEl.textContent = 'เซฟออนไลน์ (Cloud Save)';
+    const cloud = uiState.cloud || {};
+    const pwaInfo = uiState.pwa || {};
+    const fmtDate = (iso) => {
+      if (!iso) return 'ไม่ระบุเวลา';
+      try {
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return 'ไม่ระบุเวลา';
+        return d.toLocaleString('th-TH', {
+          day: '2-digit',
+          month: 'short',
+          year: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      } catch {
+        return 'ไม่ระบุเวลา';
+      }
+    };
+
+    if (pwaInfo.inAppBrowser) {
+      const inAppBanner = h('div', { class: 'cloud-inapp-banner' });
+      inAppBanner.append(
+        createUiIcon('warn', 16),
+        h('span', {}, `กำลังเปิดผ่าน ${pwaInfo.inAppBrowser}: ${IN_APP_CLOUD_BANNER_MSG}`)
+      );
+      body.appendChild(inAppBanner);
+    }
+
+    if (cloud.errorMsg) {
+      body.appendChild(h('div', { class: 'cloud-feedback is-error', role: 'alert' }, cloud.errorMsg));
+    } else if (cloud.statusMsg) {
+      body.appendChild(h('div', { class: 'cloud-feedback is-ok', role: 'status' }, cloud.statusMsg));
+    }
+
+    if (!cloud.configured) {
+      const offCard = h('div', { class: 'card-item cloud-card' });
+      offCard.append(
+        hIcon('div', { class: 'card-title' }, 'cloud', 'ยังไม่เปิดเชื่อมต่อเซิร์ฟเวอร์', 16),
+        h('p', { class: 'card-desc' }, 'เวอร์ชันนี้ยังไม่ได้ตั้งค่าปลายทางเซฟออนไลน์ คุณสามารถเล่นต่อได้เต็มระบบ เกมจะบันทึกในเครื่องพร้อมสำรองหมุนเวียน (nlfh_save_bak_v1) และใช้รหัสย้ายเครื่อง NLFH1. ได้ตามปกติ')
+      );
+      body.appendChild(offCard);
+    } else if (!cloud.session) {
+      const authTab = cloud.authTab === 'signup' ? 'signup' : 'login';
+      const authCard = h('div', { class: 'card-item cloud-card' });
+      const tabsRow = h('div', { class: 'cloud-auth-tabs', role: 'tablist' });
+      tabsRow.append(
+        h('button', {
+          type: 'button',
+          class: authTab === 'login' ? 'btn-primary cloud-auth-tab' : 'btn-ghost cloud-auth-tab',
+          'data-act': 'setCloudAuthTab',
+          'data-tab': 'login',
+          'aria-selected': String(authTab === 'login'),
+        }, 'เข้าสู่ระบบ'),
+        h('button', {
+          type: 'button',
+          class: authTab === 'signup' ? 'btn-primary cloud-auth-tab' : 'btn-ghost cloud-auth-tab',
+          'data-act': 'setCloudAuthTab',
+          'data-tab': 'signup',
+          'aria-selected': String(authTab === 'signup'),
+        }, 'สมัครใหม่')
+      );
+
+      const emailField = h('label', { class: 'cloud-field', for: 'cloud-email-input' });
+      emailField.append(
+        h('span', { class: 'cloud-field-label' }, 'อีเมล'),
+        h('input', {
+          type: 'email',
+          id: 'cloud-email-input',
+          class: 'cloud-input',
+          value: cloud.draftEmail || '',
+          placeholder: 'you@example.com',
+          autocomplete: 'email',
+          autocapitalize: 'none',
+          autocorrect: 'off',
+          spellcheck: 'false',
+          inputmode: 'email',
+        })
+      );
+
+      const passField = h('label', { class: 'cloud-field', for: 'cloud-password-input' });
+      passField.append(
+        h('span', { class: 'cloud-field-label' }, 'รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)'),
+        h('input', {
+          type: 'password',
+          id: 'cloud-password-input',
+          class: 'cloud-input',
+          placeholder: 'กรอกรหัสผ่านอย่างน้อย 6 ตัว',
+          autocomplete: authTab === 'signup' ? 'new-password' : 'current-password',
+          autocapitalize: 'none',
+          autocorrect: 'off',
+          spellcheck: 'false',
+          minlength: '6',
+        })
+      );
+
+      const actions = h('div', { class: 'cloud-actions-stack' });
+      if (authTab === 'login') {
+        actions.append(
+          h('button', {
+            type: 'button',
+            class: 'btn-primary',
+            'data-act': 'cloudSignIn',
+            disabled: cloud.busy ? 'true' : null,
+          }, cloud.busy ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ'),
+          h('button', {
+            type: 'button',
+            class: 'btn-ghost',
+            'data-act': 'cloudResetPassword',
+            disabled: cloud.busy ? 'true' : null,
+          }, 'ลืมรหัสผ่าน?')
+        );
+      } else {
+        actions.append(
+          h('button', {
+            type: 'button',
+            class: 'btn-primary',
+            'data-act': 'cloudSignUp',
+            disabled: cloud.busy ? 'true' : null,
+          }, cloud.busy ? 'กำลังสมัครบัญชี...' : 'สมัครบัญชีเซฟออนไลน์')
+        );
+      }
+
+      authCard.append(
+        tabsRow,
+        emailField,
+        passField,
+        h('p', { class: 'card-desc' }, 'ใช้อีเมลที่จำได้จริงกันลืมรหัส หลังเข้าสู่ระบบเกมจะเทียบเซฟให้เลือกก่อนทับทุกครั้ง'),
+        actions
+      );
+      body.appendChild(authCard);
+    } else if (cloud.conflict && cloud.conflict.status === 'conflict') {
+      const { localMeta, cloudMeta, recommended } = cloud.conflict;
+      const preferCloud = recommended === 'use_cloud';
+      const conflictCard = h('div', { class: 'card-item cloud-card' });
+      conflictCard.append(
+        hIcon('div', { class: 'card-title' }, 'warn', 'พบเซฟทั้งในเครื่องและบนคลาวด์', 16),
+        h('p', { class: 'card-desc' }, 'กรุณาเลือกเซฟที่ต้องการใช้ก่อน ระบบจะยังไม่ทับข้อมูลอัตโนมัติจนกว่าคุณจะยืนยัน')
+      );
+
+      const grid = h('div', { class: 'cloud-conflict-grid' });
+      const localBox = h('div', { class: 'cloud-side-card' });
+      const localHead = h('div', { class: 'cloud-side-head' });
+      localHead.append(
+        h('span', { class: 'tag' }, 'ในเครื่อง'),
+        h('span', { class: 'cloud-side-meta' }, `v${localMeta.version || GAME_VERSION}`)
+      );
+      localBox.append(
+        localHead,
+        h('div', { class: 'cloud-side-name' }, localMeta.dormName),
+        h('div', { class: 'cloud-side-meta' }, `ปี ${localMeta.year} ส.${localMeta.week} · เงิน ${Number(localMeta.cash || 0).toLocaleString()} บาท`)
+      );
+
+      const cloudBox = h('div', { class: preferCloud ? 'cloud-side-card is-cloud is-recommended' : 'cloud-side-card is-cloud' });
+      const cloudHead = h('div', { class: 'cloud-side-head' });
+      cloudHead.appendChild(h('span', { class: 'tag' }, 'บนคลาวด์'));
+      if (preferCloud) {
+        cloudHead.appendChild(h('span', { class: 'cloud-status-pill is-connected' }, 'แนะนำ'));
+      }
+      cloudBox.append(
+        cloudHead,
+        h('div', { class: 'cloud-side-name' }, cloudMeta.dormName),
+        h('div', { class: 'cloud-side-meta' }, `ปี ${cloudMeta.year} ส.${cloudMeta.week} · เงิน ${Number(cloudMeta.cash || 0).toLocaleString()} บาท`),
+        h('div', { class: 'cloud-side-meta' }, `อัปเดตเมื่อ ${fmtDate(cloudMeta.updatedAt)}`)
+      );
+
+      grid.append(localBox, cloudBox);
+
+      const pickActions = h('div', { class: 'cloud-actions-stack' });
+      pickActions.append(
+        h('button', {
+          type: 'button',
+          class: preferCloud ? 'btn-primary' : 'btn-sage',
+          'data-act': 'cloudUseCloudSave',
+          disabled: cloud.busy ? 'true' : null,
+        }, cloud.busy ? 'กำลังโหลดเซฟ...' : 'โหลดเซฟจากคลาวด์'),
+        h('button', {
+          type: 'button',
+          class: preferCloud ? 'btn-ghost' : 'btn-primary',
+          'data-act': 'cloudKeepLocalAndUpload',
+          disabled: cloud.busy ? 'true' : null,
+        }, cloud.busy ? 'กำลังอัปโหลด...' : 'เก็บเซฟในเครื่อง & อัปขึ้นคลาวด์')
+      );
+
+      conflictCard.append(
+        grid,
+        h('p', { class: 'card-desc' }, 'หากเลือกโหลดเซฟจากคลาวด์ ระบบจะสำรองเซฟในเครื่องปัจจุบันลงช่องสำรอง (nlfh_save_bak_v1) ให้ก่อนโดยอัตโนมัติ'),
+        pickActions
+      );
+      body.appendChild(conflictCard);
+    } else {
+      const acctCard = h('div', { class: 'card-item cloud-card' });
+      const topRow = h('div', { class: 'card-top' });
+      topRow.append(
+        hIcon('span', { class: 'card-title' }, 'cloud', 'บัญชีเซฟออนไลน์', 16),
+        h('span', { class: 'cloud-status-pill is-connected' }, 'เชื่อมต่อแล้ว')
+      );
+      const isCloudEmpty = cloud.conflict && cloud.conflict.status === 'cloud_empty';
+      acctCard.append(
+        topRow,
+        h('div', { class: 'cloud-email-text' }, cloud.session.email || 'เข้าสู่ระบบแล้ว'),
+        h('p', { class: 'card-desc' }, isCloudEmpty
+          ? 'ยังไม่มีข้อมูลเซฟบนคลาวด์สำหรับบัญชีนี้ กดปุ่มด้านล่างเพื่ออัปโหลดเซฟในเครื่องขึ้นไปเก็บไว้ได้เลย'
+          : (cloud.lastSyncedAt
+            ? `ซิงก์ล่าสุดเมื่อ ${fmtDate(cloud.lastSyncedAt)} · ระบบจะซิงก์อัตโนมัติทุกสิ้นเดือน (เว้นช่วง 90 วินาที) และเมื่อสลับหน้าจอ`
+            : 'เชื่อมต่อแล้ว ระบบจะซิงก์อัตโนมัติทุกสิ้นเดือนและเมื่อสลับหน้าจอ'))
+      );
+
+      const actStack = h('div', { class: 'cloud-actions-stack' });
+      if (isCloudEmpty) {
+        actStack.appendChild(h('button', {
+          type: 'button',
+          class: 'btn-primary',
+          'data-act': 'cloudKeepLocalAndUpload',
+          disabled: cloud.busy ? 'true' : null,
+        }, cloud.busy ? 'กำลังอัปโหลด...' : 'อัปโหลดเซฟในเครื่องขึ้นคลาวด์'));
+      } else {
+        actStack.appendChild(h('button', {
+          type: 'button',
+          class: 'btn-primary',
+          'data-act': 'cloudSyncNow',
+          disabled: cloud.busy ? 'true' : null,
+        }, cloud.busy ? 'กำลังซิงก์...' : 'บันทึกขึ้นคลาวด์ตอนนี้'));
+      }
+      actStack.append(
+        h('button', {
+          type: 'button',
+          class: 'btn-sage',
+          'data-act': 'cloudCheckRemote',
+          disabled: cloud.busy ? 'true' : null,
+        }, 'ตรวจเทียบเซฟบนคลาวด์อีกครั้ง'),
+        h('button', {
+          type: 'button',
+          class: 'btn-ghost',
+          'data-act': 'cloudSignOut',
+          disabled: cloud.busy ? 'true' : null,
+        }, 'ออกจากระบบ'),
+        h('button', {
+          type: 'button',
+          class: 'btn-ghost cloud-danger-btn',
+          'data-act': 'cloudConfirmDelete',
+          disabled: cloud.busy ? 'true' : null,
+        }, 'ลบเซฟบนคลาวด์')
+      );
+      acctCard.appendChild(actStack);
+      body.appendChild(acctCard);
+    }
+
+    body.appendChild(h('button', { type: 'button', class: 'btn-ghost confirm-btn', 'data-act': 'openSettings' }, 'กลับหน้าตั้งค่า'));
+  } else if (activeKind === 'confirmDeleteCloudSave') {
+    titleEl.textContent = 'ยืนยันลบเซฟบนคลาวด์';
+    const warnCard = h('div', { class: 'card-item confirm-reset-card' });
+    warnCard.append(
+      hIcon('div', { class: 'card-title' }, 'warn', 'ต้องการลบเซฟบนคลาวด์ใช่หรือไม่?', 16),
+      h('p', { class: 'card-desc' }, 'การลบนี้จะลบเฉพาะข้อมูลเซฟที่เก็บไว้บนเซิร์ฟเวอร์ออนไลน์ ส่วนเซฟที่อยู่ในเครื่องนี้จะยังคงอยู่ครบตามปกติ')
+    );
+    const actStack = h('div', { class: 'cloud-actions-stack' });
+    actStack.append(
+      h('button', { type: 'button', class: 'btn-primary', 'data-act': 'cloudDeleteConfirmed' }, 'ยืนยันลบเซฟบนคลาวด์'),
+      h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openCloudSave' }, 'ยกเลิก')
+    );
+    warnCard.appendChild(actStack);
+    body.appendChild(warnCard);
   } else if (activeKind === 'decadeHistory') {
     titleEl.textContent = `ประวัติหมุดครบรอบ · ${getDormDisplayName(state)}`;
     const decList = Array.isArray(state.decadeReports) ? state.decadeReports : [];

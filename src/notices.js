@@ -18,9 +18,12 @@ export function shouldNotifyVersionChange(localVersion, remoteVersion) {
   }
 }
 
+export const IN_APP_CLOUD_BANNER_MSG = 'แนะนำกดเปิดใน Chrome/Safari หรือสมัครเซฟออนไลน์เพื่อกันเซฟหายเวลาแอปเด้ง';
+
 export function detectInAppBrowser(ua = typeof navigator !== 'undefined' ? navigator.userAgent : '') {
   const s = String(ua || '');
   if (/Line\//i.test(s)) return 'LINE';
+  if (/Messenger|Orca-Android/i.test(s)) return 'Messenger';
   if (/FBAN|FBAV|FB_IAB/i.test(s)) return 'Facebook';
   if (/Instagram/i.test(s)) return 'Instagram';
   if (/BytedanceWebview|TikTok/i.test(s)) return 'TikTok';
