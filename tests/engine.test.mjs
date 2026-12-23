@@ -272,7 +272,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
   assert.equal(ver.saveVersion, SAVE_VERSION);
-  assert.ok(sw.includes(`'nlfh-v${GAME_VERSION}'`), 'sw.js CACHE_NAME must match GAME_VERSION');
+  assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(sw), 'sw.js CACHE_NAME must match GAME_VERSION');
   assert.ok(html.includes(`content="${GAME_VERSION}"`), 'index.html meta app-version must match');
   assert.ok(html.includes(`./manifest.webmanifest?v=${GAME_VERSION}`), 'manifest link must include cache busting query');
   assert.ok(html.includes(`./assets/icons/apple-touch-icon-180.png?v=${GAME_VERSION}`), 'apple-touch-icon must include cache busting query');
@@ -4536,7 +4536,7 @@ test('v0.3.7: PWA manifest.webmanifest, 4 app icons (exact PNG dimensions), and 
 test('v0.3.7: sw.js skips version.json & cross-origin, precaches only existing files, syncs 6 version spots & passes safety gate', () => {
   const swPath = resolve(rootDir, 'sw.js');
   const swCode = readFileSync(swPath, 'utf8');
-  assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
+  assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
   assert.ok(swCode.includes("request.method !== 'GET'"), 'sw.js must bypass non-GET requests');
   assert.ok(swCode.includes('url.origin !== self.location.origin'), 'sw.js must bypass cross-origin requests');
   assert.ok(swCode.includes('version.json'), 'sw.js must explicitly bypass version.json');
@@ -4586,7 +4586,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/audio-bgm.js'"), 'sw.js PRECACHE_URLS must include ./src/audio-bgm.js');
   assert.ok(swCode.includes("'./src/audio-sfx.js'"), 'sw.js PRECACHE_URLS must include ./src/audio-sfx.js');
-  assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
+  assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
   assert.equal(GAME_VERSION, '0.3.17');
@@ -5163,7 +5163,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.17';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.17-live';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5617,24 +5617,54 @@ test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refre
   assert.equal(tooBig.code, 'SAVE_TOO_LARGE');
   assert.ok(tooBig.error.includes('600,000'));
 
+  let uploadedUrl = '';
   let uploadedBody = null;
   let uploadedHeaders = null;
+  let uploadedKeepalive = null;
   const st = createInitialState(31701);
   const upOk = await uploadCloudSave(st, {
     config: mockCfg,
     storage: store3,
     keepalive: true,
     fetchImpl: async (url, init) => {
+      uploadedUrl = url;
       uploadedBody = JSON.parse(init.body);
       uploadedHeaders = init.headers;
+      uploadedKeepalive = init.keepalive;
       return mockJsonResponse(200, [{ ...uploadedBody, updated_at: '2026-12-23T05:00:00Z' }]);
     },
   });
   assert.equal(upOk.ok, true);
+  assert.ok(uploadedUrl.includes('on_conflict=user_id,game_id'), 'uploadCloudSave must upsert with on_conflict=user_id,game_id');
+  assert.equal(uploadedKeepalive, true, 'uploadCloudSave must enable keepalive when JSON body < 60,000 bytes');
   assert.equal('updated_at' in uploadedBody, false, 'uploadCloudSave must not send updated_at');
   assert.equal(uploadedBody.game_id, 'nosy-landlord');
   assert.ok(uploadedBody.save_code.startsWith('NLFH1.'));
-  assert.ok(String(uploadedHeaders.Prefer || '').includes('merge-duplicates'));
+  assert.equal(uploadedHeaders.Prefer, 'resolution=merge-duplicates,return=representation');
+
+  // 4b. uploadCloudSave disables keepalive when JSON body >= 60,000 bytes (avoids ~64 KB browser abort)
+  let largeKeepalive = null;
+  let largeBodyBytes = 0;
+  const upLarge = await uploadCloudSave({
+    save_code: 'NLFH1.big.' + 'a'.repeat(61000),
+    app_version: '0.3.17',
+    save_year: 45,
+    save_week: 180,
+    dorm_name: 'หอใหญ่ซอย 9',
+    cash: 999999,
+  }, {
+    config: mockCfg,
+    storage: store3,
+    keepalive: true,
+    fetchImpl: async (_url, init) => {
+      largeKeepalive = init.keepalive;
+      largeBodyBytes = new TextEncoder().encode(init.body).length;
+      return mockJsonResponse(200, [{ updated_at: '2026-12-23T05:05:00Z' }]);
+    },
+  });
+  assert.equal(upLarge.ok, true);
+  assert.ok(largeBodyBytes >= 60000, 'test payload must exceed 60,000 bytes');
+  assert.equal(largeKeepalive, false, 'uploadCloudSave must set keepalive: false when JSON body >= 60,000 bytes');
 
   // 5. signOut clears auth session without touching local save; password reset & delete work
   store3.setItem(SAVE_KEY, JSON.stringify(st));
@@ -5794,9 +5824,10 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
   assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
-  // sw.js checks: v0.3.17 cache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  // sw.js checks: v0.3.17-live cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.17'"), 'sw.js must use nlfh-v0.3.17');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.17-live'"), 'sw.js must use nlfh-v0.3.17-live');
+  assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
   assert.ok(swCode.includes('/auth/v1/') && swCode.includes('/rest/v1/'), 'sw.js must bypass Supabase /auth/v1/ and /rest/v1/');

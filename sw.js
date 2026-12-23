@@ -5,7 +5,7 @@
  * Guide PNGs (assets/guide/*.png, ~1.53 MB total) are runtime-cached on first view to keep PWA install fast.
  */
 
-const CACHE_NAME = 'nlfh-v0.3.17';
+const CACHE_NAME = 'nlfh-v0.3.17-live';
 const CACHE_PREFIX = 'nlfh-';
 
 const PRECACHE_URLS = [

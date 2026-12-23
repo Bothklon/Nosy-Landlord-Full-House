@@ -17,6 +17,7 @@ import { exportSaveCode } from './save.js';
 
 export const AUTH_STORAGE_KEY = 'bothklon_auth_v1';
 export const CLOUD_TIMEOUT_MS = 9000;
+export const KEEPALIVE_MAX_BYTES = 60000;
 export const AUTO_SYNC_MONTH_INTERVAL_MS = 90000;
 export const AUTO_SYNC_HIDE_INTERVAL_MS = 30000;
 export const MANUAL_SYNC_INTERVAL_MS = 10000;
@@ -522,6 +523,14 @@ export async function fetchCloudSave(opts = {}) {
   return { ok: true, record: rows[0] || null, session: res.session };
 }
 
+function getUtf8ByteLength(str) {
+  const s = String(str || '');
+  if (typeof TextEncoder === 'function') {
+    return new TextEncoder().encode(s).length;
+  }
+  return s.length;
+}
+
 export async function uploadCloudSave(payload, opts = {}) {
   const cfg = resolveConfig(opts.config);
   if (!isCloudConfigured(cfg)) {
@@ -562,7 +571,7 @@ export async function uploadCloudSave(payload, opts = {}) {
     };
   }
 
-  const keepalive = Boolean(opts.keepalive);
+  const wantKeepalive = Boolean(opts.keepalive);
   const res = await runAuthedRequest(async (session, activeCfg) => {
     const base = normalizeBaseUrl(activeCfg.url);
     const url = `${base}/rest/v1/game_saves?on_conflict=user_id,game_id`;
@@ -577,16 +586,18 @@ export async function uploadCloudSave(payload, opts = {}) {
       dorm_name: dormName,
       cash,
     };
+    const bodyJson = JSON.stringify(bodyObj);
+    const useKeepalive = wantKeepalive && getUtf8ByteLength(bodyJson) < KEEPALIVE_MAX_BYTES;
     return fetchJsonWithTimeout(url, {
       method: 'POST',
-      keepalive,
+      keepalive: useKeepalive,
       headers: {
         apikey: activeCfg.publishableKey,
         Authorization: `Bearer ${session.accessToken}`,
         'Content-Type': 'application/json',
         Prefer: 'resolution=merge-duplicates,return=representation',
       },
-      body: JSON.stringify(bodyObj),
+      body: bodyJson,
     }, opts);
   }, opts);
 
