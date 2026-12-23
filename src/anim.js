@@ -172,13 +172,22 @@ export function resolveActorAnimPose(person, ctx = {}) {
   };
 }
 
+const stageAnimStateCache = new WeakMap();
+
 export function applyAnimPrefsToDom(stageEl, prefs, { hidden = false, speed = 1 } = {}) {
   if (!stageEl || !stageEl.classList) return;
   const enabled = prefs?.enabled !== false;
+  const isHidden = Boolean(hidden);
+  const scaleStr = String(computeSpeedAnimScale(speed));
+  const prev = stageAnimStateCache.get(stageEl);
+  if (prev && prev.enabled === enabled && prev.isHidden === isHidden && prev.scaleStr === scaleStr) {
+    return;
+  }
+  stageAnimStateCache.set(stageEl, { enabled, isHidden, scaleStr });
   stageEl.classList.toggle('anim-off', !enabled);
-  stageEl.classList.toggle('is-hidden', Boolean(hidden));
+  stageEl.classList.toggle('is-hidden', isHidden);
   if (stageEl.style && typeof stageEl.style.setProperty === 'function') {
-    stageEl.style.setProperty('--anim-speed-scale', String(computeSpeedAnimScale(speed)));
+    stageEl.style.setProperty('--anim-speed-scale', scaleStr);
   }
 }
 
@@ -335,6 +344,44 @@ function buildStressFxNode() {
   return g;
 }
 
+const actorVisualCache = new WeakMap();
+
+function getCachedActorEntry(worldEl, personId) {
+  let map = actorVisualCache.get(worldEl);
+  if (!map) {
+    map = new Map();
+    actorVisualCache.set(worldEl, map);
+  }
+  const existing = map.get(personId);
+  if (existing && existing.actorNode && existing.actorNode.isConnected !== false) {
+    return existing;
+  }
+  const actorNode = worldEl.querySelector(`.paper-actor[data-person-id="${personId}"]`);
+  if (!actorNode || typeof actorNode.querySelector !== 'function') {
+    map.delete(personId);
+    return null;
+  }
+  const whoNode = actorNode.querySelector('.who');
+  if (!whoNode) {
+    map.delete(personId);
+    return null;
+  }
+  const personWrap = whoNode.firstChild && typeof whoNode.firstChild.querySelector === 'function'
+    ? whoNode.firstChild
+    : null;
+  const entry = {
+    actorNode,
+    whoNode,
+    personWrap,
+    sleepPillow: personWrap ? personWrap.querySelector('.actor-sleep-pillow') : null,
+    sleepKit: personWrap ? personWrap.querySelector('.actor-sleep-kit') : null,
+    stressFx: personWrap ? personWrap.querySelector('.actor-stress-fx') : null,
+    zzzGroup: actorNode.querySelector('.actor-zzz-group'),
+  };
+  map.set(personId, entry);
+  return entry;
+}
+
 /**
  * Synchronizes live actor poses (sleep + blanket + Zzz, talk, stressed, happy, walk, idle)
  * directly on existing .paper-actor nodes in #actors-layer.
@@ -358,10 +405,9 @@ export function syncActorAnimVisuals(worldEl, state, ctx = {}) {
 
   for (const p of Object.values(state.persons || {})) {
     if (!p || p.status !== 'active') continue;
-    const actorNode = worldEl.querySelector(`.paper-actor[data-person-id="${p.id}"]`);
-    if (!actorNode || typeof actorNode.querySelector !== 'function') continue;
-    const whoNode = actorNode.querySelector('.who');
-    if (!whoNode) continue;
+    const entry = getCachedActorEntry(worldEl, p.id);
+    if (!entry) continue;
+    const { actorNode, whoNode, personWrap } = entry;
 
     const isWorking = actorNode.getAttribute('data-working') === '1';
     const isMoving = actorNode.getAttribute('data-moving') === '1';
@@ -396,59 +442,54 @@ export function syncActorAnimVisuals(worldEl, state, ctx = {}) {
     }
 
     // Lazily attach flat SVG sleep kit (pillow behind head, blanket+eyes in front) & stress FX
-    const personWrap = whoNode.firstChild;
-    if (personWrap && typeof personWrap.querySelector === 'function') {
-      let sleepPillow = personWrap.querySelector('.actor-sleep-pillow');
-      if (resolved.showSleepKit && !sleepPillow) {
-        sleepPillow = buildSleepPillowNode();
+    if (personWrap) {
+      if (resolved.showSleepKit && !entry.sleepPillow) {
+        entry.sleepPillow = buildSleepPillowNode();
         if (typeof personWrap.insertBefore === 'function' && personWrap.firstChild) {
-          personWrap.insertBefore(sleepPillow, personWrap.firstChild);
+          personWrap.insertBefore(entry.sleepPillow, personWrap.firstChild);
         } else {
-          personWrap.appendChild(sleepPillow);
+          personWrap.appendChild(entry.sleepPillow);
         }
       }
-      if (sleepPillow) {
+      if (entry.sleepPillow) {
         const wantDisp = resolved.showSleepKit ? 'inline' : 'none';
-        if (sleepPillow.getAttribute('display') !== wantDisp) {
-          sleepPillow.setAttribute('display', wantDisp);
+        if (entry.sleepPillow.getAttribute('display') !== wantDisp) {
+          entry.sleepPillow.setAttribute('display', wantDisp);
         }
       }
 
-      let sleepKit = personWrap.querySelector('.actor-sleep-kit');
-      if (resolved.showSleepKit && !sleepKit) {
-        sleepKit = buildSleepKitNode(p);
-        personWrap.appendChild(sleepKit);
+      if (resolved.showSleepKit && !entry.sleepKit) {
+        entry.sleepKit = buildSleepKitNode(p);
+        personWrap.appendChild(entry.sleepKit);
       }
-      if (sleepKit) {
+      if (entry.sleepKit) {
         const wantDisp = resolved.showSleepKit ? 'inline' : 'none';
-        if (sleepKit.getAttribute('display') !== wantDisp) {
-          sleepKit.setAttribute('display', wantDisp);
+        if (entry.sleepKit.getAttribute('display') !== wantDisp) {
+          entry.sleepKit.setAttribute('display', wantDisp);
         }
       }
 
-      let stressFx = personWrap.querySelector('.actor-stress-fx');
-      if (resolved.showStressFx && !stressFx) {
-        stressFx = buildStressFxNode();
-        personWrap.appendChild(stressFx);
+      if (resolved.showStressFx && !entry.stressFx) {
+        entry.stressFx = buildStressFxNode();
+        personWrap.appendChild(entry.stressFx);
       }
-      if (stressFx) {
+      if (entry.stressFx) {
         const wantDisp = resolved.showStressFx ? 'inline' : 'none';
-        if (stressFx.getAttribute('display') !== wantDisp) {
-          stressFx.setAttribute('display', wantDisp);
+        if (entry.stressFx.getAttribute('display') !== wantDisp) {
+          entry.stressFx.setAttribute('display', wantDisp);
         }
       }
     }
 
     // Attach unflipped Z z z directly on .paper-actor (outside .actor-flip) so it never mirrors or collides with Lv. pill
-    let zzzGroup = actorNode.querySelector('.actor-zzz-group');
-    if (resolved.showSleepKit && !zzzGroup) {
-      zzzGroup = buildSleepZzzNode();
-      actorNode.appendChild(zzzGroup);
+    if (resolved.showSleepKit && !entry.zzzGroup) {
+      entry.zzzGroup = buildSleepZzzNode();
+      actorNode.appendChild(entry.zzzGroup);
     }
-    if (zzzGroup) {
+    if (entry.zzzGroup) {
       const wantDisp = resolved.showSleepKit ? 'inline' : 'none';
-      if (zzzGroup.getAttribute('display') !== wantDisp) {
-        zzzGroup.setAttribute('display', wantDisp);
+      if (entry.zzzGroup.getAttribute('display') !== wantDisp) {
+        entry.zzzGroup.setAttribute('display', wantDisp);
       }
     }
   }

@@ -721,10 +721,7 @@ html[data-tutorial-pos="top"] #stage-bubbles {
   white-space: nowrap;
 }
 
-/* Paper Glide actor outer layer (driven directly in rAF by actor-motion.js — no CSS transition conflict) */
-.paper-actor {
-  will-change: transform;
-}
+/* Paper Glide actor outer layer (driven directly in rAF by actor-motion.js — avoid per-actor will-change on iOS) */
 
 @media (prefers-reduced-motion: reduce) {
   .room-bubble-btn, .float-badge, .svg-spotlight-ring {

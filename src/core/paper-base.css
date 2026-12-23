@@ -187,11 +187,11 @@
   to { transform: translateX(var(--go, 1200px)); }
 }
 
-/* Pause all decorative/actor SVG animations while panning/zooming, hidden tab, anim-off, or modal open */
-#stage.moving *,
-#stage.is-hidden *,
-#stage.anim-off *,
-#app:has(~ dialog[open]) #stage * {
+/* Pause animated SVG layers while panning/zooming, hidden tab, anim-off, or modal open (avoid universal * selector) */
+#stage.moving :is(.who, .actor-zzz, .fx-laundry-piece, .fx-lucky-cat-paw, .fx-neon-bulb, .waft, .cafe-waft, .neon, .zz, .fx-cloud, .room-pet, .pet-tail),
+#stage.is-hidden :is(.who, .actor-zzz, .fx-laundry-piece, .fx-lucky-cat-paw, .fx-neon-bulb, .waft, .cafe-waft, .neon, .zz, .fx-cloud, .room-pet, .pet-tail),
+#stage.anim-off :is(.who, .actor-zzz, .fx-laundry-piece, .fx-lucky-cat-paw, .fx-neon-bulb, .waft, .cafe-waft, .neon, .zz, .fx-cloud, .room-pet, .pet-tail),
+#app:has(~ dialog[open]) #stage :is(.who, .actor-zzz, .fx-laundry-piece, .fx-lucky-cat-paw, .fx-neon-bulb, .waft, .cafe-waft, .neon, .zz, .fx-cloud, .room-pet, .pet-tail) {
   animation-play-state: paused !important;
 }
 

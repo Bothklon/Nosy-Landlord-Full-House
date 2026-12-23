@@ -511,20 +511,52 @@ let isDraggingStage = false;
 let suppressClickUntil = 0;
 let lastPinchDist = 0;
 let lastPinchMid = null;
+let cachedStageRect = { width: 0, height: 0, left: 0, top: 0 };
+let cachedBoundsState = null;
+let cachedWorldBounds = null;
+let lastCamTransform = '';
+
+function refreshStageRect() {
+  const rect = stageEl.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0) {
+    cachedStageRect = { width: rect.width, height: rect.height, left: rect.left, top: rect.top };
+  }
+  return cachedStageRect;
+}
+
+function getCachedStageRect() {
+  if (cachedStageRect.width <= 0 || cachedStageRect.height <= 0) {
+    return refreshStageRect();
+  }
+  return cachedStageRect;
+}
+
+function getCachedBounds(st) {
+  if (!st) return null;
+  if (cachedBoundsState !== st || !cachedWorldBounds) {
+    cachedBoundsState = st;
+    cachedWorldBounds = getWorldBounds(st);
+  }
+  return cachedWorldBounds;
+}
 
 function applyCamera() {
   if (state) {
-    const rect = stageEl.getBoundingClientRect();
-    const bounds = getWorldBounds(state);
+    const rect = getCachedStageRect();
+    const bounds = getCachedBounds(state);
     cam = clampCamera(cam, rect.width, rect.height, bounds);
   }
-  worldEl.setAttribute('transform', `translate(${cam.x.toFixed(1)} ${cam.y.toFixed(1)}) scale(${cam.k.toFixed(3)})`);
+  const nextTf = `translate(${cam.x.toFixed(1)} ${cam.y.toFixed(1)}) scale(${cam.k.toFixed(3)})`;
+  if (nextTf !== lastCamTransform) {
+    lastCamTransform = nextTf;
+    worldEl.setAttribute('transform', nextTf);
+  }
 }
 
 function fitCamera(mode = cameraMode) {
   if (!state) return;
-  const rect = stageEl.getBoundingClientRect();
-  const bounds = getWorldBounds(state);
+  const rect = refreshStageRect();
+  const bounds = getCachedBounds(state);
   if (rect.width <= 0 || rect.height <= 0) return;
 
   cameraMode = mode === 'fitAll' ? 'fitAll' : 'play';
@@ -2066,17 +2098,18 @@ document.addEventListener('click', (e) => {
   handleAction(target);
 });
 
-// Pan & Pinch-Zoom (Uniform Scale) on #stage with pointer capture, drag threshold & midpoint zoom
+// Pan & Pinch-Zoom (Uniform Scale) on #stage with iOS-safe touch capture, drag threshold & midpoint zoom
 stageEl.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#zoom') || e.target.closest('.room-bubble-btn')) return;
-  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY });
+  refreshStageRect();
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, pointerType: e.pointerType });
 
   if (activePointers.size === 2) {
     isDraggingStage = true;
     timeCtrl.setPauseFlag('pointerHeld', true);
     stageEl.classList.add('moving');
     const pts = Array.from(activePointers.values());
-    const rect = stageEl.getBoundingClientRect();
+    const rect = getCachedStageRect();
     lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     lastPinchMid = {
       x: (pts[0].x + pts[1].x) / 2 - rect.left,
@@ -2098,7 +2131,10 @@ stageEl.addEventListener('pointermove', (e) => {
       const moved = Math.hypot(e.clientX - prev.startX, e.clientY - prev.startY);
       if (moved < DRAG_THRESHOLD_PX) return;
       isDraggingStage = true;
-      try { stageEl.setPointerCapture?.(e.pointerId); } catch {}
+      // Avoid explicit mid-move setPointerCapture on iOS Safari touch (triggers spurious lostpointercapture)
+      if (e.pointerType !== 'touch') {
+        try { stageEl.setPointerCapture?.(e.pointerId); } catch {}
+      }
       timeCtrl.setPauseFlag('pointerHeld', true);
       stageEl.classList.add('moving');
     }
@@ -2107,7 +2143,7 @@ stageEl.addEventListener('pointermove', (e) => {
     applyCamera();
   } else if (activePointers.size === 2) {
     const pts = Array.from(activePointers.values());
-    const rect = stageEl.getBoundingClientRect();
+    const rect = getCachedStageRect();
     const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     const mid = {
       x: (pts[0].x + pts[1].x) / 2 - rect.left,
@@ -2119,7 +2155,7 @@ stageEl.addEventListener('pointermove', (e) => {
     }
     if (lastPinchDist > 0 && dist > 0) {
       const factor = dist / lastPinchDist;
-      cam = zoomAroundPoint(cam, cam.k * factor, mid.x, mid.y, rect.width, rect.height, getWorldBounds(state));
+      cam = zoomAroundPoint(cam, cam.k * factor, mid.x, mid.y, rect.width, rect.height, getCachedBounds(state));
     }
     applyCamera();
     lastPinchDist = dist;
@@ -2161,7 +2197,9 @@ function endPointer(e) {
 }
 stageEl.addEventListener('pointerup', endPointer);
 stageEl.addEventListener('pointercancel', endPointer);
-stageEl.addEventListener('lostpointercapture', endPointer);
+stageEl.addEventListener('lostpointercapture', (e) => {
+  if (e.pointerType !== 'touch') endPointer(e);
+});
 window.addEventListener('blur', resetStagePointers);
 
 document.addEventListener('visibilitychange', () => {
@@ -2197,14 +2235,30 @@ window.addEventListener('pageshow', () => {
     audioBgm.setHidden(false);
   }
 });
-new ResizeObserver(() => fitCamera()).observe(stageEl);
+let lastObservedStageW = 0;
+new ResizeObserver(() => {
+  const prevW = lastObservedStageW;
+  const rect = refreshStageRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  if (prevW === 0 || Math.abs(rect.width - prevW) > 2) {
+    lastObservedStageW = rect.width;
+    fitCamera();
+  } else {
+    // Height-only jitter (e.g. iOS Safari address bar) must not reset the user's pan/zoom
+    applyCamera();
+  }
+}).observe(stageEl);
 
 // Main rAF loop (hardened against dt spikes, stuck pointerHeld & uncaught exceptions at 8x)
 const BUBBLE_TTL_MS = 8000;
 const MAX_LIFE_QUEUE = 8;
+const ANIM_VISUAL_SYNC_MS = 250;
 let lastTs = performance.now();
 let lastLoopTod = '';
 let lastLoopErrTs = 0;
+let lastLoopPaused = null;
+let lastAnimSyncTs = 0;
+let lastAnimSyncKey = '';
 function loop(ts) {
   const nowTs = Number.isFinite(ts) ? ts : performance.now();
   const rawDt = Number.isFinite(lastTs) ? (nowTs - lastTs) : 16;
@@ -2213,13 +2267,22 @@ function loop(ts) {
 
   try {
     if (state) {
+      if (isDraggingStage) {
+        // Dedicate 100% of frame budget to smooth panning while finger is dragging
+        return;
+      }
       syncPauseFlags();
       const ticks = timeCtrl.advance(safeDt);
     const snap = timeCtrl.getSnapshot();
     const running = timeCtrl.isRunning();
     updateTimeBarOnly(snap);
-    stageEl.dataset.tod = snap.timeOfDay;
-    stageEl.classList.toggle('is-paused', !running);
+    if (stageEl.dataset.tod !== snap.timeOfDay) {
+      stageEl.dataset.tod = snap.timeOfDay;
+    }
+    if (lastLoopPaused !== !running) {
+      lastLoopPaused = !running;
+      stageEl.classList.toggle('is-paused', !running);
+    }
     applyAnimPrefsToDom(stageEl, { enabled: uiState.sceneAnimEnabled }, {
       hidden: document.hidden,
       speed: snap.speed,
@@ -2249,12 +2312,18 @@ function loop(ts) {
       timeOfDay: snap.timeOfDay,
       weather: getSeasonInfo(state.week, state.mutator).isRainy ? 'rain' : 'clear',
     });
-    syncActorAnimVisuals(worldEl, state, {
-      timeOfDay: snap.timeOfDay,
-      isPaused: !running,
-      activeBanter: banterCtrl.getActiveBanter(),
-      animEnabled: uiState.sceneAnimEnabled !== false,
-    });
+    const activeBanter = banterCtrl.getActiveBanter();
+    const animSyncKey = `${snap.timeOfDay}|${running ? 1 : 0}|${uiState.sceneAnimEnabled !== false ? 1 : 0}|${activeBanter ? `${activeBanter.id}:${activeBanter.phase}` : ''}`;
+    if (animSyncKey !== lastAnimSyncKey || (running && (nowTs - lastAnimSyncTs) >= ANIM_VISUAL_SYNC_MS)) {
+      lastAnimSyncKey = animSyncKey;
+      lastAnimSyncTs = nowTs;
+      syncActorAnimVisuals(worldEl, state, {
+        timeOfDay: snap.timeOfDay,
+        isPaused: !running,
+        activeBanter,
+        animEnabled: uiState.sceneAnimEnabled !== false,
+      });
+    }
 
     // Bubble TTL (8000ms) & spawn cooldown decrement ONLY while timeCtrl.isRunning() === true
     if (running) {

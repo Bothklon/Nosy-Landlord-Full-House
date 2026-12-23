@@ -256,6 +256,7 @@ import {
 } from '../src/art.js';
 import { createActorMotion } from '../src/core/actor-motion.js';
 import { createRedrawController, computeStructureKey } from '../src/redraw.js';
+import { applyAnimPrefsToDom, syncActorAnimVisuals } from '../src/anim.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const data = await loadDataInNode();
@@ -267,7 +268,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.17');
+  assert.equal(GAME_VERSION, '0.3.18');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4589,7 +4590,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.17');
+  assert.equal(GAME_VERSION, '0.3.18');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5163,7 +5164,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.17-live';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.18';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5824,12 +5825,79 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
   assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
-  // sw.js checks: v0.3.17-live cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  // sw.js checks: v0.3.18 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.17-live'"), 'sw.js must use nlfh-v0.3.17-live');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.18'"), 'sw.js must use nlfh-v0.3.18');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
   assert.ok(swCode.includes('/auth/v1/') && swCode.includes('/rest/v1/'), 'sw.js must bypass Supabase /auth/v1/ and /rest/v1/');
   assert.ok(swCode.includes('url.origin !== self.location.origin'), 'sw.js must bypass cross-origin requests');
+});
+
+test('v0.3.18: iOS smooth panning & large-dorm performance guards (zero 60fps CSS invalidation, cached actor queries, no per-actor will-change)', () => {
+  // 1. applyAnimPrefsToDom must skip redundant style.setProperty / classList writes when state is unchanged
+  let setPropCount = 0;
+  let toggleCount = 0;
+  const fakeStage = {
+    classList: {
+      toggle() { toggleCount += 1; },
+    },
+    style: {
+      setProperty() { setPropCount += 1; },
+    },
+  };
+  applyAnimPrefsToDom(fakeStage, { enabled: true }, { hidden: false, speed: 1 });
+  applyAnimPrefsToDom(fakeStage, { enabled: true }, { hidden: false, speed: 1 });
+  applyAnimPrefsToDom(fakeStage, { enabled: true }, { hidden: false, speed: 1 });
+  assert.equal(setPropCount, 1, 'applyAnimPrefsToDom must not re-set --anim-speed-scale when unchanged');
+  assert.equal(toggleCount, 2, 'applyAnimPrefsToDom must not toggle classes when unchanged');
+  applyAnimPrefsToDom(fakeStage, { enabled: true }, { hidden: false, speed: 4 });
+  assert.equal(setPropCount, 2, 'applyAnimPrefsToDom must update when speed changes');
+
+  // 2. syncActorAnimVisuals caches DOM nodes per worldEl (0 querySelector calls on subsequent frames)
+  let queryCount = 0;
+  const attrs = new Map([['data-working', '0'], ['data-moving', '0'], ['data-pose', 'idle']]);
+  const whoAttrs = new Map([['class', 'who idle']]);
+  const fakeWho = {
+    firstChild: null,
+    getAttribute: (k) => whoAttrs.get(k) || null,
+    setAttribute: (k, v) => whoAttrs.set(k, v),
+  };
+  const fakeActor = {
+    isConnected: true,
+    getAttribute: (k) => attrs.get(k) || null,
+    setAttribute: (k, v) => attrs.set(k, v),
+    querySelector(sel) {
+      queryCount += 1;
+      if (sel === '.who') return fakeWho;
+      return null;
+    },
+  };
+  const fakeWorld = {
+    querySelector(sel) {
+      queryCount += 1;
+      if (sel === '.paper-actor[data-person-id="p1"]') return fakeActor;
+      return null;
+    },
+  };
+  const fakeState = {
+    heat: 0,
+    pageRisk: 0,
+    persons: { p1: { id: 'p1', status: 'active', mood: 65, traits: [] } },
+  };
+  syncActorAnimVisuals(fakeWorld, fakeState, { timeOfDay: 'morning', isPaused: false, animEnabled: true });
+  const afterFirst = queryCount;
+  assert.ok(afterFirst > 0);
+  syncActorAnimVisuals(fakeWorld, fakeState, { timeOfDay: 'morning', isPaused: false, animEnabled: true });
+  assert.equal(queryCount, afterFirst, 'syncActorAnimVisuals must reuse cached DOM refs with 0 querySelector calls');
+
+  // 3. Static CSS & main.js guards for iOS Safari panning
+  const paperCss = readFileSync(resolve(rootDir, 'src/paper.css'), 'utf8');
+  const baseCss = readFileSync(resolve(rootDir, 'src/core/paper-base.css'), 'utf8');
+  const mainJs = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
+  assert.equal(/\.paper-actor\s*\{[^}]*will-change\s*:\s*transform/i.test(paperCss), false, 'paper.css must not put will-change: transform on every .paper-actor');
+  assert.equal(baseCss.includes('#stage.moving *'), false, 'paper-base.css must not use universal #stage.moving * selector');
+  assert.ok(mainJs.includes("e.pointerType !== 'touch'"), 'main.js must avoid mid-move setPointerCapture on iOS Safari touch');
+  assert.ok(mainJs.includes('if (isDraggingStage)'), 'main.js rAF loop must yield frame budget while dragging stage');
 });

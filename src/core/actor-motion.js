@@ -54,10 +54,29 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   const actors = new Map();
   const domCache = new Map();
   let lastDescs = new Map();
+  let cachedActorsLayer = null;
+  let cachedStreetLayer = null;
+  let lastSyncedState = null;
+  let lastSyncedTod = '';
+  let syncAccumMs = 0;
+
+  function resolveLayerRefs() {
+    if (!rootEl || typeof rootEl.querySelector !== 'function') return;
+    if (!cachedActorsLayer || cachedActorsLayer.isConnected === false) {
+      cachedActorsLayer = rootEl.querySelector('#actors-layer');
+    }
+    if (!cachedStreetLayer || cachedStreetLayer.isConnected === false) {
+      cachedStreetLayer = rootEl.querySelector('#street-actors-layer');
+    }
+  }
 
   function bindWorld(nextWorldEl) {
     rootEl = nextWorldEl;
     domCache.clear();
+    cachedActorsLayer = null;
+    cachedStreetLayer = null;
+    lastSyncedState = null;
+    resolveLayerRefs();
     for (const [id, a] of actors.entries()) {
       applyActorDom(id, a);
     }
@@ -74,7 +93,17 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     const flip = typeof outer.querySelector === 'function'
       ? outer.querySelector('.actor-flip')
       : null;
-    const entry = { outer, flip };
+    const entry = {
+      outer,
+      flip,
+      lastState: null,
+      lastWorking: null,
+      lastMoving: null,
+      lastOpacity: null,
+      lastTransform: null,
+      lastFlipTransform: null,
+      lastCarryProp: undefined,
+    };
     domCache.set(id, entry);
     return entry;
   }
@@ -90,28 +119,43 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
         dom.outer.style.display = targetDisplay;
       }
     }
-    dom.outer.setAttribute('data-state', a.state);
-    dom.outer.setAttribute('data-working', a.desiredWorking ? '1' : '0');
-    dom.outer.setAttribute('data-moving', a.waypoints.length > 0 && !a.hidden ? '1' : '0');
-    dom.outer.setAttribute('opacity', a.opacity.toFixed(2));
+    const workingStr = a.desiredWorking ? '1' : '0';
+    const movingStr = a.waypoints.length > 0 && !a.hidden ? '1' : '0';
+    const opacityStr = a.opacity.toFixed(2);
+    if (dom.lastState !== a.state) {
+      dom.outer.setAttribute('data-state', a.state);
+      dom.lastState = a.state;
+    }
+    if (dom.lastWorking !== workingStr) {
+      dom.outer.setAttribute('data-working', workingStr);
+      dom.lastWorking = workingStr;
+    }
+    if (dom.lastMoving !== movingStr) {
+      dom.outer.setAttribute('data-moving', movingStr);
+      dom.lastMoving = movingStr;
+    }
+    if (dom.lastOpacity !== opacityStr) {
+      dom.outer.setAttribute('opacity', opacityStr);
+      dom.lastOpacity = opacityStr;
+    }
 
     if (!a.hidden) {
-      dom.outer.setAttribute(
-        'transform',
-        `translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) scale(${scale})`
-      );
+      const nextTransform = `translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) scale(${scale})`;
+      if (dom.lastTransform !== nextTransform) {
+        dom.outer.setAttribute('transform', nextTransform);
+        dom.lastTransform = nextTransform;
+      }
     }
 
     // Layer swap strictly at F1 door 99/1 threshold (never mid-stairs; check parentNode first)
-    if (rootEl && typeof rootEl.querySelector === 'function') {
+    if (rootEl) {
+      resolveLayerRefs();
       const desc = lastDescs.get(id);
       const thresholdY = desc?.streetThresholdY;
       const isOutside = Number.isFinite(thresholdY)
         ? a.y >= thresholdY
         : a.zone === 'street';
-      const targetLayer = isOutside
-        ? rootEl.querySelector('#street-actors-layer')
-        : rootEl.querySelector('#actors-layer');
+      const targetLayer = isOutside ? cachedStreetLayer : cachedActorsLayer;
       if (targetLayer && dom.outer.parentNode && dom.outer.parentNode !== targetLayer) {
         targetLayer.appendChild(dom.outer);
       }
@@ -125,13 +169,17 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
         && a.waypoints[0].kind !== 'hide_off_map'
         && !a.corridorPhase;
       const bobY = isWalking ? -Math.abs(Math.sin(a.bobPhase)) * 4.2 : 0;
-      dom.flip.setAttribute(
-        'transform',
-        `translate(0 ${bobY.toFixed(2)}) scale(${a.facing} 1)`
-      );
+      const nextFlip = `translate(0 ${bobY.toFixed(2)}) scale(${a.facing} 1)`;
+      if (dom.lastFlipTransform !== nextFlip) {
+        dom.flip.setAttribute('transform', nextFlip);
+        dom.lastFlipTransform = nextFlip;
+      }
     }
 
-    setActorCarryProp(dom.outer, a.carryProp);
+    if (dom.lastCarryProp !== a.carryProp) {
+      setActorCarryProp(dom.outer, a.carryProp);
+      dom.lastCarryProp = a.carryProp;
+    }
   }
 
   function nextRoomIdleDelayMs(timeOfDay) {
@@ -477,20 +525,26 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   }
 
   function step(dtMs, state, snap = {}) {
-    const timeOfDay = snap.timeOfDay || 'morning';
-    const descriptors = syncActors(state, timeOfDay);
-    // Strict pause safety: delta === 0 when paused/modal/dragging/hidden
+    // Strict pause safety: zero allocations & zero DOM work when paused/modal/dragging/hidden
     if (!snap.running || dtMs <= 0) {
       return { movedCount: 0 };
     }
-
+    const timeOfDay = snap.timeOfDay || 'morning';
     const safeDt = Math.min(dtMs, maxDtMs);
+    syncAccumMs += safeDt;
+    if (state !== lastSyncedState || timeOfDay !== lastSyncedTod || lastDescs.size === 0 || syncAccumMs >= 250) {
+      syncActors(state, timeOfDay);
+      lastSyncedState = state;
+      lastSyncedTod = timeOfDay;
+      syncAccumMs = 0;
+    }
+
     const dtSec = safeDt / 1000;
     const speedNum = Number(snap.speed) || 1;
     const speedScale = speedNum >= 8 ? 1.55 : speedNum >= 4 ? 1.35 : speedNum >= 2 ? 1.18 : 1.0;
     const reduced = Boolean(checkReducedMotion());
 
-    const descById = new Map(descriptors.map((d) => [d.id, d]));
+    const descById = lastDescs;
     let movedCount = 0;
 
     for (const [id, a] of actors.entries()) {
