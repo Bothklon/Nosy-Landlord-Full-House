@@ -321,7 +321,6 @@ export async function signUp(email, password, opts = {}) {
     method: 'POST',
     headers: {
       apikey: cfg.publishableKey,
-      Authorization: `Bearer ${cfg.publishableKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ email: check.email, password: check.password }),
@@ -363,7 +362,6 @@ export async function signIn(email, password, opts = {}) {
     method: 'POST',
     headers: {
       apikey: cfg.publishableKey,
-      Authorization: `Bearer ${cfg.publishableKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ email: check.email, password: check.password }),
@@ -398,7 +396,6 @@ export async function refreshSession(opts = {}) {
     method: 'POST',
     headers: {
       apikey: cfg.publishableKey,
-      Authorization: `Bearer ${cfg.publishableKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ refresh_token: current.refreshToken }),
@@ -456,7 +453,6 @@ export async function requestPasswordReset(email, opts = {}) {
     method: 'POST',
     headers: {
       apikey: cfg.publishableKey,
-      Authorization: `Bearer ${cfg.publishableKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ email: cleanEmail }),

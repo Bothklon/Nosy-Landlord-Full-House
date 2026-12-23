@@ -5489,9 +5489,13 @@ function mockJsonResponse(status, bodyObj) {
 }
 
 test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refreshSession), 600k limit & Thai errors', async () => {
-  // Default config is empty and reports polite Thai unconfigured status
-  assert.equal(isCloudConfigured(), false);
-  const unconf = await signIn('a@b.com', '123456', { storage: createMemStorage() });
+  // Production config is wired with Bothklon-cloud public publishable key; empty config still reports polite Thai status
+  assert.equal(isCloudConfigured(), true);
+  assert.equal(isCloudConfigured({ url: '', publishableKey: '' }), false);
+  const unconf = await signIn('a@b.com', '123456', {
+    config: { url: '', publishableKey: '' },
+    storage: createMemStorage(),
+  });
   assert.equal(unconf.ok, false);
   assert.equal(unconf.code, 'NOT_CONFIGURED');
   assert.ok(unconf.error.includes('ยังไม่เปิดเชื่อมต่อเซิร์ฟเวอร์'));
@@ -5503,17 +5507,23 @@ test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refre
     maxSaveChars: 600000,
   };
 
-  // 1. signUp when Confirm Email is ON (no access_token returned)
+  // 1. signUp when Confirm Email is ON (no access_token returned) + apikey-only header (no Authorization)
   const store1 = createMemStorage();
+  let signUpHeaders = null;
   const upConfirm = await signUp('landlord@soi9.th', 'secret123', {
     config: mockCfg,
     storage: store1,
-    fetchImpl: async () => mockJsonResponse(200, { user: { id: 'u1', email: 'landlord@soi9.th' } }),
+    fetchImpl: async (_url, init) => {
+      signUpHeaders = init.headers;
+      return mockJsonResponse(200, { user: { id: 'u1', email: 'landlord@soi9.th' } });
+    },
   });
   assert.equal(upConfirm.ok, true);
   assert.equal(upConfirm.needsEmailConfirm, true);
   assert.ok(upConfirm.message.includes('ยืนยันบัญชี'));
   assert.equal(loadAuthSession(store1), null);
+  assert.equal(signUpHeaders.apikey, mockCfg.publishableKey);
+  assert.equal('Authorization' in signUpHeaders, false, 'signUp must send sb_publishable key in apikey only, not Authorization');
 
   // 2. signUp when Confirm Email is OFF (immediate session)
   const store2 = createMemStorage();
@@ -5531,14 +5541,16 @@ test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refre
   assert.equal(upDirect.needsEmailConfirm, false);
   assert.equal(loadAuthSession(store2)?.accessToken, 'tok_initial');
 
-  // 3. signIn + 401 triggers single automatic refreshSession + retry on fetchCloudSave
+  // 3. signIn (apikey-only) + 401 triggers single automatic refreshSession (apikey-only) + retry on fetchCloudSave (Bearer access_token)
   const store3 = createMemStorage();
   let calls = [];
+  let signInHeaders = null;
   const resIn = await signIn('landlord@soi9.th', 'secret123', {
     config: mockCfg,
     storage: store3,
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, init) => {
       calls.push(url);
+      signInHeaders = init.headers;
       return mockJsonResponse(200, {
         access_token: 'tok_old',
         refresh_token: 'ref_1',
@@ -5548,15 +5560,20 @@ test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refre
     },
   });
   assert.equal(resIn.ok, true);
+  assert.equal(signInHeaders.apikey, mockCfg.publishableKey);
+  assert.equal('Authorization' in signInHeaders, false, 'signIn must send sb_publishable key in apikey only, not Authorization');
 
   let restTries = 0;
+  let refreshHeaders = null;
+  let restAuthHeaders = [];
   const fetched = await fetchCloudSave({
     config: mockCfg,
     storage: store3,
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, init) => {
       calls.push(url);
       if (url.includes('/rest/v1/game_saves')) {
         restTries += 1;
+        restAuthHeaders.push(init.headers.Authorization);
         if (restTries === 1) return mockJsonResponse(401, { message: 'JWT expired' });
         return mockJsonResponse(200, [{
           save_code: 'NLFH1.abc.def',
@@ -5569,6 +5586,7 @@ test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refre
         }]);
       }
       if (url.includes('grant_type=refresh_token')) {
+        refreshHeaders = init.headers;
         return mockJsonResponse(200, {
           access_token: 'tok_refreshed',
           refresh_token: 'ref_2',
@@ -5583,6 +5601,8 @@ test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refre
   assert.equal(restTries, 2);
   assert.equal(fetched.record?.save_week, 48);
   assert.equal(loadAuthSession(store3)?.accessToken, 'tok_refreshed');
+  assert.equal('Authorization' in refreshHeaders, false, 'refreshSession must not send publishable key in Authorization');
+  assert.deepEqual(restAuthHeaders, ['Bearer tok_old', 'Bearer tok_refreshed']);
 
   // 4. uploadCloudSave checks 600,000 char ceiling and never sends updated_at
   const tooBig = await uploadCloudSave({
@@ -5624,11 +5644,16 @@ test('v0.3.17: cloud-save auth (signUp w/ & w/o email confirm, signIn, 401 refre
     fetchImpl: async () => mockJsonResponse(204, null),
   });
   assert.equal(delRes.ok, true);
+  let resetHeaders = null;
   const resetRes = await requestPasswordReset('landlord@soi9.th', {
     config: mockCfg,
-    fetchImpl: async () => mockJsonResponse(200, {}),
+    fetchImpl: async (_url, init) => {
+      resetHeaders = init.headers;
+      return mockJsonResponse(200, {});
+    },
   });
   assert.equal(resetRes.ok, true);
+  assert.equal('Authorization' in resetHeaders, false, 'requestPasswordReset must not send publishable key in Authorization');
   const outRes = await signOut({
     config: mockCfg,
     storage: store3,
@@ -5766,6 +5791,8 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
     assert.equal(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u23E9-\u23FA\u25B6\u2605]/u.test(txt), false, `${name} must have zero emojis`);
   }
   assert.equal(/eyJ[A-Za-z0-9_-]{20,}/.test(cloudConfigSrc), false, 'cloud-config must not contain hardcoded JWT/service_role token');
+  assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
+  assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
   // sw.js checks: v0.3.17 cache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
