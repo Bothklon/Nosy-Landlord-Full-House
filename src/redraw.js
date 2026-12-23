@@ -10,12 +10,14 @@
 import { getUnlockStatus, getCollectionProgress } from './engine.js';
 import { syncActorAnimVisuals } from './anim.js';
 import { syncRoomPetsLayer } from './pets.js';
+import { syncVehiclesLayer } from './vehicles.js';
 import { B1_GROUND_GAP } from './theme/dorm-scenes.js';
 import {
   DIM,
   floorTopY,
   floorBaseY,
   slotLeftX,
+  getWorldBounds,
   getBuildingBakeBox,
   createNightClueBadge,
   renderBuildingWorld,
@@ -78,7 +80,7 @@ export function computeStructureKey(state, tutorialTarget) {
   return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${communalSig}#${themeSig}#${activeIds}#${tutorialTarget || ''}`;
 }
 
-export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null, banterCtrl = null } = {}) {
+export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null, banterCtrl = null, vehicleCtrl = null } = {}) {
   let lastStructureKey = '';
   let lastTimeOfDay = '';
   let lastSeasonKey = '';
@@ -98,6 +100,13 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
 
     // 1b. Sync live room pets (#room-pets-layer inside #actors-layer) with zero rebake delta
     syncRoomPetsLayer(worldEl, state, { timeOfDay, slotLeftX, floorBaseY, DIM });
+
+    // 1c. Sync live SVG vehicles (B1 parked, curb overflow + hitboxes, commute trips) with zero rebake delta
+    if (vehicleCtrl) {
+      vehicleCtrl.syncVehicles(state, timeOfDay);
+    } else {
+      syncVehiclesLayer(worldEl, state, { DIM, slotLeftX, floorTopY, bounds: getWorldBounds(state) }, { timeOfDay });
+    }
 
     // 2. Patch .night-clue-badge on each built room in #layer-hits (never invalidates Baked plates!)
     for (const roomObj of Object.values(state.rooms || {})) {
@@ -153,6 +162,9 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
       }
       if (banterCtrl) {
         banterCtrl.bindWorld(worldEl);
+      }
+      if (vehicleCtrl) {
+        vehicleCtrl.bindWorld(worldEl);
       }
       patchDynamicVisuals(state, timeOfDay, animCtx);
       triggerBake(state, key, timeOfDay);

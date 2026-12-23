@@ -5,6 +5,7 @@
 
 import { loadDataInBrowser } from './data-store.js';
 import { spawnMascotPetFx } from './pets.js';
+import { createVehicleController } from './vehicles.js';
 import {
   GAME_VERSION,
   initGameData,
@@ -77,6 +78,12 @@ import {
   resolveArcChoice,
   resolvePoliceRaid,
   resolvePageExpose,
+  assignParkingSlot,
+  unassignParkingSlot,
+  setParkingFee,
+  setCurbPolicy,
+  resolveCurbVehicleAction,
+  resolveCurbDrama,
   getMutatorMeta,
   evaluateEnding,
   continueEndlessMode,
@@ -117,6 +124,7 @@ import {
   getWorldBounds,
   getOutputAnchor,
   floorTopY,
+  slotLeftX,
   getStairwellCenterX,
   clampCamera,
   zoomAroundPoint,
@@ -257,6 +265,12 @@ const audioBgm = createAudioBgm({ audioSfx, prefs: initialAudioPrefs });
 ensureShadowboxDefs(sceneEl);
 const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
 const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), { visRng });
+const vehicleCtrl = createVehicleController(worldEl, (st) => ({
+  DIM,
+  slotLeftX,
+  floorTopY,
+  bounds: getWorldBounds(st || state),
+}));
 const banterCtrl = createBanterController(worldEl, {
   actorMotion,
   visRng,
@@ -266,7 +280,7 @@ const banterCtrl = createBanterController(worldEl, {
     return { minX: DIM.padX, maxX: DIM.padX + b.buildingW };
   },
 });
-const redrawCtrl = createRedrawController(worldEl, { actorMotion, layerBaker, banterCtrl });
+const redrawCtrl = createRedrawController(worldEl, { actorMotion, layerBaker, banterCtrl, vehicleCtrl });
 if (typeof window !== 'undefined') {
   window.__nlfhBake = Object.freeze({
     getStats: () => layerBaker.getStats(),
@@ -350,6 +364,17 @@ if (typeof window !== 'undefined') {
       ...(overrides || {}),
     }),
     clear: () => banterCtrl.clear(),
+  });
+  window.__nlfhVehicles = Object.freeze({
+    getSnapshot: () => vehicleCtrl.getSnapshot(),
+    sync: (tod) => state && vehicleCtrl.syncVehicles(state, tod || timeCtrl.getSnapshot().timeOfDay),
+    triggerTrip: (pid, dir) => state && vehicleCtrl.triggerCommuteTrip(pid, state, dir),
+    step: (dtMs, overrides) => state && vehicleCtrl.step(dtMs, state, {
+      running: true,
+      speed: timeCtrl.getSnapshot().speed || 1,
+      timeOfDay: timeCtrl.getSnapshot().timeOfDay,
+      ...(overrides || {}),
+    }),
   });
   window.__nlfhEnding = Object.freeze({
     getEnding: () => state?.endingReached || null,
@@ -440,6 +465,7 @@ if (typeof window !== 'undefined') {
       state = startNewGameWithMutator(mutatorId || null, Date.now());
       saveLocal(state);
       actorMotion.reset();
+      vehicleCtrl.reset();
       banterCtrl.clear();
       fitCamera();
       renderAll(true);
@@ -905,6 +931,7 @@ function handleAction(target) {
     state = createInitialState({ seed: Date.now(), customDormName: chosenName });
     persistState(state);
     actorMotion.reset();
+    vehicleCtrl.reset();
     banterCtrl.clear();
     appEl.classList.remove('is-modal-open', 'is-title-open');
     fitCamera('play');
@@ -1470,6 +1497,57 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'openCurbVehicle') {
+    uiState.modal = { kind: 'curb_vehicle', personId: target.dataset.personId || '' };
+    renderAll();
+    return;
+  }
+  if (act === 'adjustParkingFee') {
+    const delta = Number(target.dataset.delta) || 0;
+    const nextFee = Math.max(0, Math.min(2000, Math.round((state.parking?.monthlyFee ?? 450) + delta)));
+    const res = setParkingFee(state, nextFee);
+    if (res.ok) commit(res.state, `ปรับค่าจอดรถ B1 เป็น ${res.monthlyFee.toLocaleString()} บาท/เดือน`);
+    return;
+  }
+  if (act === 'setCurbPolicy') {
+    const res = setCurbPolicy(state, target.dataset.policy);
+    if (res.ok) commit(res.state, 'อัปเดตนโยบายจอดรถหน้าหอเรียบร้อย');
+    return;
+  }
+  if (act === 'assignParking') {
+    const res = assignParkingSlot(state, target.dataset.slotId, target.dataset.personId);
+    if (!res.ok) return showToast('จัดช่องจอดไม่สำเร็จ');
+    commit(res.state, `จัดช่องจอด ${res.slotId} เรียบร้อย`);
+    return;
+  }
+  if (act === 'unassignParking') {
+    const res = unassignParkingSlot(state, target.dataset.slotId);
+    if (!res.ok) return showToast('ยกเลิกช่องจอดไม่สำเร็จ');
+    commit(res.state, 'นำรถออกจากช่องจอดแล้ว');
+    return;
+  }
+  if (act === 'curbVehicleAction') {
+    const pid = target.dataset.personId;
+    const cAct = target.dataset.curbAct;
+    const res = resolveCurbVehicleAction(state, pid, cAct);
+    if (!res.ok) {
+      if (res.error === 'ALREADY_ACTED_THIS_WEEK') return showToast('จัดการรถคันนี้ไปแล้วในสัปดาห์นี้');
+      if (res.error === 'OVER_BUDGET') return showToast('ค่าจอดเกินงบที่ผู้เช่ารับได้');
+      return showToast('ดำเนินการไม่สำเร็จในตอนนี้');
+    }
+    if (cAct === 'move_b1') {
+      uiState.modal = { kind: 'building', tab: 'communal', zone: 'B1' };
+      commit(res.state, `ย้ายรถเข้าช่องจอด ${res.slotId} เรียบร้อย`);
+    } else if (cAct === 'fine') {
+      uiState.modal = null;
+      spawnFloatBadge(floatsEl, '+250 บ.', 'pos');
+      commit(res.state, 'ปรับเงินรถจอดหน้าหอเรียบร้อย (+250 บาท)');
+    } else {
+      uiState.modal = null;
+      commit(res.state, 'เตือนลูกบ้านเรื่องจอดรถหน้าหอแล้ว');
+    }
+    return;
+  }
   if (act === 'switchBuildingTab') {
     const nextTab = target.dataset.tab || 'structure';
     uiState.modal = {
@@ -1673,6 +1751,7 @@ function handleAction(target) {
     uiState.cloud.statusMsg = 'โหลดเซฟจากคลาวด์เรียบร้อย (สำรองเซฟเดิมไว้ในเครื่องแล้ว)';
     uiState.hasSavedGame = true;
     actorMotion.reset();
+    vehicleCtrl.reset();
     banterCtrl.clear();
     fitCamera();
     renderAll(true);
@@ -2075,6 +2154,16 @@ function handleAction(target) {
     }
     return;
   }
+  if (act === 'pickCurbDramaChoice' && state.pendingEvent?.type === 'curb_drama') {
+    const prevCash = Number(state.cash || 0);
+    const res = resolveCurbDrama(state, Number(target.dataset.idx));
+    if (res.ok) {
+      const diff = Math.round(Number(res.state.cash || 0) - prevCash);
+      if (diff !== 0) spawnFloatBadge(floatsEl, `${diff > 0 ? '+' : ''}${diff.toLocaleString()} บ.`, diff > 0 ? 'pos' : 'warn');
+      commit(res.state, diff > 0 ? `ปรับรถจอดล้นหน้าหอ (+${diff.toLocaleString()} บาท)` : 'จัดระเบียบหน้าหอเรียบร้อย');
+    }
+    return;
+  }
   if (act === 'ackAnnualAward' && state.pendingEvent?.type === 'annual_award') {
     const res = resolveAnnualAward(state);
     if (res.ok) commit(res.state, 'เก็บถ้วยรางวัลเข้าหน้าทะเบียนหอแล้ว!');
@@ -2158,6 +2247,7 @@ function handleAction(target) {
       state = startNewGameWithMutator(mutId, Date.now(), chosenName);
       persistState(state);
       actorMotion.reset();
+      vehicleCtrl.reset();
       banterCtrl.clear();
       fitCamera();
       renderAll(true);
@@ -2168,6 +2258,7 @@ function handleAction(target) {
       state = createInitialState({ seed: Date.now(), customDormName: chosenName });
       saveLocal(state);
       actorMotion.reset();
+      vehicleCtrl.reset();
       banterCtrl.clear();
       fitCamera();
       renderAll(true);
@@ -2411,6 +2502,11 @@ function loop(ts) {
       });
     }
     actorMotion.step(safeDt, state, {
+      running: running && uiState.sceneAnimEnabled !== false,
+      speed: snap.speed,
+      timeOfDay: snap.timeOfDay,
+    });
+    vehicleCtrl.step(safeDt, state, {
       running: running && uiState.sceneAnimEnabled !== false,
       speed: snap.speed,
       timeOfDay: snap.timeOfDay,

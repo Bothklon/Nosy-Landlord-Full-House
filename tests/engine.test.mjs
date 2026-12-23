@@ -22,6 +22,19 @@ import {
   ALLEY_MASCOTS,
   resolveRoomPetInfo,
 } from '../src/pets.js';
+import {
+  computeCurbSlotCenters,
+  computeVehicleLayout,
+  syncVehiclesLayer,
+  createVehicleController,
+  VEHICLE_CURB_LANE_OFFSET_Y,
+  VEHICLE_DRIVE_LANE_OFFSET_Y,
+  CURB_MIN_SPACING_WORLD,
+  CURB_HIT_W,
+  CURB_HIT_H,
+  OVERFLOW_BADGE_HIT_W,
+  OVERFLOW_BADGE_HIT_H,
+} from '../src/vehicles.js';
 import { CLOUD_CONFIG } from '../src/cloud-config.js';
 import {
   AUTH_STORAGE_KEY,
@@ -201,6 +214,18 @@ import {
   continueEndlessMode,
   startNewGameWithMutator,
   hasAnyNaN,
+  VALID_VEHICLE_TYPES,
+  CURB_GRACE_QUOTA,
+  DEFAULT_PARKING_FEE,
+  deriveVehicleType,
+  getCurbParkedList,
+  pruneParkingAssignments,
+  assignParkingSlot,
+  unassignParkingSlot,
+  setParkingFee,
+  setCurbPolicy,
+  resolveCurbVehicleAction,
+  resolveCurbDrama,
 } from '../src/engine.js';
 import { shouldNotifyVersionChange } from '../src/notices.js';
 import { WEEK_DURATION_MS, PAUSE_REASONS, createTimeController } from '../src/time.js';
@@ -282,7 +307,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.24');
+  assert.equal(GAME_VERSION, '0.3.25');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -1567,7 +1592,7 @@ test('v0.2.0: every genetics.js trait renders cleanly in lineless createPersonGr
   }
 });
 
-test('v0.2.1: zero street vehicles in rendered scene and CSS, and zero "Heat" in Thai UI strings', () => {
+test('v0.2.1 / Phase 3: zero legacy .fx-vehicle CSS, live vehicles stay strictly in asphalt road lanes (never sidewalk), and zero "Heat" in Thai UI strings', () => {
   let s = createInitialState(995);
   s.cash = 80000;
   s = buildStairs(s, 2).state;
@@ -1607,8 +1632,17 @@ test('v0.2.1: zero street vehicles in rendered scene and CSS, and zero "Heat" in
   try {
     const world = makeMockNode('g');
     renderBuildingWorld(world, s, { timeOfDay: 'morning' });
-    const vehicles = findAll(world, (n) => (n.attrs.class || '').includes('fx-vehicle'));
-    assert.equal(vehicles.length, 0, 'rendered world must contain zero .fx-vehicle elements');
+    const legacyFx = findAll(world, (n) => (n.attrs.class || '').includes('fx-vehicle'));
+    assert.equal(legacyFx.length, 0, 'rendered world must contain zero legacy .fx-vehicle elements');
+    const streetY = floorTopY(s, 1) + DIM.floor;
+    const curbNodes = findAll(world, (n) => (n.attrs.class || '').includes('curb-vehicle'));
+    for (const cn of curbNodes) {
+      const m = (cn.attrs.transform || '').match(/translate\(([-\d.]+)\s+([-\d.]+)\)/);
+      assert.ok(m, 'curb vehicle must have translate transform');
+      assert.ok(Number(m[2]) >= streetY + 44, 'curb vehicle must stay on asphalt lane (>= streetY + 44), never sidewalk');
+    }
+    const filterNodes = findAll(world, (n) => n.tag === 'filter' || String(n.attrs.filter || '').includes('blur'));
+    assert.equal(filterNodes.length, 0, 'rendered world must have zero <filter>/blur');
   } finally {
     globalThis.document = prevDoc;
   }
@@ -4602,7 +4636,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.24');
+  assert.equal(GAME_VERSION, '0.3.25');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5177,7 +5211,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.24';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.25';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5840,7 +5874,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.24'"), 'sw.js must use nlfh-v0.3.24');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.25'"), 'sw.js must use nlfh-v0.3.25');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6452,7 +6486,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.24';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.25';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -6764,4 +6798,843 @@ test('v0.3.24: layer-baker enforces stricter iOS canvas safety clamp for giant 1
   assert.ok(dprDesk > dprIOS, 'iOS clamp should be stricter than desktop on giant dorms');
   assert.ok(2400 * dprDesk <= MAX_CANVAS_SIDE + 0.5);
   assert.ok((2400 * dprDesk) * (2400 * dprDesk) <= MAX_CANVAS_AREA + 200);
+});
+
+test('Phase 1 (B1 Motion): actors route down to B1 amenities via ramp, stay in #actors-layer (never #street-actors-layer), respect pause/reduced-motion & 0 RNG drift', () => {
+  let s = createInitialState(32501);
+  s.cash = 120000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  for (let sl = 1; sl < 5; sl += 1) s = buildRoom(s, 2, sl, 1).state;
+  const appId = s.applicants[0].id;
+  s.applicants[0].shift = 'night'; // awake & at home during morning
+  const acc = acceptApplicant(s, appId, r1.roomId);
+  assert.equal(acc.ok, true);
+  s = acc.state;
+  s.persons[acc.personId].moveInWeek = 1; // settled in room (not walking in from street move-in)
+
+  // Build B1 parking (3 slots at startSlot 0) + storage (1 slot at startSlot 3)
+  const pRes = buildCommunalAmenity(s, 'B1', 'parking');
+  assert.equal(pRes.ok, true);
+  s = pRes.state;
+  const stRes = buildCommunalAmenity(s, 'B1', 'storage');
+  assert.equal(stRes.ok, true);
+  s = stRes.state;
+
+  const adapter = createDormMotionAdapter();
+  const descs = adapter.listActors(s, 'morning');
+  const desc = descs.find((d) => d.id === acc.personId);
+  assert.ok(desc, 'actor descriptor must exist');
+  assert.equal(desc.b1Targets.length, 2, 'must expose both B1 amenities as b1Targets');
+  const expectedB1Y = floorTopY(s, 1) + DIM.floor + 108 + 92 - 10;
+  assert.equal(desc.b1Y, expectedB1Y, 'b1Y must match streetY + B1_GROUND_GAP + B1_HEIGHT - 10');
+  assert.ok(desc.b1Y > desc.streetThresholdY, 'B1 floor Y is strictly below streetThresholdY');
+
+  // 1. Route F2 room -> B1 storage and back
+  const target = desc.b1Targets.find((t) => t.amenityId === 'storage');
+  const routeDown = computeStairGlideRoute(
+    s,
+    { x: desc.homePos.x, y: desc.homePos.y, floor: 2, zone: 'room', doorX: desc.doorX, slot: 0 },
+    { x: target.x, y: target.y, floor: -1, zone: 'b1' },
+    { corridorWarp: true, streetY: desc.streetY }
+  );
+  const b1RampPts = routeDown.filter((pt) => pt.kind === 'b1_ramp');
+  assert.ok(b1RampPts.length >= 2, 'route down to B1 must pass through B1 ramp');
+  for (const pt of b1RampPts) {
+    assert.ok(pt.x >= DIM.padX + 4 && pt.x <= DIM.padX + DIM.core - 4, 'B1 ramp X must stay inside B1 access core');
+    assert.equal(pt.zone, 'b1');
+    assert.equal(pt.floor, -1);
+  }
+  const lastDown = routeDown[routeDown.length - 1];
+  assert.equal(lastDown.floor, -1);
+  assert.equal(lastDown.zone, 'b1');
+  assert.equal(lastDown.y, expectedB1Y);
+
+  // 2. Live motion stepping with mock DOM layers: actor must NEVER move into #street-actors-layer
+  function makeLayer(id) {
+    const node = {
+      id,
+      attrs: { id },
+      children: [],
+      isConnected: true,
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) {
+        if (child.parentNode && child.parentNode.children) {
+          const i = child.parentNode.children.indexOf(child);
+          if (i >= 0) child.parentNode.children.splice(i, 1);
+        }
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+    };
+    return node;
+  }
+  const actorsLayer = makeLayer('actors-layer');
+  const streetLayer = makeLayer('street-actors-layer');
+  const flipEl = { attrs: {}, setAttribute(k, v) { this.attrs[k] = String(v); } };
+  const actorEl = {
+    attrs: { 'data-person-id': acc.personId },
+    style: {},
+    isConnected: true,
+    parentNode: null,
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k]; },
+    querySelector(sel) { return sel === '.actor-flip' ? flipEl : null; },
+  };
+  actorsLayer.appendChild(actorEl);
+
+  const mockWorld = {
+    querySelector(sel) {
+      if (sel === '#actors-layer') return actorsLayer;
+      if (sel === '#street-actors-layer') return streetLayer;
+      if (sel === `.paper-actor[data-person-id="${acc.personId}"]`) return actorEl;
+      return null;
+    },
+  };
+
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+  const motion = createActorMotion(mockWorld, adapter, {
+    prefersReducedMotion: () => true,
+  });
+  motion.syncActors(s, 'morning');
+  assert.equal(motion.triggerB1Errand(acc.personId, s, 'storage'), true);
+
+  // Pause safety (dt === 0 or running === false)
+  const pausedRes = motion.step(0, s, { running: true, timeOfDay: 'morning', speed: 1 });
+  assert.equal(pausedRes.movedCount, 0);
+  const pausedRes2 = motion.step(50, s, { running: false, timeOfDay: 'morning', speed: 1 });
+  assert.equal(pausedRes2.movedCount, 0);
+
+  let reachedB1 = false;
+  let returnedHome = false;
+  for (let i = 0; i < 600; i += 1) {
+    motion.step(50, s, { running: true, timeOfDay: 'morning', speed: 2 });
+    const snap = motion.getActorSnapshot(acc.personId);
+    assert.equal(snap.parentLayer, 'actors-layer', `step ${i}: B1 errand must NEVER enter #street-actors-layer`);
+    assert.equal(streetLayer.children.length, 0, 'streetLayer must remain empty during B1 errand');
+    if (snap.zone === 'b1' && snap.y >= expectedB1Y - 1) reachedB1 = true;
+    if (reachedB1 && snap.zone === 'room' && snap.remainingWaypoints === 0) {
+      returnedHome = true;
+      break;
+    }
+  }
+  assert.equal(reachedB1, true, 'actor must reach B1 floor during B1 errand');
+  assert.equal(returnedHome, true, 'actor must climb back up from B1 to room');
+  assert.equal(s.rngState, rngBefore, 'B1 motion must not mutate rngState');
+  assert.equal(s.hrRngState, hrBefore, 'B1 motion must not mutate hrRngState');
+});
+
+test('Phase 2 (Parking & Curb Loop): legacy backfill (0 NaN, 0 RNG drift), scooter pairing, prune cleanup, monthly fee, Grace Quota, cooldown guard & save size < 60KB', () => {
+  let s = createInitialState(32502);
+  s.cash = 150000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const rIds = [];
+  for (let sl = 0; sl < 5; sl += 1) {
+    const r = buildRoom(s, 2, sl, 1);
+    s = r.state;
+    rIds.push(r.roomId);
+  }
+  const pRes = buildCommunalAmenity(s, 'B1', 'parking');
+  assert.equal(pRes.ok, true);
+  s = pRes.state;
+
+  // Accept 4 residents with explicit vehicleTypes (2 scooters, 1 sedan, 1 pickup)
+  const vehList = ['scooter', 'scooter', 'sedan', 'pickup'];
+  const pids = [];
+  for (let i = 0; i < 4; i += 1) {
+    const appId = s.applicants[0].id;
+    s.applicants[0].vehicleType = vehList[i];
+    const acc = acceptApplicant(s, appId, rIds[i]);
+    assert.equal(acc.ok, true);
+    s = acc.state;
+    pids.push(acc.personId);
+  }
+
+  // 1. Scooter pairing on P1 + P1b (supports >3 vehicles on 3 physical bays); sedan rejected on P1b
+  let a1 = assignParkingSlot(s, 'P1', pids[0]);
+  assert.equal(a1.ok, true);
+  let a2 = assignParkingSlot(a1.state, 'P1b', pids[1]);
+  assert.equal(a2.ok, true);
+  assert.equal(a2.state.parking.assignments.P1, pids[0]);
+  assert.equal(a2.state.parking.assignments.P1b, pids[1]);
+  assert.equal(assignParkingSlot(a2.state, 'P1b', pids[2]).error, 'SCOOTER_ONLY_SUBSLOT');
+  let a3 = assignParkingSlot(a2.state, 'P2', pids[2]);
+  let a4 = assignParkingSlot(a3.state, 'P3', pids[3]);
+  assert.equal(a4.ok, true);
+  s = a4.state;
+  assert.equal(getCurbParkedList(s).length, 0, 'all 4 vehicles fit in 3 bays via scooter pairing');
+
+  // 2. Legacy save without state.parking or person.vehicleType -> deterministic backfill, 0 NaN, 0 RNG drift
+  const legacyRaw = structuredClone(s);
+  delete legacyRaw.parking;
+  delete legacyRaw.persons[pids[0]].vehicleType;
+  const rngBeforeNorm = legacyRaw.rngState;
+  const hrBeforeNorm = legacyRaw.hrRngState;
+  const norm1 = normalizeState(legacyRaw);
+  const norm2 = normalizeState(legacyRaw);
+  assert.equal(hasAnyNaN(norm1), false, 'normalized legacy save must have zero NaN');
+  assert.equal(norm1.parking.monthlyFee, DEFAULT_PARKING_FEE);
+  assert.equal(norm1.parking.curbPolicy, 'warn');
+  assert.equal(norm1.persons[pids[0]].vehicleType, norm2.persons[pids[0]].vehicleType, 'backfill must be deterministic');
+  assert.equal(norm1.persons[pids[0]].vehicleType, deriveVehicleType(pids[0], legacyRaw.persons[pids[0]].jobId, legacyRaw.persons[pids[0]].age));
+  assert.equal(norm1.rngState, rngBeforeNorm);
+  assert.equal(norm1.hrRngState, hrBeforeNorm);
+
+  // 3. Cleanup on evictHousehold (vacateHousehold) and demolishCommunalAmenity
+  const evRes = evictHousehold(s, rIds[2]);
+  assert.equal(evRes.ok, true);
+  assert.equal(evRes.state.parking.assignments.P2, null, 'evicting resident must clear their bay');
+  const demoRes = demolishCommunalAmenity(s, 'B1', 0);
+  assert.equal(demoRes.ok, true);
+  assert.deepEqual(demoRes.state.parking.assignments, {}, 'demolishing B1 parking must clear all assignments');
+
+  // 4. Monthly fee collection on week % 4 === 0 (and not on non-month weeks)
+  s = setParkingFee(s, 500).state;
+  s.week = 15; // next tickWeek -> week 16 (month end)
+  const tMonth = tickWeek(s);
+  const logHit = (tMonth.state.logs || []).some((entry) => String(entry?.text || '').includes('เก็บค่าจอดรถ B1 ประจำเดือน'));
+  assert.equal(logHit, true, 'must collect monthly B1 parking fee on week % 4 === 0');
+
+  // 5. Grace Quota & Cooldown guard (no curbRisk decay during cooldown while still overflowing)
+  let sc = unassignParkingSlot(s, 'P1').state;
+  sc = unassignParkingSlot(sc, 'P1b').state;
+  sc = unassignParkingSlot(sc, 'P2').state;
+  sc = unassignParkingSlot(sc, 'P3').state;
+  // Set fee very high so residents stay on curb instead of auto-parking
+  sc = setParkingFee(sc, 1800).state;
+  sc = setCurbPolicy(sc, 'warn').state;
+  assert.ok(getCurbParkedList(sc).length > CURB_GRACE_QUOTA);
+  sc.parking.curbCooldownWeeks = 2;
+  sc.parking.curbRisk = 50;
+  const chatLenBefore = (sc.juristicChat || []).filter((m) => m.kind === 'curb_parking').length;
+  const tCool = tickWeek(sc);
+  const chatLenAfter = (tCool.state.juristicChat || []).filter((m) => m.kind === 'curb_parking').length;
+  assert.equal(chatLenAfter, chatLenBefore, 'must not roll new curb drama during curbCooldownWeeks > 0');
+  assert.equal(tCool.state.parking.curbCooldownWeeks, 1);
+  assert.ok(tCool.state.parking.curbRisk >= 50, 'curbRisk must NOT decay during cooldown while still overflowing');
+
+  // 6. Per-vehicle curb action + curb_drama resolution + save payload size < 60,000 bytes
+  sc = setParkingFee(sc, 450).state; // affordable for move_b1 check
+  const actFine = resolveCurbVehicleAction(sc, pids[0], 'fine');
+  assert.equal(actFine.ok, true);
+  assert.equal(actFine.state.cash, sc.cash + 250);
+  const actMove = resolveCurbVehicleAction(sc, pids[1], 'move_b1');
+  assert.equal(actMove.ok, true);
+
+  const sDrama = structuredClone(sc);
+  sDrama.pendingEvent = { type: 'curb_drama', title: 'test', text: 'test', choices: [{ label: 'a' }, { label: 'b' }] };
+  const d0 = resolveCurbDrama(sDrama, 0);
+  assert.equal(d0.ok, true);
+  assert.equal(d0.state.pendingEvent, null);
+
+  const sampleCode = exportSaveCode(s);
+  const byteLen = Buffer.byteLength(sampleCode, 'utf8');
+  assert.ok(byteLen < 60000, `sample save payload (${byteLen} bytes) must stay below 60,000 bytes keepalive cap`);
+});
+
+test('Phase 3 (Live SVG Vehicles, B1 Ramp & Curb Overflow): dynamic B1 bays behind actors, curb spacing/hitboxes/+N badge, zero rebake, zero <filter>, pause/reduced-motion & SW precache', () => {
+  let s = createInitialState(32503);
+  s.cash = 300000;
+  s.week = 14;
+  s = buildStairs(s, 2).state;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  const rIds = [];
+  for (let f = 2; f <= 3; f += 1) {
+    for (let sl = 0; sl < 5; sl += 1) {
+      const r = buildRoom(s, f, sl, 1);
+      if (r.ok) {
+        s = r.state;
+        rIds.push(r.roomId);
+      }
+    }
+  }
+  // Build B1 parking + storage, then place storage at slot 0 and parking at startSlot = 1 (verifies dynamic startSlot!)
+  const pRes = buildCommunalAmenity(s, 'B1', 'parking');
+  assert.equal(pRes.ok, true);
+  s = pRes.state;
+  const stRes = buildCommunalAmenity(s, 'B1', 'storage');
+  assert.equal(stRes.ok, true);
+  s = stRes.state;
+  const parkItem = (s.communal?.B1 || []).find((it) => it.id === 'parking');
+  const storItem = (s.communal?.B1 || []).find((it) => it.id === 'storage');
+  storItem.startSlot = 0;
+  parkItem.startSlot = 1;
+  assert.equal(parkItem.startSlot, 1, 'parking must sit at dynamic startSlot = 1');
+
+  // Populate 14 residents with vehicles (4 in B1 via scooter pairing, 10 overflowing to curb to force +N badge)
+  const vehPattern = ['scooter', 'scooter', 'sedan', 'pickup', 'sedan', 'scooter', 'pickup', 'sedan', 'scooter', 'sedan', 'pickup', 'scooter', 'sedan', 'pickup'];
+  const pids = [];
+  const occupiedRoomIds = [];
+  for (let i = 0; i < Math.min(5, rIds.length); i += 1) {
+    if (!s.applicants.length) s = tickWeek(s).state;
+    s.applicants[0].vehicleType = vehPattern[i];
+    s.applicants[0].shift = 'night'; // at home & parked during morning render check
+    const acc = acceptApplicant(s, s.applicants[0].id, rIds[i]);
+    assert.equal(acc.ok, true);
+    s = acc.state;
+    pids.push(acc.personId);
+    occupiedRoomIds.push(rIds[i]);
+  }
+  for (let i = pids.length; i < 14; i += 1) {
+    const baseP = structuredClone(s.persons[pids[0]]);
+    const extraId = `p_extra_${i}`;
+    baseP.id = extraId;
+    baseP.name = `ลูกบ้านรถล้น ${i}`;
+    baseP.vehicleType = vehPattern[i];
+    baseP.status = 'active';
+    s.persons[extraId] = baseP;
+    const hhId = s.rooms[occupiedRoomIds[i % occupiedRoomIds.length]].householdId;
+    s.households[hhId].memberIds.push(extraId);
+    pids.push(extraId);
+  }
+
+  // Assign 4 vehicles to B1 (P1 + P1b paired scooters, P2 sedan, P3 pickup)
+  s = assignParkingSlot(s, 'P1', pids[0]).state;
+  s = assignParkingSlot(s, 'P1b', pids[1]).state;
+  s = assignParkingSlot(s, 'P2', pids[2]).state;
+  s = assignParkingSlot(s, 'P3', pids[3]).state;
+  s = setCurbPolicy(s, 'fine').state;
+  s.parking.curbPressureWeeks = 2;
+
+  const prevDoc = globalThis.document;
+  function makeMockNode(tag) {
+    const node = {
+      tag,
+      attrs: {},
+      style: {},
+      children: [],
+      parentNode: null,
+      textContent: '',
+      get firstChild() { return this.children[0] || null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k]; },
+      appendChild(child) {
+        if (child.parentNode && typeof child.parentNode.removeChild === 'function') {
+          child.parentNode.removeChild(child);
+        }
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        if (child.parentNode && typeof child.parentNode.removeChild === 'function') {
+          child.parentNode.removeChild(child);
+        }
+        child.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+        child.parentNode = null;
+      },
+      querySelector(sel) {
+        const all = this.querySelectorAll(sel);
+        return all[0] || null;
+      },
+      querySelectorAll(sel) {
+        const acc = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (sel.startsWith('#') && c.attrs.id === sel.slice(1)) acc.push(c);
+            else if (sel.startsWith('.') && (c.attrs.class || '').split(/\s+/).includes(sel.slice(1))) acc.push(c);
+            else if (c.tag === sel) acc.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return acc;
+      },
+    };
+    return node;
+  }
+
+  globalThis.document = { createElementNS(_ns, tag) { return makeMockNode(tag); } };
+  try {
+    const world = makeMockNode('g');
+    const rngBefore = s.rngState;
+    const hrBefore = s.hrRngState;
+    const keyBefore = computeStructureKey(s, null);
+
+    renderBuildingWorld(world, s, { timeOfDay: 'morning' });
+
+    const streetY = floorTopY(s, 1) + DIM.floor;
+    const bounds = getWorldBounds(s);
+    const bX = DIM.padX;
+
+    // 1. B1 parked vehicles render inside #actors-layer BEFORE .paper-actor nodes (behind walking actors & behind #layer-l5)
+    const actorsLayer = world.querySelector('#actors-layer');
+    assert.ok(actorsLayer, '#actors-layer must exist');
+    const b1LayerIdx = actorsLayer.children.findIndex((c) => c.attrs.id === 'b1-vehicles-layer');
+    const firstActorIdx = actorsLayer.children.findIndex((c) => (c.attrs.class || '').includes('paper-actor'));
+    assert.equal(b1LayerIdx, 0, '#b1-vehicles-layer must be inserted before walking actors inside #actors-layer');
+    assert.ok(firstActorIdx > b1LayerIdx, 'walking actors must render in front of B1 parked vehicles');
+
+    const b1Vehicles = world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-vehicle');
+    assert.equal(b1Vehicles.length, 4, 'must render all 4 B1 assigned vehicles (P1, P1b, P2, P3)');
+    // Verify scooter pair P1 & P1b do not overlap and align to dynamic startSlot = 1
+    const p1Node = b1Vehicles.find((n) => n.attrs['data-slot-id'] === 'P1');
+    const p1bNode = b1Vehicles.find((n) => n.attrs['data-slot-id'] === 'P1b');
+    const p1x = Number((p1Node.attrs.transform || '').match(/translate\(([-\d.]+)/)[1]);
+    const p1bx = Number((p1bNode.attrs.transform || '').match(/translate\(([-\d.]+)/)[1]);
+    const bay0Center = slotLeftX(1) + DIM.slotW / 2;
+    assert.ok(Math.abs(p1x - p1bx) >= 40, 'paired scooters on P1/P1b must be separated clearly without overlap');
+    assert.ok(Math.abs((p1x + p1bx) / 2 - bay0Center) < 1, 'B1 bay center must follow dynamic parkItem.startSlot = 1');
+
+    // 2. B1 parking hitbox exists in #layer-hits
+    const parkHit = world.querySelector('#layer-hits').querySelector('.b1-parking-hit');
+    assert.ok(parkHit, 'dedicated B1 parking hitbox must exist in #layer-hits');
+    assert.equal(parkHit.attrs['data-act'], 'openBuildingCommunal');
+
+    // 3. Curb-parked overflow vehicles: safe X bounds, >= 84 world px spacing, >= 72x68 hitbox, +N badge >= 68x68
+    const curbNodes = world.querySelector('#curb-vehicles-layer').querySelectorAll('.curb-vehicle');
+    const maxSlots = computeCurbSlotCenters(bounds, bX, slotLeftX).length;
+    assert.equal(curbNodes.length, maxSlots - 1, 'when curb count exceeds slots, must draw maxSlots - 1 vehicles + badge');
+    const curbXs = curbNodes.map((n) => {
+      const m = (n.attrs.transform || '').match(/translate\(([-\d.]+)\s+([-\d.]+)\)/);
+      const cx = Number(m[1]);
+      const cy = Number(m[2]);
+      assert.ok(cy >= streetY + 44 && cy === streetY + VEHICLE_CURB_LANE_OFFSET_Y, 'curb vehicle must sit on curb lane (y = streetY + 48)');
+      assert.ok(cx >= slotLeftX(0) + 28 && cx <= bX + bounds.buildingW - 76, `curb X (${cx}) must stay clear of frontDoor & mascots`);
+      return cx;
+    });
+    for (let i = 1; i < curbXs.length; i += 1) {
+      assert.ok(curbXs[i] - curbXs[i - 1] >= CURB_MIN_SPACING_WORLD - 0.1, 'curb vehicles must be spaced >= 84 world px');
+    }
+    // Pressure/fine badge rendered without <filter>
+    const statusBadges = world.querySelector('#curb-vehicles-layer').querySelectorAll('.curb-status-badge');
+    assert.equal(statusBadges.length, curbNodes.length, 'curb vehicles must display pressure/fine indicator when pressured or fine policy');
+
+    const overflowBadge = world.querySelector('#curb-vehicles-layer').querySelector('.curb-overflow-badge');
+    assert.ok(overflowBadge, 'must render +N overflow badge when curb list exceeds drawable slots');
+    assert.equal(Number(overflowBadge.attrs['data-overflow-count']), 10 - (maxSlots - 1));
+
+    const curbHits = world.querySelector('#curb-vehicle-hits').querySelectorAll('.curb-vehicle-hit');
+    assert.equal(curbHits.length, curbNodes.length);
+    for (const h of curbHits) {
+      assert.equal(h.attrs['data-act'], 'openCurbVehicle');
+      const r = h.children[0];
+      assert.ok(Number(r.attrs.width) >= 72 && Number(r.attrs.height) >= 68, 'curb vehicle hitbox must be >= 72x68 world px');
+    }
+    const badgeHit = world.querySelector('#curb-vehicle-hits').querySelector('.curb-overflow-hit');
+    assert.ok(badgeHit, '+N badge hitbox must exist in #curb-vehicle-hits');
+    assert.ok(Number(badgeHit.children[0].attrs.width) >= 68 && Number(badgeHit.children[0].attrs.height) >= 68, '+N hitbox must be >= 68x68 world px');
+
+    // 4. Zero <filter> / blur() across all vehicle nodes
+    const allFilters = world.querySelectorAll('filter');
+    assert.equal(allFilters.length, 0, 'zero <filter> allowed in rendered world');
+
+    // 5. Driving commute trip through B1 ramp tunnel + clipPath, honors Pause (dt === 0) and prefers-reduced-motion
+    let reducedFlag = false;
+    const ctrl = createVehicleController(world, (st) => ({
+      DIM,
+      slotLeftX,
+      floorTopY,
+      bounds: getWorldBounds(st),
+    }), { prefersReducedMotion: () => reducedFlag });
+
+    ctrl.syncVehicles(s, 'morning');
+    assert.equal(ctrl.triggerCommuteTrip(pids[0], s, 'out'), true, 'must trigger B1 drive-out commute trip');
+
+    // Pause check (dt === 0 and running === false)
+    assert.equal(ctrl.step(0, s, { running: true, speed: 1, timeOfDay: 'morning' }).movedCount, 0);
+    assert.equal(ctrl.step(50, s, { running: false, speed: 1, timeOfDay: 'morning' }).movedCount, 0);
+
+    let sawClippedRamp = false;
+    let sawDriveLane = false;
+    for (let i = 0; i < 240; i += 1) {
+      ctrl.step(50, s, { running: true, speed: 2, timeOfDay: 'morning' });
+      const snap = ctrl.getSnapshot();
+      for (const t of snap.activeTrips) {
+        if (t.clipped) sawClippedRamp = true;
+        if (t.layer === 'street') {
+          assert.ok(t.y >= streetY + 44, 'driving vehicle must never enter sidewalk (y >= streetY + 44)');
+          if (Math.abs(t.y - (streetY + VEHICLE_DRIVE_LANE_OFFSET_Y)) < 1.5) sawDriveLane = true;
+        }
+      }
+      if (snap.activeTrips.length === 0) break;
+    }
+    assert.equal(sawClippedRamp, true, 'B1 drive-out trip must pass through clipped ramp portal');
+    assert.equal(sawDriveLane, true, 'driving vehicle must travel on asphalt driving lane (streetY + 76)');
+
+    // Reduced motion check: no trips spawned & active trips cleared
+    reducedFlag = true;
+    assert.equal(ctrl.triggerCommuteTrip(pids[2], s, 'out'), false, 'prefers-reduced-motion must skip drive animations');
+
+    // 6. Zero Rebake (rebakeDelta === 0) when parking assignments/fee/policy change
+    const sChanged = setParkingFee(unassignParkingSlot(s, 'P3').state, 600).state;
+    const keyAfter = computeStructureKey(sChanged, null);
+    assert.equal(keyAfter, keyBefore, 'changing parking assignments/fee/policy must NOT change computeStructureKey (rebakeDelta === 0)');
+    ctrl.syncVehicles(sChanged, 'morning');
+    assert.equal(world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-vehicle').length, 3, 'live sync updates B1 vehicle count without rebuild');
+
+    // 7. Demolish B1 parking mid-game -> clears B1 vehicles & ramp tunnel immediately
+    const demoRes = demolishCommunalAmenity(s, 'B1', parkItem.startSlot);
+    assert.equal(demoRes.ok, true);
+    ctrl.syncVehicles(demoRes.state, 'morning');
+    assert.equal(world.querySelector('#b1-vehicles-layer').querySelectorAll('.b1-vehicle').length, 0, 'demolishing parking must clear all B1 vehicles from DOM immediately');
+    assert.equal(world.querySelector('#b1-ramp-tunnel').children.length, 0, 'demolishing parking must clear B1 ramp tunnel');
+
+    // 8. 0 RNG drift
+    assert.equal(s.rngState, rngBefore, 'Phase 3 vehicles must not mutate rngState');
+    assert.equal(s.hrRngState, hrBefore, 'Phase 3 vehicles must not mutate hrRngState');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // 9. SW precache check
+  const swSrc = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swSrc.includes("'./src/vehicles.js'"), 'sw.js PRECACHE_URLS must include ./src/vehicles.js');
+  assert.ok(swSrc.includes("'./src/ui-icons.js'"), 'sw.js PRECACHE_URLS must include ./src/ui-icons.js');
+});
+
+test('Phase 4 (Release v0.3.25): SW PRECACHE_URLS 0 missing files, NLFH1 parking round-trip (<60KB, 0 NaN) & 390x844 play-mode hitboxes >= 44x44px', () => {
+  // 1. Every entry in sw.js PRECACHE_URLS must exist on disk (0 missing/404)
+  const swSrc = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  const mBlock = swSrc.match(/const PRECACHE_URLS = \[([\s\S]*?)\];/);
+  assert.ok(mBlock, 'PRECACHE_URLS block must exist in sw.js');
+  const urls = Array.from(mBlock[1].matchAll(/'([^']+)'/g)).map((m) => m[1]);
+  assert.ok(urls.length >= 30, 'PRECACHE_URLS should list core static assets');
+  const missing = [];
+  for (const u of urls) {
+    const clean = u.split('?')[0].replace(/^\.\//, '');
+    if (!clean) continue; // './' -> index.html
+    if (!existsSync(resolve(rootDir, clean))) missing.push(u);
+  }
+  assert.deepEqual(missing, [], `missing precache files: ${missing.join(', ')}`);
+
+  // 2. NLFH1 export/import round-trip with full state.parking + vehicleType
+  let s = createInitialState(32504);
+  s.cash = 150000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const rIds = [];
+  for (let sl = 0; sl < 5; sl += 1) {
+    const r = buildRoom(s, 2, sl, 1);
+    s = r.state;
+    rIds.push(r.roomId);
+  }
+  s = buildCommunalAmenity(s, 'B1', 'parking').state;
+  const vehs = ['scooter', 'scooter', 'sedan', 'pickup'];
+  const pids = [];
+  for (let i = 0; i < 4; i += 1) {
+    s.applicants[0].vehicleType = vehs[i];
+    const acc = acceptApplicant(s, s.applicants[0].id, rIds[i]);
+    s = acc.state;
+    pids.push(acc.personId);
+  }
+  s = assignParkingSlot(s, 'P1', pids[0]).state;
+  s = assignParkingSlot(s, 'P1b', pids[1]).state;
+  s = assignParkingSlot(s, 'P2', pids[2]).state;
+  s = assignParkingSlot(s, 'P3', pids[3]).state;
+  s = setParkingFee(s, 550).state;
+  s = setCurbPolicy(s, 'fine').state;
+  s.parking.curbRisk = 32.5;
+  s.parking.curbPressureWeeks = 2;
+  s.parking.curbCooldownWeeks = 1;
+
+  const code = exportSaveCode(s);
+  const byteLen = Buffer.byteLength(code, 'utf8');
+  assert.ok(byteLen < 60000, `NLFH1 payload (${byteLen} bytes) must stay below 60,000 bytes`);
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(hasAnyNaN(imp.state), false);
+  assert.equal(imp.state.parking.monthlyFee, 550);
+  assert.equal(imp.state.parking.curbPolicy, 'fine');
+  assert.equal(imp.state.parking.curbRisk, 32.5);
+  assert.equal(imp.state.parking.curbPressureWeeks, 2);
+  assert.equal(imp.state.parking.curbCooldownWeeks, 1);
+  assert.equal(imp.state.parking.assignments.P1, pids[0]);
+  assert.equal(imp.state.parking.assignments.P1b, pids[1]);
+  assert.equal(imp.state.parking.assignments.P2, pids[2]);
+  assert.equal(imp.state.parking.assignments.P3, pids[3]);
+  for (let i = 0; i < 4; i += 1) {
+    assert.equal(imp.state.persons[pids[i]].vehicleType, vehs[i]);
+  }
+
+  // 3. Mobile 390x844 default play camera scale: curb hitbox, +N badge & B1 bay >= 44x44px
+  const playSpanW = 34 + DIM.core + 3.1 * DIM.slot;
+  const playK = (390 - 8 - 4) / playSpanW;
+  assert.ok(CURB_HIT_W * playK >= 44 && CURB_HIT_H * playK >= 44, 'curb hitbox must be >= 44x44px in 390x844 play view');
+  assert.ok(OVERFLOW_BADGE_HIT_W * playK >= 44 && OVERFLOW_BADGE_HIT_H * playK >= 44, '+N badge hitbox must be >= 44x44px in 390x844 play view');
+  assert.ok(DIM.slotW * playK >= 44 && (92 - 8) * playK >= 44, 'B1 parking bay hitbox must be >= 44x44px in 390x844 play view');
+});
+
+test('v0.3.25 QA Bugfixes (1-5): main.js imports smoke check, curbActionWeekByPerson anti-farm, applicants vehicleType save, working vehicle hide & move_b1 over-budget guard', () => {
+  // 1. Static import smoke check for src/main.js (catches slotLeftX-class ReferenceError)
+  const mainSrc = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
+  const artImportMatch = mainSrc.match(/import\s*\{([^}]*)\}\s*from\s*'\.\/art\.js';/);
+  assert.ok(artImportMatch, 'src/main.js must import from ./art.js');
+  const importedArtNames = artImportMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
+  for (const fnName of ['DIM', 'getWorldBounds', 'floorTopY', 'slotLeftX', 'clampCamera', 'zoomAroundPoint', 'createDormMotionAdapter', 'ensureShadowboxDefs']) {
+    assert.ok(importedArtNames.includes(fnName), `src/main.js must import ${fnName} from ./art.js`);
+  }
+  const vehImportMatch = mainSrc.match(/import\s*\{([^}]*)\}\s*from\s*'\.\/vehicles\.js';/);
+  assert.ok(vehImportMatch && vehImportMatch[1].includes('createVehicleController'), 'src/main.js must import createVehicleController from ./vehicles.js');
+
+  // 2. Build test dorm with B1 parking + residents
+  let s = createInitialState(32505);
+  s.cash = 150000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const rIds = [];
+  for (let sl = 0; sl < 5; sl += 1) {
+    const r = buildRoom(s, 2, sl, 1);
+    s = r.state;
+    rIds.push(r.roomId);
+  }
+  s = buildCommunalAmenity(s, 'B1', 'parking').state;
+
+  // 3. Bug #3: normalizeState preserves applicants[].vehicleType ('sedan', null, and undefined fallback) & acceptApplicant inherits directly
+  const app0 = s.applicants[0];
+  const app1 = s.applicants[1];
+  const app2 = s.applicants[2];
+  app0.vehicleType = 'sedan';
+  app1.vehicleType = null;
+  delete app2.vehicleType;
+  const rngBeforeNorm = s.rngState;
+  const hrBeforeNorm = s.hrRngState;
+  const norm = normalizeState(s);
+  assert.equal(norm.applicants[0].vehicleType, 'sedan', 'normalizeState must preserve explicit sedan on applicant');
+  assert.equal(norm.applicants[1].vehicleType, null, 'normalizeState must preserve explicit null on applicant');
+  assert.equal(norm.applicants[2].vehicleType, deriveVehicleType(app2.id, app2.jobId, app2.age), 'normalizeState must deterministically backfill undefined applicant vehicleType');
+  assert.equal(norm.rngState, rngBeforeNorm, 'normalizeState applicant vehicleType must not mutate rngState');
+  assert.equal(norm.hrRngState, hrBeforeNorm, 'normalizeState applicant vehicleType must not mutate hrRngState');
+
+  s = norm;
+  s.applicants[0].shift = 'morning';
+  const acc0 = acceptApplicant(s, s.applicants[0].id, rIds[0]);
+  assert.equal(acc0.ok, true);
+  s = acc0.state;
+  const pid0 = acc0.personId;
+  assert.equal(s.persons[pid0].vehicleType, 'sedan', 'acceptApplicant must inherit applicant.vehicleType directly');
+
+  const acc1 = acceptApplicant(s, s.applicants[0].id, rIds[1]);
+  assert.equal(acc1.ok, true);
+  s = acc1.state;
+  assert.equal(s.persons[acc1.personId].vehicleType, null, 'acceptApplicant must preserve null vehicleType from applicant');
+
+  // 4. Bug #2: curbActionWeekByPerson blocks repeated warn/fine in same week, fine has real risk (+3 curbRisk, +2 pageRisk, -8 mood)
+  s.parking.curbRisk = 40;
+  const w1 = resolveCurbVehicleAction(s, pid0, 'warn');
+  assert.equal(w1.ok, true);
+  assert.equal(w1.state.parking.curbRisk, 30);
+  assert.equal(w1.state.parking.curbActionWeekByPerson[pid0], s.week);
+  const w2 = resolveCurbVehicleAction(w1.state, pid0, 'warn');
+  assert.equal(w2.ok, false);
+  assert.equal(w2.error, 'ALREADY_ACTED_THIS_WEEK');
+  assert.equal(w2.state.parking.curbRisk, 30, 'blocked repeat warn must not reduce curbRisk');
+  const fBlocked = resolveCurbVehicleAction(w1.state, pid0, 'fine');
+  assert.equal(fBlocked.ok, false);
+  assert.equal(fBlocked.error, 'ALREADY_ACTED_THIS_WEEK');
+  assert.equal(fBlocked.state.cash, w1.state.cash, 'blocked fine after warn in same week must not grant cash');
+
+  // Fresh fine on clean week: grants +250, mood -8, pageRisk +2, curbRisk +3, blocks repeat fine
+  const f1 = resolveCurbVehicleAction(s, pid0, 'fine');
+  assert.equal(f1.ok, true);
+  assert.equal(f1.state.cash, s.cash + 250);
+  assert.equal(f1.state.pageRisk, s.pageRisk + 2);
+  assert.equal(f1.state.parking.curbRisk, 43, 'fine must increase curbRisk (+3) rather than reduce it');
+  assert.equal(resolveCurbVehicleAction(f1.state, pid0, 'fine').error, 'ALREADY_ACTED_THIS_WEEK');
+
+  // NLFH1 round-trip preserves curbActionWeekByPerson & stays < 60,000 bytes
+  const code = exportSaveCode(f1.state);
+  assert.ok(Buffer.byteLength(code, 'utf8') < 60000);
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(imp.state.parking.curbActionWeekByPerson[pid0], s.week);
+
+  // Advancing week prunes old curbActionWeekByPerson and allows acting again next week
+  const nextW = tickWeek(f1.state).state;
+  assert.equal(nextW.parking.curbActionWeekByPerson[pid0], undefined, 'stale curbActionWeekByPerson must be pruned on next week');
+  assert.equal(resolveCurbVehicleAction(nextW, pid0, 'warn').ok, true, 'must allow acting again in next week');
+
+  // Anti-farm loop: unassign -> move_b1 in same week must NOT farm curbRisk -8 twice
+  const keyBeforeMove = computeStructureKey(s, null);
+  const m1 = resolveCurbVehicleAction(s, pid0, 'move_b1');
+  assert.equal(m1.ok, true);
+  assert.equal(m1.state.parking.curbRisk, 32);
+  const un1 = unassignParkingSlot(m1.state, m1.slotId).state;
+  const m2 = resolveCurbVehicleAction(un1, pid0, 'move_b1');
+  assert.equal(m2.ok, true);
+  assert.equal(m2.state.parking.curbRisk, 32, 'unassign -> move_b1 in same week must NOT reduce curbRisk a second time');
+  assert.equal(computeStructureKey(m2.state, null), keyBeforeMove, 'parking actions must keep rebakeDelta === 0');
+
+  // 5. Bug #5: move_b1 rejected when monthlyFee > budgetCap + 150, and tickWeek logs withdrawal
+  const sExpensive = setParkingFee(s, 1800).state;
+  const mOver = resolveCurbVehicleAction(sExpensive, pid0, 'move_b1');
+  assert.equal(mOver.ok, false);
+  assert.equal(mOver.error, 'OVER_BUDGET');
+  assert.equal(mOver.state.parking.curbRisk, sExpensive.parking.curbRisk);
+  // If already parked in B1 and landlord hikes fee to 1800, next tickWeek withdraws with a log message
+  const sHiked = setParkingFee(m1.state, 1800).state;
+  const tHiked = tickWeek(sHiked).state;
+  const withdrawLog = (tHiked.logs || []).some((entry) => String(entry?.text || '').includes('ถอนตัวจากลานจอด B1'));
+  assert.equal(withdrawLog, true, 'tickWeek must log when a B1 resident withdraws due to fee exceeding budget');
+
+  // 6. Bug #4: computeVehicleLayout hides vehicles while owner is working & no warp-back after commute-out
+  const geom = { DIM, slotLeftX, floorTopY, bounds: getWorldBounds(m1.state) };
+  // pid0 has shift === 'morning' -> away during 'morning', parked during 'evening'
+  const layoutMorning = computeVehicleLayout(m1.state, geom, { timeOfDay: 'morning' });
+  assert.equal(layoutMorning.b1Vehicles.some((v) => v.personId === pid0), false, 'working resident vehicle must be hidden from B1 bay during their shift');
+  const layoutEvening = computeVehicleLayout(m1.state, geom, { timeOfDay: 'evening' });
+  assert.equal(layoutEvening.b1Vehicles.some((v) => v.personId === pid0), true, 'off-shift resident vehicle must be parked in B1 bay');
+});
+
+test('v0.3.25 Browser QA Fixes (1-3): curb vehicle X-slot stability across shifts & static h() usage guard in src/ui.js', () => {
+  // 1. Curb overflow vehicles must keep identical X coordinates across timeOfDay transitions
+  let s = createInitialState(32506);
+  s.cash = 200000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const rIds = [];
+  for (let sl = 0; sl < 5; sl += 1) {
+    const r = buildRoom(s, 2, sl, 1);
+    s = r.state;
+    rIds.push(r.roomId);
+  }
+  // Create 5 curb-parked residents with mixed shifts (no B1 parking so all park on curb)
+  const shifts = ['morning', 'evening', 'morning', 'night', 'evening'];
+  const pids = [];
+  for (let i = 0; i < 5; i += 1) {
+    while (s.applicants.length === 0) {
+      s = tickWeek(s).state;
+    }
+    const app = s.applicants[0];
+    app.vehicleType = i % 2 === 0 ? 'sedan' : 'scooter';
+    app.shift = shifts[i];
+    const acc = acceptApplicant(s, app.id, rIds[i]);
+    assert.equal(acc.ok, true);
+    s = acc.state;
+    s.persons[acc.personId].shift = shifts[i];
+    s.persons[acc.personId].vehicleType = app.vehicleType;
+    pids.push(acc.personId);
+  }
+
+  const geom = { DIM, slotLeftX, floorTopY, bounds: getWorldBounds(s) };
+  const layoutAll = computeVehicleLayout(s, geom);
+  const layoutMorning = computeVehicleLayout(s, geom, { timeOfDay: 'morning' });
+  const layoutEvening = computeVehicleLayout(s, geom, { timeOfDay: 'evening' });
+  const layoutNight = computeVehicleLayout(s, geom, { timeOfDay: 'night' });
+
+  const xByPidAll = new Map(layoutAll.curbVehicles.map((v) => [v.personId, v.x]));
+  assert.equal(xByPidAll.size, 5, 'all 5 curb vehicles must have assigned slots when timeOfDay is omitted');
+
+  // Morning: morning-shift residents hidden, remaining evening/night residents keep exact X
+  assert.equal(layoutMorning.curbVehicles.length, 3);
+  for (const v of layoutMorning.curbVehicles) {
+    assert.equal(v.x, xByPidAll.get(v.personId), `curb vehicle ${v.personId} must keep exact X during morning shift`);
+  }
+  // Evening: evening-shift residents hidden, remaining morning/night residents keep exact X
+  assert.equal(layoutEvening.curbVehicles.length, 3);
+  for (const v of layoutEvening.curbVehicles) {
+    assert.equal(v.x, xByPidAll.get(v.personId), `curb vehicle ${v.personId} must keep exact X during evening shift`);
+  }
+  // Night-shift resident stays home in both morning & evening -> exact same X across transition
+  const nightPid = pids[3];
+  const xMorning = layoutMorning.curbVehicles.find((v) => v.personId === nightPid)?.x;
+  const xEvening = layoutEvening.curbVehicles.find((v) => v.personId === nightPid)?.x;
+  assert.equal(typeof xMorning, 'number');
+  assert.equal(xMorning, xEvening, 'resident at home across morning -> evening must not jump curb X slot');
+  // Night: night-shift resident hidden, remaining 4 keep exact X
+  assert.equal(layoutNight.curbVehicles.length, 4);
+  for (const v of layoutNight.curbVehicles) {
+    assert.equal(v.x, xByPidAll.get(v.personId), `curb vehicle ${v.personId} must keep exact X during night shift`);
+  }
+
+  // 2. Static check: src/ui.js must never call h() with >3 args or pass h()/hIcon()/createElement() as 3rd arg
+  const uiSrc = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  const violations = [];
+  let i = 0;
+  let line = 1;
+  while (i < uiSrc.length) {
+    const ch = uiSrc[i];
+    if (ch === '\n') { line += 1; i += 1; continue; }
+    if (ch === '/' && uiSrc[i + 1] === '/') {
+      while (i < uiSrc.length && uiSrc[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && uiSrc[i + 1] === '*') {
+      i += 2;
+      while (i < uiSrc.length && !(uiSrc[i] === '*' && uiSrc[i + 1] === '/')) {
+        if (uiSrc[i] === '\n') line += 1;
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const q = ch;
+      i += 1;
+      while (i < uiSrc.length && uiSrc[i] !== q) {
+        if (uiSrc[i] === '\\') { i += 2; continue; }
+        if (uiSrc[i] === '\n') line += 1;
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === 'h' && uiSrc[i + 1] === '(' && (i === 0 || !/[A-Za-z0-9_$.]/.test(uiSrc[i - 1]))) {
+      const before = uiSrc.slice(Math.max(0, i - 15), i);
+      if (!/function\s+$/.test(before)) {
+        const startLine = line;
+        let j = i + 2;
+        let depth = 1;
+        let argStart = j;
+        const args = [];
+        while (j < uiSrc.length && depth > 0) {
+          const c = uiSrc[j];
+          if (c === "'" || c === '"' || c === '`') {
+            const q = c;
+            j += 1;
+            while (j < uiSrc.length && uiSrc[j] !== q) {
+              if (uiSrc[j] === '\\') { j += 2; continue; }
+              j += 1;
+            }
+            j += 1;
+            continue;
+          }
+          if (c === '/' && uiSrc[j + 1] === '/') {
+            while (j < uiSrc.length && uiSrc[j] !== '\n') j += 1;
+            continue;
+          }
+          if (c === '/' && uiSrc[j + 1] === '*') {
+            j += 2;
+            while (j < uiSrc.length && !(uiSrc[j] === '*' && uiSrc[j + 1] === '/')) j += 1;
+            j += 2;
+            continue;
+          }
+          if (c === '(' || c === '[' || c === '{') depth += 1;
+          else if (c === ')' || c === ']' || c === '}') {
+            depth -= 1;
+            if (depth === 0) {
+              const seg = uiSrc.slice(argStart, j).trim();
+              if (seg.length > 0 || args.length > 0) args.push(seg);
+              break;
+            }
+          } else if (c === ',' && depth === 1) {
+            args.push(uiSrc.slice(argStart, j).trim());
+            argStart = j + 1;
+          }
+          j += 1;
+        }
+        const arg2 = args[2] || '';
+        const badArg2 = args.length >= 3 && /(?:^|[^A-Za-z0-9_$.])(h|hIcon|document\.createElement)\s*\(/.test(arg2);
+        if (args.length > 3 || badArg2) {
+          violations.push(`L${startLine} (argc=${args.length}): ${arg2.slice(0, 60)}`);
+        }
+      }
+    }
+    i += 1;
+  }
+  assert.deepEqual(violations, [], `src/ui.js must not misuse h(tag, attrs, text) with DOM children: ${violations.join('; ')}`);
 });

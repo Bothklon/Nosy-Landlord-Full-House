@@ -20,6 +20,11 @@ import {
   sanitizeDormName,
   normalizeGiftCode,
   isSystemChatNotice,
+  VALID_VEHICLE_TYPES,
+  VALID_CURB_POLICIES,
+  DEFAULT_PARKING_FEE,
+  deriveVehicleType,
+  pruneParkingAssignments,
   safeNum,
   clamp,
 } from './engine.js';
@@ -458,15 +463,25 @@ export function normalizeState(raw) {
       const normalizedLook = p.look && typeof p.look === 'object'
         ? sanitizeLookForGender(p.look, resolvedGender, idHash)
         : null;
+      const personAge = clamp(Math.floor(safeNum(p.age, 24)), 0, 120);
+      const personJobId = typeof p.jobId === 'string' ? p.jobId : null;
+      const personStatus = ['active', 'waiting_room', 'alumni', 'passed'].includes(p.status) ? p.status : 'active';
+      let normalizedVehicle = null;
+      if (p.vehicleType === undefined) {
+        normalizedVehicle = personStatus === 'active' ? deriveVehicleType(personId, personJobId, personAge) : null;
+      } else if (VALID_VEHICLE_TYPES.includes(p.vehicleType)) {
+        normalizedVehicle = p.vehicleType;
+      }
       out.persons[pid] = {
         id: personId,
         name: personName,
         gender: resolvedGender,
-        age: clamp(Math.floor(safeNum(p.age, 24)), 0, 120),
+        age: personAge,
         ageWeeks: clamp(Math.floor(safeNum(p.ageWeeks, 0)), 0, maxAgeWeeks),
         birthWeek: Math.floor(safeNum(p.birthWeek, 1)),
-        jobId: typeof p.jobId === 'string' ? p.jobId : null,
+        jobId: personJobId,
         shift: ['morning', 'evening', 'night'].includes(p.shift) ? p.shift : 'morning',
+        vehicleType: normalizedVehicle,
         look: normalizedLook,
         traits,
         revealedTraits,
@@ -480,7 +495,7 @@ export function normalizeState(raw) {
         partnerId: typeof p.partnerId === 'string' ? p.partnerId : null,
         parentIds: Array.isArray(p.parentIds) ? p.parentIds.filter((x) => typeof x === 'string') : [],
         age20Resolved: resolved20,
-        status: ['active', 'waiting_room', 'alumni', 'passed'].includes(p.status) ? p.status : 'active',
+        status: personStatus,
         moveInWeek: Math.max(0, Math.floor(safeNum(p.moveInWeek, 0))),
         moveInProp: typeof p.moveInProp === 'string' ? p.moveInProp : null,
         vipId: typeof p.vipId === 'string' ? p.vipId : null,
@@ -531,13 +546,21 @@ export function normalizeState(raw) {
       const appLook = a.look && typeof a.look === 'object'
         ? sanitizeLookForGender(a.look, appGender, appHash)
         : null;
+      const appAge = clamp(Math.floor(safeNum(a.age, 24)), 18, 120);
+      const appJobId = typeof a.jobId === 'string' ? a.jobId : null;
+      const appVehicleType = a.vehicleType === null
+        ? null
+        : (VALID_VEHICLE_TYPES.includes(a.vehicleType)
+          ? a.vehicleType
+          : deriveVehicleType(appId, appJobId, appAge));
       const baseApp = {
         id: appId,
         name: appName,
         gender: appGender,
-        age: clamp(Math.floor(safeNum(a.age, 24)), 18, 120),
-        jobId: typeof a.jobId === 'string' ? a.jobId : null,
+        age: appAge,
+        jobId: appJobId,
         shift: ['morning', 'evening', 'night'].includes(a.shift) ? a.shift : 'morning',
+        vehicleType: appVehicleType,
         look: appLook,
         traits: Array.isArray(a.traits) ? a.traits.filter((x) => typeof x === 'string') : [],
         revealedTraits: Array.isArray(a.revealedTraits) ? a.revealedTraits.filter((x) => typeof x === 'string') : [],
@@ -646,6 +669,29 @@ export function normalizeState(raw) {
       }
     }
   }
+
+  // Parking state (sanitized + pruned against active persons & B1 parking zone)
+  const rawPark = raw.parking && typeof raw.parking === 'object' ? raw.parking : {};
+  const rawActWeeks = rawPark.curbActionWeekByPerson && typeof rawPark.curbActionWeekByPerson === 'object'
+    ? rawPark.curbActionWeekByPerson
+    : {};
+  const cleanActWeeks = {};
+  for (const [pid, wVal] of Object.entries(rawActWeeks)) {
+    const wNum = Number(wVal);
+    if (Number.isFinite(wNum) && wNum > 0) {
+      cleanActWeeks[pid] = Math.floor(wNum);
+    }
+  }
+  out.parking = {
+    assignments: rawPark.assignments && typeof rawPark.assignments === 'object' ? { ...rawPark.assignments } : {},
+    monthlyFee: clamp(Math.round(safeNum(rawPark.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000),
+    curbPolicy: VALID_CURB_POLICIES.includes(rawPark.curbPolicy) ? rawPark.curbPolicy : 'warn',
+    curbPressureWeeks: Math.max(0, Math.floor(safeNum(rawPark.curbPressureWeeks, 0))),
+    curbCooldownWeeks: Math.max(0, Math.floor(safeNum(rawPark.curbCooldownWeeks, 0))),
+    curbRisk: clamp(Number(safeNum(rawPark.curbRisk, 0).toFixed(1)), 0, 100),
+    curbActionWeekByPerson: cleanActWeeks,
+  };
+  pruneParkingAssignments(out);
 
   return out;
 }

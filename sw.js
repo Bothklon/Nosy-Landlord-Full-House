@@ -1,35 +1,36 @@
 /**
- * Service Worker — Nosy Landlord: Full House (v0.3.24)
+ * Service Worker — Nosy Landlord: Full House (v0.3.25)
  * Network-first with offline cache fallback for same-origin static assets.
  * Never caches version.json, non-GET requests, Supabase /auth/v1/ or /rest/v1/, or cross-origin URLs.
  * Guide PNGs (assets/guide/*.png, ~1.53 MB total) are runtime-cached on first view to keep PWA install fast.
  */
 
-const CACHE_NAME = 'nlfh-v0.3.24';
+const CACHE_NAME = 'nlfh-v0.3.25';
 const CACHE_PREFIX = 'nlfh-';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './manifest.webmanifest?v=0.3.24',
+  './manifest.webmanifest?v=0.3.25',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon-maskable-512.png',
   './assets/icons/apple-touch-icon-180.png',
-  './assets/icons/apple-touch-icon-180.png?v=0.3.24',
+  './assets/icons/apple-touch-icon-180.png?v=0.3.25',
   './assets/donate-qr.jpg',
   './src/core/paper-base.css',
-  './src/core/paper-base.css?v=0.3.24',
+  './src/core/paper-base.css?v=0.3.25',
   './src/paper.css',
-  './src/paper.css?v=0.3.24',
+  './src/paper.css?v=0.3.25',
   './src/main.js',
-  './src/main.js?v=0.3.24',
+  './src/main.js?v=0.3.25',
   './src/anim.js',
   './src/cloud-config.js',
   './src/cloud-save.js',
   './src/guide.js',
   './src/pets.js',
+  './src/vehicles.js',
   './src/data-store.js',
   './src/engine.js',
   './src/genetics.js',

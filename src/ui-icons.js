@@ -118,6 +118,36 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M12 11 C14.2 13 15 15 15 16.6 C15 18.3 13.6 19.6 12 19.6 C10.4 19.6 9 18.3 9 16.6 C9 14.8 10.2 12.8 12 11 Z', fill: '#F2C14E' })
     );
   },
+  scooter: (g) => {
+    g.append(
+      sEl('path', { d: 'M5 14 H13.5 L15.5 9.5 H18.2', fill: 'none', stroke: '#2A727E', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+      sEl('rect', { x: 6, y: 11.2, width: 6.5, height: 2.8, rx: 1.2, fill: '#D95C66' }),
+      sEl('circle', { cx: 6.8, cy: 17.2, r: 2.7, fill: '#14233C' }),
+      sEl('circle', { cx: 17.2, cy: 17.2, r: 2.7, fill: '#14233C' }),
+      sEl('circle', { cx: 6.8, cy: 17.2, r: 1, fill: '#FFFDF7' }),
+      sEl('circle', { cx: 17.2, cy: 17.2, r: 1, fill: '#FFFDF7' })
+    );
+  },
+  sedan: (g) => {
+    g.append(
+      sEl('path', { d: 'M4 12.2 L6.5 8 H16.5 L19.5 12.2 H21 V16.5 H3 V12.2 Z', fill: '#2A727E' }),
+      sEl('rect', { x: 7.4, y: 9.2, width: 8.2, height: 2.8, rx: 0.8, fill: '#BCE6F2' }),
+      sEl('circle', { cx: 7.2, cy: 17, r: 2.4, fill: '#14233C' }),
+      sEl('circle', { cx: 16.8, cy: 17, r: 2.4, fill: '#14233C' }),
+      sEl('circle', { cx: 7.2, cy: 17, r: 0.9, fill: '#FFFDF7' }),
+      sEl('circle', { cx: 16.8, cy: 17, r: 0.9, fill: '#FFFDF7' })
+    );
+  },
+  pickup: (g) => {
+    g.append(
+      sEl('path', { d: 'M3 12 H11.5 V8 H17.5 L20.5 12 H21.5 V16.5 H3 Z', fill: '#D95C66' }),
+      sEl('rect', { x: 12.5, y: 9.2, width: 5, height: 2.8, rx: 0.6, fill: '#BCE6F2' }),
+      sEl('circle', { cx: 7.2, cy: 17, r: 2.5, fill: '#14233C' }),
+      sEl('circle', { cx: 17.2, cy: 17, r: 2.5, fill: '#14233C' }),
+      sEl('circle', { cx: 7.2, cy: 17, r: 0.9, fill: '#FFFDF7' }),
+      sEl('circle', { cx: 17.2, cy: 17, r: 0.9, fill: '#FFFDF7' })
+    );
+  },
   shield: (g) => {
     g.append(
       sEl('path', { d: 'M12 2.8 L19.5 5.8 V12 C19.5 16.6 16.3 19.8 12 21.4 C7.7 19.8 4.5 16.6 4.5 12 V5.8 Z', fill: '#2A727E', stroke: '#1B4D56', 'stroke-width': 1.4 }),

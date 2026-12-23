@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.24';
+export const GAME_VERSION = '0.3.25';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -526,6 +526,374 @@ function makeEmptyUpgrades() {
   return { thick_wall: false, seal_door: false, sound_floor: false };
 }
 
+export const VALID_VEHICLE_TYPES = Object.freeze(['scooter', 'sedan', 'pickup']);
+export const VEHICLE_LABELS = Object.freeze({
+  scooter: 'มอเตอร์ไซค์',
+  sedan: 'รถเก๋ง',
+  pickup: 'รถกระบะ',
+});
+export const VALID_CURB_POLICIES = Object.freeze(['allow', 'warn', 'fine']);
+export const CURB_GRACE_QUOTA = 1;
+export const DEFAULT_PARKING_FEE = 450;
+
+export function deriveVehicleType(seedKey, jobId, age = 25) {
+  if (safeNum(age, 25) < 18) return null;
+  const h = chatStableHash(`veh:${String(seedKey || '')}:${String(jobId || '')}`) % 100;
+  switch (jobId) {
+    case 'delivery_rider':
+      return h < 85 ? 'scooter' : null;
+    case 'street_chef':
+      return h < 45 ? 'pickup' : (h < 70 ? 'scooter' : null);
+    case 'freelance_dev':
+      return h < 40 ? 'sedan' : (h < 60 ? 'scooter' : null);
+    case 'live_seller':
+      return h < 35 ? 'sedan' : (h < 60 ? 'pickup' : null);
+    case 'office_clerk':
+      return h < 30 ? 'sedan' : (h < 55 ? 'scooter' : null);
+    case 'fortune_teller':
+      return h < 30 ? 'sedan' : (h < 50 ? 'scooter' : null);
+    case 'night_guard':
+      return h < 45 ? 'scooter' : null;
+    case 'barista':
+      return h < 30 ? 'scooter' : (h < 40 ? 'sedan' : null);
+    default:
+      return h < 30 ? 'sedan' : (h < 50 ? 'scooter' : null);
+  }
+}
+
+export function getParkingAmenity(state) {
+  const list = Array.isArray(state?.communal?.B1) ? state.communal.B1 : [];
+  return list.find((it) => it && it.id === 'parking') || null;
+}
+
+export function getParkingBayIds(state) {
+  const park = getParkingAmenity(state);
+  if (!park) return [];
+  const count = clamp(Math.floor(safeNum(park.slots, 3)), 1, 6);
+  const out = [];
+  for (let i = 1; i <= count; i += 1) out.push(`P${i}`);
+  return out;
+}
+
+export function getParkingBudgetCap(person, parkingLevel = 1) {
+  const vt = person?.vehicleType;
+  if (!VALID_VEHICLE_TYPES.includes(vt)) return 0;
+  const base = vt === 'pickup' ? 650 : (vt === 'sedan' ? 600 : 400);
+  const job = (activeData.catalog?.JOBS || []).find((j) => j.id === person?.jobId);
+  const jobInc = safeNum(job?.income, 1500);
+  const incBonus = jobInc >= 1800 ? 150 : (jobInc >= 1600 ? 75 : 0);
+  const lv = clamp(Math.floor(safeNum(parkingLevel, 1)), 1, 3);
+  const lvBonus = lv >= 3 ? 300 : (lv === 2 ? 150 : 0);
+  return base + incBonus + lvBonus;
+}
+
+export function pruneParkingAssignments(state) {
+  if (!state || typeof state !== 'object') return state;
+  const raw = state.parking && typeof state.parking === 'object' ? state.parking : {};
+  const curWeek = Math.max(1, Math.floor(safeNum(state.week, 1)));
+  const cleanActWeeks = {};
+  if (raw.curbActionWeekByPerson && typeof raw.curbActionWeekByPerson === 'object') {
+    for (const [pid, wVal] of Object.entries(raw.curbActionWeekByPerson)) {
+      const wInt = Math.floor(safeNum(wVal, 0));
+      const p = state.persons?.[pid];
+      if (p && p.status === 'active' && wInt >= curWeek) {
+        cleanActWeeks[pid] = wInt;
+      }
+    }
+  }
+  const parking = {
+    assignments: {},
+    monthlyFee: clamp(Math.round(safeNum(raw.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000),
+    curbPolicy: VALID_CURB_POLICIES.includes(raw.curbPolicy) ? raw.curbPolicy : 'warn',
+    curbPressureWeeks: Math.max(0, Math.floor(safeNum(raw.curbPressureWeeks, 0))),
+    curbCooldownWeeks: Math.max(0, Math.floor(safeNum(raw.curbCooldownWeeks, 0))),
+    curbRisk: clamp(Number(safeNum(raw.curbRisk, 0).toFixed(1)), 0, 100),
+    curbActionWeekByPerson: cleanActWeeks,
+  };
+  const bayIds = getParkingBayIds(state);
+  const rawAssign = raw.assignments && typeof raw.assignments === 'object' ? raw.assignments : {};
+  const seenPersons = new Set();
+
+  for (const bay of bayIds) {
+    const subKey = `${bay}b`;
+    const mainPid = typeof rawAssign[bay] === 'string' ? rawAssign[bay] : null;
+    const subPid = typeof rawAssign[subKey] === 'string' ? rawAssign[subKey] : null;
+
+    let cleanMain = null;
+    if (mainPid && !seenPersons.has(mainPid)) {
+      const p = state.persons?.[mainPid];
+      if (p && p.status === 'active' && VALID_VEHICLE_TYPES.includes(p.vehicleType)) {
+        cleanMain = mainPid;
+        seenPersons.add(mainPid);
+      }
+    }
+    parking.assignments[bay] = cleanMain;
+
+    let cleanSub = null;
+    if (subPid && !seenPersons.has(subPid)) {
+      const sp = state.persons?.[subPid];
+      const mainP = cleanMain ? state.persons?.[cleanMain] : null;
+      const canPair = !mainP || mainP.vehicleType === 'scooter';
+      if (sp && sp.status === 'active' && sp.vehicleType === 'scooter' && canPair) {
+        cleanSub = subPid;
+        seenPersons.add(subPid);
+      }
+    }
+    if (cleanSub) {
+      if (!parking.assignments[bay]) {
+        parking.assignments[bay] = cleanSub;
+      } else {
+        parking.assignments[subKey] = cleanSub;
+      }
+    }
+  }
+
+  state.parking = parking;
+  return state;
+}
+
+export function findCompatibleParkingSlot(state, vehicleType) {
+  if (!VALID_VEHICLE_TYPES.includes(vehicleType)) return null;
+  const bayIds = getParkingBayIds(state);
+  if (bayIds.length === 0) return null;
+  const assign = state?.parking?.assignments || {};
+
+  if (vehicleType === 'scooter') {
+    for (const bay of bayIds) {
+      const subKey = `${bay}b`;
+      const mainPid = assign[bay];
+      const mainP = mainPid ? state.persons?.[mainPid] : null;
+      if (mainP && mainP.vehicleType === 'scooter' && !assign[subKey]) {
+        return subKey;
+      }
+    }
+    for (const bay of bayIds) {
+      if (!assign[bay]) return bay;
+    }
+    return null;
+  }
+
+  for (const bay of bayIds) {
+    if (!assign[bay] && !assign[`${bay}b`]) return bay;
+  }
+  return null;
+}
+
+export function getCurbParkedList(state) {
+  const park = getParkingAmenity(state);
+  const parkLv = park ? clamp(Math.floor(safeNum(park.level, 1)), 1, 3) : 1;
+  const assign = state?.parking?.assignments || {};
+  const assignedSet = new Set(Object.values(assign).filter((pid) => typeof pid === 'string' && pid));
+  const fee = clamp(Math.round(safeNum(state?.parking?.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000);
+  const out = [];
+
+  for (const room of Object.values(state?.rooms || {})) {
+    if (!room?.householdId) continue;
+    const hh = state.households?.[room.householdId];
+    if (!hh) continue;
+    for (const pid of hh.memberIds || []) {
+      const p = state.persons?.[pid];
+      if (!p || p.status !== 'active' || !VALID_VEHICLE_TYPES.includes(p.vehicleType)) continue;
+      if (assignedSet.has(p.id)) continue;
+      const budgetCap = getParkingBudgetCap(p, parkLv);
+      const maxAcceptableFee = budgetCap + 150;
+      const overBudgetForMove = Boolean(park && fee > maxAcceptableFee);
+      const compatSlot = park ? findCompatibleParkingSlot(state, p.vehicleType) : null;
+      const curWeek = Math.max(1, Math.floor(safeNum(state?.week, 1)));
+      const actedThisWeek = Number(state?.parking?.curbActionWeekByPerson?.[p.id]) === curWeek;
+      let reason = 'จอดชั่วคราวหน้าหอ';
+      if (!park) reason = 'ยังไม่มีลานจอดรถ B1';
+      else if (!compatSlot) reason = 'ช่องจอด B1 เต็ม';
+      else if (fee > budgetCap) reason = 'ค่าจอดเกินงบ';
+      out.push({
+        personId: p.id,
+        name: p.name,
+        roomId: room.id,
+        floor: room.floor,
+        slot: room.slot,
+        vehicleType: p.vehicleType,
+        budgetCap,
+        maxAcceptableFee,
+        overBudgetForMove,
+        actedThisWeek,
+        canMoveToB1: Boolean(compatSlot && !overBudgetForMove),
+        reason,
+      });
+    }
+  }
+  return out;
+}
+
+export function assignParkingSlot(state, slotId, personId) {
+  const park = getParkingAmenity(state);
+  if (!park) return { ok: false, error: 'NO_PARKING_ZONE', state };
+  const p = state?.persons?.[personId];
+  if (!p || p.status !== 'active' || !VALID_VEHICLE_TYPES.includes(p.vehicleType)) {
+    return { ok: false, error: 'NO_VEHICLE', state };
+  }
+  const bayIds = getParkingBayIds(state);
+  const isSub = typeof slotId === 'string' && slotId.endsWith('b');
+  const baseBay = isSub ? slotId.slice(0, -1) : slotId;
+  if (!bayIds.includes(baseBay)) return { ok: false, error: 'INVALID_SLOT', state };
+  if (isSub && p.vehicleType !== 'scooter') {
+    return { ok: false, error: 'SCOOTER_ONLY_SUBSLOT', state };
+  }
+
+  const next = cloneState(state);
+  pruneParkingAssignments(next);
+  const assign = next.parking.assignments;
+
+  for (const [k, v] of Object.entries(assign)) {
+    if (v === personId) {
+      if (k.endsWith('b')) delete assign[k];
+      else assign[k] = null;
+    }
+  }
+
+  if (isSub) {
+    const mainPid = assign[baseBay];
+    const mainP = mainPid ? next.persons?.[mainPid] : null;
+    if (mainP && mainP.vehicleType !== 'scooter') {
+      return { ok: false, error: 'BAY_OCCUPIED_BY_CAR', state };
+    }
+    if (!mainPid) assign[baseBay] = personId;
+    else assign[slotId] = personId;
+  } else {
+    if (p.vehicleType !== 'scooter' && assign[`${baseBay}b`]) {
+      return { ok: false, error: 'BAY_HAS_PAIRED_SCOOTER', state };
+    }
+    assign[baseBay] = personId;
+  }
+
+  pruneParkingAssignments(next);
+  pushLog(next, `จัดช่องจอด ${baseBay} ให้ ${p.name} (${VEHICLE_LABELS[p.vehicleType]})`, 'info');
+  return { ok: true, state: next, slotId: isSub ? slotId : baseBay };
+}
+
+export function unassignParkingSlot(state, slotId) {
+  const next = cloneState(state);
+  pruneParkingAssignments(next);
+  const assign = next.parking.assignments;
+  if (!Object.prototype.hasOwnProperty.call(assign, slotId) || !assign[slotId]) {
+    return { ok: false, error: 'SLOT_EMPTY', state };
+  }
+  const pid = assign[slotId];
+  if (slotId.endsWith('b')) delete assign[slotId];
+  else assign[slotId] = null;
+  pruneParkingAssignments(next);
+  const p = next.persons?.[pid];
+  pushLog(next, `ยกเลิกช่องจอด ${slotId}${p ? ` ของ ${p.name}` : ''}`, 'info');
+  return { ok: true, state: next };
+}
+
+export function setParkingFee(state, fee) {
+  const num = Number(fee);
+  if (!Number.isFinite(num)) return { ok: false, error: 'INVALID_FEE', state };
+  const clamped = clamp(Math.round(num), 0, 2000);
+  const next = cloneState(state);
+  pruneParkingAssignments(next);
+  next.parking.monthlyFee = clamped;
+  pushLog(next, `ปรับค่าจอดรถ B1 เป็น ${clamped.toLocaleString()} บาท/เดือน`, 'info');
+  return { ok: true, state: next, monthlyFee: clamped };
+}
+
+export function setCurbPolicy(state, policy) {
+  if (!VALID_CURB_POLICIES.includes(policy)) return { ok: false, error: 'INVALID_POLICY', state };
+  const next = cloneState(state);
+  pruneParkingAssignments(next);
+  next.parking.curbPolicy = policy;
+  const labels = { allow: 'ปล่อยจอดฟรี', warn: 'เตือนก่อน', fine: 'ห้ามจอด-ปรับจริง' };
+  pushLog(next, `เปลี่ยนนโยบายจอดหน้าหอเป็น "${labels[policy]}"`, 'info');
+  return { ok: true, state: next, curbPolicy: policy };
+}
+
+export function resolveCurbVehicleAction(state, personId, action) {
+  const p = state?.persons?.[personId];
+  if (!p || p.status !== 'active' || !VALID_VEHICLE_TYPES.includes(p.vehicleType)) {
+    return { ok: false, error: 'PERSON_NO_VEHICLE', state };
+  }
+  const curWeek = Math.max(1, Math.floor(safeNum(state?.week, 1)));
+  const alreadyActed = Number(state?.parking?.curbActionWeekByPerson?.[personId]) === curWeek;
+
+  if (action === 'move_b1') {
+    const park = getParkingAmenity(state);
+    if (!park) return { ok: false, error: 'NO_PARKING_ZONE', state };
+    const parkLv = clamp(Math.floor(safeNum(park.level, 1)), 1, 3);
+    const curFee = clamp(Math.round(safeNum(state?.parking?.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000);
+    const maxAcceptable = getParkingBudgetCap(p, parkLv) + 150;
+    if (curFee > maxAcceptable) {
+      return { ok: false, error: 'OVER_BUDGET', state };
+    }
+    const slot = findCompatibleParkingSlot(state, p.vehicleType);
+    if (!slot) return { ok: false, error: 'NO_FREE_BAY', state };
+    const res = assignParkingSlot(state, slot, personId);
+    if (!res.ok) return res;
+    if (!alreadyActed) {
+      res.state.parking.curbRisk = clamp(safeNum(res.state.parking.curbRisk, 0) - 8, 0, 100);
+    }
+    res.state.parking.curbActionWeekByPerson[personId] = curWeek;
+    return { ok: true, state: res.state, action, slotId: slot };
+  }
+  if (action !== 'warn' && action !== 'fine') {
+    return { ok: false, error: 'INVALID_ACTION', state };
+  }
+  if (alreadyActed) {
+    return { ok: false, error: 'ALREADY_ACTED_THIS_WEEK', state };
+  }
+  const next = cloneState(state);
+  pruneParkingAssignments(next);
+  const targetP = next.persons[personId];
+  next.parking.curbActionWeekByPerson[personId] = curWeek;
+  if (action === 'warn') {
+    targetP.mood = clamp(safeNum(targetP.mood, 60) - 3, 0, 100);
+    next.parking.curbRisk = clamp(safeNum(next.parking.curbRisk, 0) - 10, 0, 100);
+    pushLog(next, `เตือน ${targetP.name} เรื่องจอด${VEHICLE_LABELS[targetP.vehicleType]}หน้าหอ`, 'info');
+    return { ok: true, state: next, action };
+  }
+  // action === 'fine': real cost/risk (mood -8, pageRisk +2%, curbRisk +3)
+  next.cash = Math.round(safeNum(next.cash, 0) + 250);
+  next.monthlyFineIncome = Math.round(safeNum(next.monthlyFineIncome, 0) + 250);
+  next.stats.totalFinesCollected = safeNum(next.stats.totalFinesCollected, 0) + 250;
+  targetP.mood = clamp(safeNum(targetP.mood, 60) - 8, 0, 100);
+  next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 2, 0, 100);
+  next.parking.curbRisk = clamp(safeNum(next.parking.curbRisk, 0) + 3, 0, 100);
+  pushLog(next, `ปรับจอดหน้าหอ ${targetP.name} (+250 บาท · อารมณ์ -8 · เพจแฉ +2%)`, 'event');
+  return { ok: true, state: next, action };
+}
+
+export function resolveCurbDrama(state, choiceIndex) {
+  if (state?.pendingEvent?.type !== 'curb_drama') {
+    return { ok: false, error: 'NO_CURB_DRAMA', state };
+  }
+  const next = cloneState(state);
+  pruneParkingAssignments(next);
+  const idx = Math.floor(safeNum(choiceIndex, 0));
+  if (idx === 0) {
+    const payAmt = Math.min(400, Math.max(0, Math.round(safeNum(next.cash, 0))));
+    next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - payAmt));
+    next.monthlyEventExpense = Math.round(safeNum(next.monthlyEventExpense, 0) + payAmt);
+    for (const p of Object.values(next.persons || {})) {
+      if (p && p.status === 'active') p.mood = clamp(safeNum(p.mood, 60) + 2, 0, 100);
+    }
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+    next.parking.curbRisk = clamp(safeNum(next.parking.curbRisk, 0) - 25, 0, 100);
+    pushLog(next, `จัดระเบียบหน้าหอแบบประนีประนอม (-${payAmt.toLocaleString()} บาท · อารมณ์ +2 · เพจแฉ -2%)`, 'event');
+  } else {
+    next.cash = Math.round(safeNum(next.cash, 0) + 500);
+    next.monthlyFineIncome = Math.round(safeNum(next.monthlyFineIncome, 0) + 500);
+    next.stats.totalFinesCollected = safeNum(next.stats.totalFinesCollected, 0) + 500;
+    for (const c of getCurbParkedList(next)) {
+      const tp = next.persons?.[c.personId];
+      if (tp && tp.status === 'active') tp.mood = clamp(safeNum(tp.mood, 60) - 8, 0, 100);
+    }
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) + 4, 0, 100);
+    next.parking.curbRisk = clamp(safeNum(next.parking.curbRisk, 0) - 15, 0, 100);
+    pushLog(next, 'ล็อกล้อและปรับรถจอดล้นหน้าหอ (+500 บาท · เพจแฉ +4%)', 'event');
+  }
+  next.pendingEvent = null;
+  return { ok: true, state: next };
+}
+
 export function createInitialState(seedOrOpts = 20261221) {
   const isOpts = seedOrOpts && typeof seedOrOpts === 'object';
   const rawSeed = isOpts ? seedOrOpts.seed : seedOrOpts;
@@ -604,6 +972,14 @@ export function createInitialState(seedOrOpts = 20261221) {
     communal: {
       B1: [],
       R: [],
+    },
+    parking: {
+      assignments: {},
+      monthlyFee: DEFAULT_PARKING_FEE,
+      curbPolicy: 'warn',
+      curbPressureWeeks: 0,
+      curbCooldownWeeks: 0,
+      curbRisk: 0,
     },
     marketTrend: { id: 'transit_boom', untilWeek: 8 },
     activeQuests: [],
@@ -1542,6 +1918,9 @@ export function demolishCommunalAmenity(state, zone, startSlot) {
   if (lv >= 3) invested += safeNum(getCommunalUpgradeCost(z, removed.id, 2), 0);
   const refund = Math.max(0, Math.round(invested * 0.5));
   next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) + refund));
+  if (z === 'B1' && removed.id === 'parking') {
+    pruneParkingAssignments(next);
+  }
   pushLog(next, `รื้อ ${meta?.name || removed.id} ชั้น ${z} (คืนเงิน ${refund.toLocaleString()} บาท)`, 'build');
   return { ok: true, state: next, refund, removedId: removed.id };
 }
@@ -2205,6 +2584,7 @@ export function inspectRoom(state, roomId) {
   const hasClue = safeNum(room.lastClueWeek, 0) > 0;
   const detectChance = (hasCctv || hasClue) ? 1.0 : 0.65;
   const caught = rand.chance(detectChance);
+  pruneParkingAssignments(next);
   next.rngState = rand.getState();
 
   if (caught) {
@@ -2556,13 +2936,16 @@ function generateApplicant(state, hrRng, opts = {}) {
     const vip = hrRng.pick(VIP_PROFILES);
     if (vip) {
       const vipPick = pickContextualThaiName(state, nameSeedA, nameSeedB, { forcedTone: 'mystic_vip', gender });
+      const vipAppId = nextId(state, 'app');
+      const vipAge = hrRng.int(24, 38);
       return {
-        id: nextId(state, 'app'),
+        id: vipAppId,
         name: vipPick.name,
         gender,
-        age: hrRng.int(24, 38),
+        age: vipAge,
         jobId: vip.jobId,
         shift: vip.shift,
+        vehicleType: deriveVehicleType(vipAppId, vip.jobId, vipAge),
         look: generateRandomLook(hrRng, gender),
         traits: [...vip.traits],
         revealedTraits: [vip.traits[0]],
@@ -2662,13 +3045,16 @@ function generateApplicant(state, hrRng, opts = {}) {
   const revealedTraits = (referredBy || opts.cleanGuarantee) && traits.length > 0 ? [traits[0]] : [];
   const patience = traits.includes('stubborn') ? 2 : 3;
 
+  const appId = nextId(state, 'app');
+  const appAge = hrRng.int(21, 42);
   return {
-    id: nextId(state, 'app'),
+    id: appId,
     name: `${first} ${last}`,
     gender,
-    age: hrRng.int(21, 42),
+    age: appAge,
     jobId: job.id,
     shift: job.shift,
+    vehicleType: deriveVehicleType(appId, job.id, appAge),
     look: generateRandomLook(hrRng, gender),
     traits,
     revealedTraits,
@@ -2948,6 +3334,9 @@ export function acceptApplicant(state, applicantId, roomId) {
       birthWeek: next.week - app.age * weeksPerYear,
       jobId: app.jobId,
       shift: app.shift,
+      vehicleType: app.vehicleType === null
+        ? null
+        : (VALID_VEHICLE_TYPES.includes(app.vehicleType) ? app.vehicleType : deriveVehicleType(personId, app.jobId, app.age)),
       look: syncedLook,
       traits: [...(app.traits || [])],
       revealedTraits: [...(app.revealedTraits || [])],
@@ -3106,6 +3495,7 @@ function archivePerson(state, person, reason, lastFloor, summary) {
     summary,
   });
   state.alumni = state.alumni.slice(0, 120);
+  pruneParkingAssignments(state);
 }
 
 function vacateHousehold(state, hhId, reason, summaryText, opts = {}) {
@@ -7245,6 +7635,7 @@ export function tickWeek(state) {
   }
 
   // v0.2.8: Zone-Specific Drama Events (B1 / F1 / R) — only for actually installed zones, 20% chance when cooldown === 0
+  let triggeredParkingZoneDramaThisWeek = false;
   const occupiedRoomsNow = allRoomsList.filter((r) => r.householdId);
   if (safeNum(next.zoneDramaCooldown, 0) > 0) {
     next.zoneDramaCooldown = Math.max(0, Math.floor(safeNum(next.zoneDramaCooldown, 0)) - 1);
@@ -7309,6 +7700,7 @@ export function tickWeek(state) {
       const blockedByGuard = Boolean(chosen && chosen.id === 'zone_b1_revving' && next.staff?.guard && rand.chance(0.5));
       const blockedByWorkshop = Boolean(chosen && chosen.id === 'zone_f1_malfunction' && hasWorkshop && rand.chance(0.5));
       if (chosen && !blockedByGuard && !blockedByWorkshop) {
+        if (chosen.id === 'zone_b1_revving') triggeredParkingZoneDramaThisWeek = true;
         next.recentZoneDramas = [chosen.id, ...recentZD.filter((x) => x !== chosen.id)].slice(0, 5);
         let callerPool = occupiedRoomsNow;
         if (chosen.zoneId === 'B1') {
@@ -7365,6 +7757,133 @@ export function tickWeek(state) {
           unlockCollectionItem(next, 'events', zoneEventLegendMap[chosen.id]);
         }
         pushLog(next, `เหตุเฉพาะโซน ${chosen.zoneId}: ลูกบ้านแจ้งเรื่องเข้ามาในแชทนิติ`, 'event');
+      }
+    }
+  }
+
+  // Phase 2: B1 Parking Auto-Sync & Curb-Parked Overflow Loop (weekly, aligned with tickWeek)
+  pruneParkingAssignments(next);
+  const parkAmenity = getParkingAmenity(next);
+  if (parkAmenity) {
+    const parkLv = clamp(Math.floor(safeNum(parkAmenity.level, 1)), 1, 3);
+    const curFee = clamp(Math.round(safeNum(next.parking.monthlyFee, DEFAULT_PARKING_FEE)), 0, 2000);
+    for (const [sKey, pid] of Object.entries({ ...next.parking.assignments })) {
+      if (!pid) continue;
+      const p = next.persons?.[pid];
+      if (!p) continue;
+      const cap = getParkingBudgetCap(p, parkLv);
+      if (curFee > cap + 150) {
+        if (sKey.endsWith('b')) delete next.parking.assignments[sKey];
+        else next.parking.assignments[sKey] = null;
+        pushLog(next, `${p.name} ถอนตัวจากลานจอด B1 ไปจอดหน้าหอ (ค่าจอด ${curFee.toLocaleString()} บ. เกินงบที่รับได้)`, 'info');
+      }
+    }
+    pruneParkingAssignments(next);
+
+    const initialCurb = getCurbParkedList(next);
+    for (const c of initialCurb) {
+      if (curFee <= c.budgetCap || (next.parking.curbPolicy === 'fine' && curFee <= c.budgetCap + 100)) {
+        const freeSlot = findCompatibleParkingSlot(next, c.vehicleType);
+        if (freeSlot) {
+          next.parking.assignments[freeSlot] = c.personId;
+        }
+      }
+    }
+    pruneParkingAssignments(next);
+  }
+
+  const curbListNow = getCurbParkedList(next);
+  const overflowCount = parkAmenity ? Math.max(0, curbListNow.length - CURB_GRACE_QUOTA) : 0;
+  if (!parkAmenity || overflowCount === 0) {
+    next.parking.curbPressureWeeks = Math.max(0, next.parking.curbPressureWeeks - 1);
+    if (next.parking.curbCooldownWeeks > 0) {
+      next.parking.curbCooldownWeeks = Math.max(0, next.parking.curbCooldownWeeks - 1);
+    }
+    next.parking.curbRisk = clamp(Number((next.parking.curbRisk - 6).toFixed(1)), 0, 100);
+  } else {
+    next.parking.curbPressureWeeks += 1;
+    const pol = next.parking.curbPolicy;
+    const guardMult = next.staff?.guard ? 0.65 : 1;
+    let riskAdd = pol === 'fine'
+      ? (7 + overflowCount * 3)
+      : (pol === 'allow' ? (4 + overflowCount * 2) : (3 + overflowCount * 2));
+    riskAdd = Math.max(1, Math.round(riskAdd * guardMult));
+    next.parking.curbRisk = clamp(Number((next.parking.curbRisk + riskAdd).toFixed(1)), 0, 100);
+
+    if (pol === 'fine') {
+      const curbFine = overflowCount * 150;
+      next.cash = Math.round(safeNum(next.cash, 0) + curbFine);
+      next.monthlyFineIncome = Math.round(safeNum(next.monthlyFineIncome, 0) + curbFine);
+      next.stats.totalFinesCollected = safeNum(next.stats.totalFinesCollected, 0) + curbFine;
+      for (const c of curbListNow) {
+        const tp = next.persons?.[c.personId];
+        if (tp && tp.status === 'active') tp.mood = clamp(safeNum(tp.mood, 60) - 3, 0, 100);
+      }
+    }
+
+    if (next.parking.curbCooldownWeeks > 0) {
+      next.parking.curbCooldownWeeks = Math.max(0, next.parking.curbCooldownWeeks - 1);
+    } else if (!triggeredParkingZoneDramaThisWeek && occupiedRoomsNow.length > 0) {
+      const f2Rooms = occupiedRoomsNow.filter((r) => r.floor === 2);
+      const callerPool = f2Rooms.length > 0 ? f2Rooms : occupiedRoomsNow;
+      const callerRm = rand.pick(callerPool);
+      const callerHead = callerRm ? getRoomActiveMembers(next, callerRm)[0] : null;
+      const riskNow = next.parking.curbRisk;
+      const pressureNow = next.parking.curbPressureWeeks;
+
+      if (riskNow >= 70 || (pol === 'fine' && pressureNow >= 3)) {
+        if (!next.pendingEvent) {
+          next.pendingEvent = {
+            type: 'curb_drama',
+            title: 'ดราม่ารถจอดล้นหน้าหอ!',
+            text: `หน้าหอมีรถจอดล้นถึง ${curbListNow.length} คันติดกัน ${pressureNow} สัปดาห์ ซอยเริ่มแคบจนเพื่อนบ้านถ่ายรูปเตรียมลงเพจซอย 9`,
+            choices: [
+              { label: 'คุยดี ๆ & จัดระเบียบหน้าหอ (-400 · อารมณ์ +2 · เพจแฉ -2%)', cash: -400 },
+              { label: 'ล็อกล้อและปรับแข็ง (+500 · อารมณ์คนมีรถ -8 · เพจแฉ +4%)', cash: 0 },
+            ],
+          };
+        } else {
+          applyPageRiskDelta(next, 3);
+          pushChat(next, {
+            kind: 'curb_parking',
+            zoneId: 'B1',
+            senderName: callerHead ? `${callerHead.name} (F${callerRm.floor}-ช่อง ${callerRm.slot + 1})` : 'ลูกบ้านชั้นล่าง',
+            roomId: callerRm?.id || null,
+            text: `รถจอดล้นหน้าหอหลายคันติดกันหลายสัปดาห์แล้ว เพื่อนบ้านข้างหอบ่นกันยกใหญ่`,
+            threadStatus: 'pending',
+            meta: { personId: callerHead?.id || null, zoneId: 'B1', curbTier: 3 },
+          });
+        }
+        next.parking.curbCooldownWeeks = 3;
+      } else if (pressureNow >= 2 && riskNow >= 40 && rand.chance(0.45 * guardMult)) {
+        for (const m of (callerRm ? getRoomActiveMembers(next, callerRm) : [])) {
+          m.mood = clamp(safeNum(m.mood, 60) - 2, 0, 100);
+        }
+        applyPageRiskDelta(next, 1.5);
+        pushChat(next, {
+          kind: 'curb_parking',
+          zoneId: 'B1',
+          senderName: callerHead ? `${callerHead.name} (F${callerRm.floor}-ช่อง ${callerRm.slot + 1})` : 'ลูกบ้านชั้นล่าง',
+          roomId: callerRm?.id || null,
+          text: `หน้าหอมีรถจอดซ้อนคันจนเดินเข้าออกลำบาก (${curbListNow.length} คัน) นิติช่วยจัดช่องจอด B1 ให้ที`,
+          threadStatus: 'pending',
+          meta: { personId: callerHead?.id || null, zoneId: 'B1', curbTier: 2 },
+        });
+        next.parking.curbCooldownWeeks = 2;
+      } else if (pressureNow >= 1 && rand.chance(0.35 * guardMult)) {
+        for (const m of (callerRm ? getRoomActiveMembers(next, callerRm) : [])) {
+          m.mood = clamp(safeNum(m.mood, 60) - 1, 0, 100);
+        }
+        pushChat(next, {
+          kind: 'curb_parking',
+          zoneId: 'B1',
+          senderName: callerHead ? `${callerHead.name} (F${callerRm.floor}-ช่อง ${callerRm.slot + 1})` : 'ลูกบ้านชั้นล่าง',
+          roomId: callerRm?.id || null,
+          text: `หน้าหอเริ่มมีรถจอดเรียงริมฟุตบาทหลายคันแล้วนะ ลองเช็กช่องว่างหรือค่าจอดชั้น B1 ดูหน่อย`,
+          threadStatus: 'pending',
+          meta: { personId: callerHead?.id || null, zoneId: 'B1', curbTier: 1 },
+        });
+        next.parking.curbCooldownWeeks = 2;
       }
     }
   }
@@ -7640,6 +8159,16 @@ export function tickWeek(state) {
     }
 
     const upkeepInfo = computeMonthlyUpkeep(next);
+    pruneParkingAssignments(next);
+    const activeAssignedCount = Object.values(next.parking.assignments || {}).filter((pid) => typeof pid === 'string' && pid).length;
+    const parkingFeeMonthly = activeAssignedCount > 0
+      ? Math.round(activeAssignedCount * clamp(safeNum(next.parking.monthlyFee, DEFAULT_PARKING_FEE), 0, 2000))
+      : 0;
+    if (parkingFeeMonthly > 0) {
+      next.cash = Math.round(safeNum(next.cash, 0) + parkingFeeMonthly);
+      next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + parkingFeeMonthly);
+      pushLog(next, `เก็บค่าจอดรถ B1 ประจำเดือน (${activeAssignedCount} คัน · +${parkingFeeMonthly.toLocaleString()} บาท)`, 'info');
+    }
     const netRentMinusUpkeep = rentTotal - upkeepInfo.total;
     next.cash = Math.round(Math.max(0, next.cash + netRentMinusUpkeep));
     next.stats.totalRentCollected += rentTotal;
@@ -7863,6 +8392,7 @@ export function tickWeek(state) {
     pushLog(next, `หนังสือพิมพ์ซอย 9 ฉบับพิเศษ: ${triggeredEnding.title}`, 'event');
   }
 
+  pruneParkingAssignments(next);
   next.rngState = rand.getState();
   next.hrRngState = hrRng.getState();
 

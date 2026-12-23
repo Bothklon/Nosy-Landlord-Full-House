@@ -56,6 +56,12 @@ import {
   canReplyJuristicChat,
   getBulkInstallEligibleRooms,
   getApplicantFirstImpression,
+  VALID_VEHICLE_TYPES,
+  VEHICLE_LABELS,
+  CURB_GRACE_QUOTA,
+  getParkingAmenity,
+  getParkingBayIds,
+  getCurbParkedList,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -782,6 +788,8 @@ export function getSheetViewKey(activeKind, state, uiState) {
     }
     case 'guideImages':
       return `guideImages:${modal?.page ?? 0}`;
+    case 'curb_vehicle':
+      return `curb_vehicle:${modal?.personId || ''}`;
     default:
       return String(activeKind);
   }
@@ -891,6 +899,7 @@ export function renderSheet(sheetEl, state, uiState) {
     const isExpose = ev.type === 'page_expose';
     const isDeposit = ev.type === 'deposit_drama';
     const isBuildingEv = ev.type === 'building_event';
+    const isCurbDrama = ev.type === 'curb_drama';
     const isAward = ev.type === 'annual_award';
     titleEl.textContent = isArc ? `${ev.arcTitle} (${ev.epIndex + 1}/3)` : ev.title;
     const text = isArc ? ev.episode.text : ev.text;
@@ -923,9 +932,11 @@ export function renderSheet(sheetEl, state, uiState) {
             ? 'pickDepositChoice'
             : (isBuildingEv
               ? 'pickBuildingEventChoice'
-              : (isAward ? 'ackAnnualAward' : 'pickBubbleChoice')))));
+              : (isCurbDrama
+                ? 'pickCurbDramaChoice'
+                : (isAward ? 'ackAnnualAward' : 'pickBubbleChoice'))))));
     choices.forEach((ch, idx) => {
-      const canPick = (isDeposit || isAward || isBuildingEv) ? true : (anyAffordable ? getChoiceAvailability(state, ch) : idx === 0);
+      const canPick = (isDeposit || isAward || isBuildingEv || isCurbDrama) ? true : (anyAffordable ? getChoiceAvailability(state, ch) : idx === 0);
       let choiceTitle = typeof ch.title === 'string' && ch.title.trim() ? ch.title.trim() : '';
       let choiceSub = typeof ch.subLabel === 'string' && ch.subLabel.trim() ? ch.subLabel.trim() : '';
       if (!choiceTitle && !choiceSub && isBuildingEv && typeof ch.label === 'string') {
@@ -2806,6 +2817,173 @@ export function renderSheet(sheetEl, state, uiState) {
         body.appendChild(instCard);
       }
 
+      // Phase 2: B1 Parking & Curb Policy Management Panel (keeps upgrade/demolish card above intact)
+      if (selZone === 'B1') {
+        const parkZone = getParkingAmenity(state);
+        const curbList = getCurbParkedList(state);
+        if (parkZone) {
+          const parkCard = h('div', { class: 'card-item' });
+          const pCfg = state.parking || {};
+          const curFee = Math.max(0, Math.round(Number(pCfg.monthlyFee) || 0));
+          const curPolicy = pCfg.curbPolicy || 'warn';
+          const bayIds = getParkingBayIds(state);
+          const assign = pCfg.assignments || {};
+          const activeAssigned = Object.values(assign).filter((pid) => typeof pid === 'string' && pid).length;
+          const projMonthly = activeAssigned * curFee;
+
+          parkCard.append(
+            h('span', { class: 'card-title' }, `จัดการลานจอดรถ B1 (${activeAssigned} คัน · คาดรับ +${projMonthly.toLocaleString()}/เดือน)`),
+            h('p', { class: 'card-desc' }, 'เก็บค่าจอดทุก 4 สัปดาห์ · มอเตอร์ไซค์จอดซ้อนเบย์ได้ 2 คัน · ตั้งแพงเกินงบลูกบ้านจะเลี่ยงไปจอดหน้าหอ')
+          );
+
+          // Monthly Fee Stepper (>= 44px touch targets)
+          const feeRow = h('div', { class: 'rule-row', style: 'margin-top:6px;' });
+          const feeInfo = h('div', {});
+          feeInfo.append(
+            h('div', { class: 'card-title' }, `ค่าจอดรายเดือน: ${curFee.toLocaleString()} บาท/คัน`),
+            h('p', { class: 'card-desc' }, 'แนะนำ 350–650 บาท (อัป Lv.2/Lv.3 ลูกบ้านยอมจ่ายแพงขึ้น)')
+          );
+          const feeBtns = h('div', { style: 'display:flex;gap:6px;' });
+          feeBtns.append(
+            h('button', {
+              type: 'button',
+              class: 'btn-ghost',
+              style: 'min-width:48px;min-height:44px;',
+              'data-act': 'adjustParkingFee',
+              'data-delta': '-50',
+              disabled: curFee <= 0,
+            }, '-50'),
+            h('button', {
+              type: 'button',
+              class: 'btn-primary',
+              style: 'min-width:48px;min-height:44px;',
+              'data-act': 'adjustParkingFee',
+              'data-delta': '50',
+              disabled: curFee >= 2000,
+            }, '+50')
+          );
+          feeRow.append(feeInfo, feeBtns);
+          parkCard.appendChild(feeRow);
+
+          // 3-Level Curb Policy Selector
+          const polLabel = h('p', { class: 'card-desc', style: 'margin-top:8px;font-weight:700;' }, 'นโยบายรถจอดล้นหน้าหอ');
+          const polRow = h('div', { style: 'display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:4px;' });
+          [
+            { id: 'allow', label: 'ปล่อยจอดฟรี' },
+            { id: 'warn', label: 'เตือนก่อน' },
+            { id: 'fine', label: 'ห้ามจอด-ปรับจริง' },
+          ].forEach((pol) => {
+            polRow.appendChild(h('button', {
+              type: 'button',
+              class: curPolicy === pol.id ? 'btn-primary' : 'btn-ghost',
+              style: 'min-height:44px;font-size:14px;padding:6px 4px;',
+              'data-act': 'setCurbPolicy',
+              'data-policy': pol.id,
+            }, pol.label));
+          });
+          parkCard.append(polLabel, polRow);
+
+          // Bay Assignments (P1..P3 + scooter pairing)
+          const bayTitle = h('p', { class: 'card-desc', style: 'margin-top:10px;font-weight:700;' }, 'ช่องจอดประจำเบย์ (P1–P3)');
+          parkCard.appendChild(bayTitle);
+          for (const bay of bayIds) {
+            const subKey = `${bay}b`;
+            const mainPid = assign[bay] || null;
+            const subPid = assign[subKey] || null;
+            const mainP = mainPid ? state.persons?.[mainPid] : null;
+            const subP = subPid ? state.persons?.[subPid] : null;
+            const bRow = h('div', { class: 'rule-row', style: 'padding:6px 0;border-top:1px solid rgba(20,35,60,0.1);' });
+            const bInfo = h('div', {});
+            if (mainP) {
+              bInfo.append(
+                h('div', { class: 'card-title' }, `${bay}: ${mainP.name} (${VEHICLE_LABELS[mainP.vehicleType] || ''})`),
+                subP
+                  ? h('p', { class: 'card-desc' }, `ซ้อนเบย์ ${subKey}: ${subP.name} (${VEHICLE_LABELS[subP.vehicleType] || ''})`)
+                  : (mainP.vehicleType === 'scooter'
+                    ? h('p', { class: 'card-desc' }, 'ว่างอีก 1 ที่สำหรับมอเตอร์ไซค์ซ้อนเบย์')
+                    : h('p', { class: 'card-desc' }, 'เต็มเบย์ (รถยนต์ 1 คัน)'))
+              );
+            } else {
+              bInfo.append(
+                h('div', { class: 'card-title' }, `${bay}: ว่าง`),
+                h('p', { class: 'card-desc' }, 'รับได้ 1 รถยนต์ หรือ 2 มอเตอร์ไซค์')
+              );
+            }
+            const bBtns = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;' });
+            if (mainP) {
+              bBtns.appendChild(h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                style: 'min-height:44px;',
+                'data-act': 'unassignParking',
+                'data-slot-id': bay,
+              }, `เอา ${bay} ออก`));
+            }
+            if (subP) {
+              bBtns.appendChild(h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                style: 'min-height:44px;',
+                'data-act': 'unassignParking',
+                'data-slot-id': subKey,
+              }, `เอา ${subKey} ออก`));
+            }
+            if (!mainP && curbList.length > 0) {
+              const firstCurb = curbList[0];
+              bBtns.appendChild(h('button', {
+                type: 'button',
+                class: 'btn-sage',
+                style: 'min-height:44px;',
+                'data-act': 'assignParking',
+                'data-slot-id': bay,
+                'data-person-id': firstCurb.personId,
+              }, `ดึง ${firstCurb.name.split(' ')[0]} เข้าจอด`));
+            } else if (mainP && mainP.vehicleType === 'scooter' && !subP) {
+              const scooterCurb = curbList.find((c) => c.vehicleType === 'scooter');
+              if (scooterCurb) {
+                bBtns.appendChild(h('button', {
+                  type: 'button',
+                  class: 'btn-sage',
+                  style: 'min-height:44px;',
+                  'data-act': 'assignParking',
+                  'data-slot-id': subKey,
+                  'data-person-id': scooterCurb.personId,
+                }, `ซ้อน ${scooterCurb.name.split(' ')[0]}`));
+              }
+            }
+            bRow.append(bInfo, bBtns);
+            parkCard.appendChild(bRow);
+          }
+
+          // Curb-Parked Overflow Summary (links to per-vehicle popup)
+          const overflowNow = Math.max(0, curbList.length - CURB_GRACE_QUOTA);
+          parkCard.appendChild(h('p', { class: 'card-desc', style: 'margin-top:10px;font-weight:700;' },
+            `รถจอดหน้าตึกตอนนี้: ${curbList.length} คัน${overflowNow > 0 ? ` (เกินโควต้าผ่อนผัน ${overflowNow} คัน)` : ' (ยังไม่เกินโควต้าผ่อนผัน)'}`
+          ));
+          for (const c of curbList.slice(0, 6)) {
+            const cRow = h('div', { class: 'rule-row', style: 'padding:4px 0;' });
+            const cTag = hIcon('span', { class: 'tag' }, c.vehicleType, `${c.name} · ${VEHICLE_LABELS[c.vehicleType]}`, 13);
+            const cLeft = h('div', {});
+            cLeft.append(
+              cTag,
+              h('p', { class: 'card-desc' }, `ชั้น ${c.floor} · ${c.reason} (งบจอด ${c.budgetCap} บ.)${c.actedThisWeek ? ' · จัดการแล้วสัปดาห์นี้' : ''}`)
+            );
+            cRow.append(
+              cLeft,
+              h('button', {
+                type: 'button',
+                class: 'btn-ghost',
+                style: 'min-height:44px;',
+                'data-act': 'openCurbVehicle',
+                'data-person-id': c.personId,
+              }, 'จัดการคันนี้')
+            );
+            parkCard.appendChild(cRow);
+          }
+          body.appendChild(parkCard);
+        }
+      }
+
       // Catalog for selected communal zone
       const catalogItems = getCommunalCatalog(selZone);
       for (const item of catalogItems) {
@@ -3413,6 +3591,9 @@ export function renderSheet(sheetEl, state, uiState) {
         if (app.vipTag) {
           tags.appendChild(hIcon('span', { class: 'tag vip-tag' }, 'star', app.vipTag, 13));
         }
+        if (VALID_VEHICLE_TYPES.includes(app.vehicleType)) {
+          tags.appendChild(hIcon('span', { class: 'tag' }, app.vehicleType, VEHICLE_LABELS[app.vehicleType], 13));
+        }
         if (app.isLocalChild) {
           tags.appendChild(h('span', { class: 'tag local-child' }, 'ลูกหลานในหอ'));
         }
@@ -3488,6 +3669,9 @@ export function renderSheet(sheetEl, state, uiState) {
         h('p', { class: 'card-desc impression-line' }, getApplicantFirstImpression(state, app))
       );
       const tags = h('div', { class: 'tag-row' });
+      if (VALID_VEHICLE_TYPES.includes(app.vehicleType)) {
+        tags.appendChild(hIcon('span', { class: 'tag' }, app.vehicleType, VEHICLE_LABELS[app.vehicleType], 13));
+      }
       const revSet = new Set(Array.isArray(app.revealedTraits) ? app.revealedTraits : []);
       for (const tId of app.traits || []) {
         if (revSet.has(tId)) {
@@ -4715,6 +4899,68 @@ export function renderSheet(sheetEl, state, uiState) {
     const closeSupportBtn = h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'closeModal' }, 'ปิด');
     btnRow.append(saveLink, closeSupportBtn);
     body.append(card, btnRow);
+  } else if (activeKind === 'curb_vehicle') {
+    const pid = modal.personId || '';
+    const curbItem = getCurbParkedList(state).find((c) => c.personId === pid) || null;
+    const person = state.persons?.[pid] || null;
+    titleEl.textContent = person ? `รถหน้าหอ: ${person.name}` : 'จัดการรถจอดหน้าหอ';
+    if (!curbItem || !person) {
+      body.append(
+        h('p', { class: 'card-desc' }, 'รถคันนี้ไม่ได้จอดล้นอยู่หน้าหอแล้ว'),
+        h('button', { type: 'button', class: 'btn-primary', style: 'min-height:44px;', 'data-act': 'openBuildingCommunal', 'data-zone': 'B1' }, 'กลับไปหน้าลานจอด B1')
+      );
+    } else {
+      const card = h('div', { class: 'card-item' });
+      const vTag = hIcon('span', { class: 'tag' }, curbItem.vehicleType, VEHICLE_LABELS[curbItem.vehicleType], 14);
+      const vTagRow = h('div', { class: 'tag-row', style: 'margin:6px 0;' });
+      vTagRow.appendChild(vTag);
+      card.append(
+        h('div', { class: 'card-title' }, `${curbItem.name} (ชั้น ${curbItem.floor} ช่อง ${curbItem.slot + 1})`),
+        vTagRow,
+        h('p', { class: 'card-desc' }, `สาเหตุที่จอดหน้าหอ: ${curbItem.reason}`),
+        h('p', { class: 'card-desc' }, `งบค่าจอดที่ยอมจ่ายได้: ${curbItem.budgetCap.toLocaleString()} บาท/เดือน (ค่าจอดปัจจุบัน ${(state.parking?.monthlyFee || 0).toLocaleString()} บาท)`)
+      );
+      const actWrap = h('div', { style: 'display:flex;flex-direction:column;gap:8px;margin-top:10px;' });
+      if (curbItem.actedThisWeek) {
+        actWrap.append(h('p', { class: 'card-desc', style: 'font-weight:700;color:#2A727E;' }, 'จัดการรถคันนี้แล้วในสัปดาห์นี้ (กดเตือน/ปรับใหม่ได้สัปดาห์ถัดไป)'));
+      }
+      const moveLabel = curbItem.canMoveToB1
+        ? 'ย้ายเข้าลานจอด B1 ทันที'
+        : (curbItem.overBudgetForMove
+          ? `ค่าจอดเกินงบผู้เช่า (รับได้สูงสุด ${curbItem.maxAcceptableFee.toLocaleString()} บ.)`
+          : 'ย้ายเข้า B1 ไม่ได้ (ช่องจอดเต็มหรือยังไม่มีลานจอด)');
+      actWrap.append(
+        h('button', {
+          type: 'button',
+          class: 'btn-sage',
+          style: 'min-height:44px;',
+          'data-act': 'curbVehicleAction',
+          'data-person-id': curbItem.personId,
+          'data-curb-act': 'move_b1',
+          disabled: !curbItem.canMoveToB1,
+        }, moveLabel),
+        h('button', {
+          type: 'button',
+          class: 'btn-primary',
+          style: 'min-height:44px;',
+          'data-act': 'curbVehicleAction',
+          'data-person-id': curbItem.personId,
+          'data-curb-act': 'warn',
+          disabled: curbItem.actedThisWeek,
+        }, curbItem.actedThisWeek ? 'จัดการแล้วสัปดาห์นี้' : 'เตือนให้จอดเรียบร้อย (อารมณ์ -3 · ลดโอกาสบานปลาย)'),
+        h('button', {
+          type: 'button',
+          class: 'btn-ghost',
+          style: 'min-height:44px;',
+          'data-act': 'curbVehicleAction',
+          'data-person-id': curbItem.personId,
+          'data-curb-act': 'fine',
+          disabled: curbItem.actedThisWeek,
+        }, curbItem.actedThisWeek ? 'จัดการแล้วสัปดาห์นี้' : 'ปรับเงินจอดหน้าหอ (+250 · อารมณ์ -8 · เพจแฉ +2%)')
+      );
+      card.appendChild(actWrap);
+      body.appendChild(card);
+    }
   } else if (activeKind === 'guide') {
     const activeTab = GUIDE_TABS.some((t) => t.id === modal?.tab) ? modal.tab : 'start';
     titleEl.textContent = 'คู่มือช่วยเล่น';

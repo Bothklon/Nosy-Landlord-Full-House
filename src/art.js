@@ -16,6 +16,7 @@ import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
 import { isShadySecret, getMoveInPropForPerson, getUnlockStatus, getLegendCatalog, getCollectionProgress } from './engine.js';
 import { renderAlleyMascots, syncRoomPetsLayer } from './pets.js';
+import { syncVehiclesLayer } from './vehicles.js';
 import {
   applyShadowboxTod,
   buildBackdropLayer,
@@ -362,8 +363,8 @@ export function computeCorridorDelayMs(slotIndex = 0) {
 export function computeStairGlideRoute(state, from, to, opts = {}) {
   const fromFloor = Number.isFinite(from.floor) ? from.floor : 1;
   const toFloor = Number.isFinite(to.floor) ? to.floor : 1;
-  const fromZone = from.zone || (fromFloor === 0 ? 'street' : 'room');
-  const toZone = to.zone || (toFloor === 0 ? 'street' : 'room');
+  const fromZone = from.zone || (fromFloor === 0 ? 'street' : (fromFloor === -1 ? 'b1' : 'room'));
+  const toZone = to.zone || (toFloor === 0 ? 'street' : (toFloor === -1 ? 'b1' : 'room'));
 
   if (fromFloor === toFloor && fromZone === toZone) {
     return [
@@ -377,9 +378,13 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
   const doorX = DIM.padX + DIM.core / 2;
   const hallX = DIM.padX + DIM.core + 8;
   const f1BaseY = floorBaseY(state, 1);
+  const streetTopY = floorTopY(state, 1) + DIM.floor;
   const streetBaseY = Number.isFinite(opts.streetY)
     ? opts.streetY
-    : (floorTopY(state, 1) + DIM.floor + SIDEWALK_OFFSET_Y);
+    : (streetTopY + SIDEWALK_OFFSET_Y);
+  const b1TopY = streetTopY + B1_GROUND_GAP;
+  const b1BaseY = b1TopY + B1_HEIGHT - 10;
+  const b1RampTopY = b1TopY + 34;
   const useCorridorWarp = Boolean(opts.corridorWarp);
 
   const pts = [{ x: from.x, y: from.y, kind: fromZone, floor: fromFloor, zone: fromZone }];
@@ -391,7 +396,13 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
 
   let curFloor = fromFloor;
 
-  if (fromZone === 'street' || curFloor === 0) {
+  if (fromZone === 'b1' || curFloor === -1) {
+    const startY = Number.isFinite(from.y) ? from.y : b1BaseY;
+    push(stairRightX, startY, 'b1_ramp', -1, 'b1');
+    push(stairLeftX, b1RampTopY, 'b1_ramp', -1, 'b1');
+    push(stairLeftX, f1BaseY, 'landing', 1, 'stairwell');
+    curFloor = 1;
+  } else if (fromZone === 'street' || curFloor === 0) {
     push(doorX, streetBaseY, 'street_entry', 0, 'street');
     push(doorX, f1BaseY, 'front_door', 1, 'f1');
     curFloor = 1;
@@ -424,7 +435,7 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
     }
   }
 
-  const targetBuildingFloor = toFloor === 0 ? 1 : toFloor;
+  const targetBuildingFloor = (toFloor === 0 || toFloor === -1 || toZone === 'street' || toZone === 'b1') ? 1 : toFloor;
   const elevX = DIM.padX + 20;
   const floorHasElevator = (fNum) => Boolean((state.floors || []).find((fl) => fl.floor === fNum)?.hasElevator);
 
@@ -472,6 +483,12 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
     push(doorX, f1BaseY, 'front_door', 1, 'f1');
     push(doorX, streetBaseY, 'street_entry', 0, 'street');
     push(to.x, to.y, 'street', 0, 'street');
+  } else if (toZone === 'b1' || toFloor === -1) {
+    const destY = Number.isFinite(to.y) ? to.y : b1BaseY;
+    push(stairLeftX, f1BaseY, 'landing', 1, 'stairwell');
+    push(stairLeftX, b1RampTopY, 'b1_ramp', -1, 'b1');
+    push(stairRightX, destY, 'b1_ramp', -1, 'b1');
+    push(to.x, destY, 'b1', -1, 'b1');
   } else if (toZone === 'f1') {
     push(hallX, f1BaseY, 'hallway', 1, 'f1');
     push(to.x, to.y, 'f1', 1, 'f1');
@@ -506,6 +523,7 @@ export function createDormMotionAdapter() {
       const streetTopY = floorTopY(state, 1) + DIM.floor;
       const streetBaseY = streetTopY + SIDEWALK_OFFSET_Y;
       const streetThresholdY = streetTopY - 2;
+      const b1BaseY = streetTopY + B1_GROUND_GAP + B1_HEIGHT - 10;
       const frontDoorX = DIM.padX + DIM.core / 2;
       const offMapLeftX = DIM.padX - 180;
       const offMapRightX = DIM.padX + bounds.buildingW + 180;
@@ -531,6 +549,24 @@ export function createDormMotionAdapter() {
             y: streetBaseY,
             floor: 0,
           });
+        });
+      }
+
+      const b1Targets = [];
+      for (const it of (Array.isArray(state.communal?.B1) ? state.communal.B1 : [])) {
+        if (!it || typeof it.id !== 'string') continue;
+        const start = Math.max(0, Math.floor(Number(it.startSlot) || 0));
+        const slots = Math.max(1, Math.floor(Number(it.slots) || 1));
+        const centerX = slotLeftX(start) + (slots * DIM.slotW) / 2;
+        b1Targets.push({
+          id: `B1_${start}_${it.id}`,
+          amenityId: it.id,
+          startSlot: start,
+          slots,
+          x: centerX,
+          y: b1BaseY,
+          floor: -1,
+          zone: 'b1',
         });
       }
 
@@ -589,6 +625,8 @@ export function createDormMotionAdapter() {
             },
             ambientTargets: f1Targets,
             f1Targets,
+            b1Targets,
+            b1Y: b1BaseY,
             sidewalkBounds,
           });
         });
@@ -925,6 +963,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
   // v0.3.16: Room Pets inside #actors-layer (#room-pets-layer, zero rebake, zero RNG drift)
   syncRoomPetsLayer(worldEl, state, { timeOfDay, slotLeftX, floorBaseY, DIM });
+
+  // Phase 3: Live SVG Vehicles (B1 parked behind actors, B1 ramp tunnel, curb overflow + hitboxes, zero rebake)
+  syncVehiclesLayer(worldEl, state, { DIM, slotLeftX, floorTopY, bounds }, { timeOfDay });
 
   // Apply initial timeOfDay attributes onto worldEl and all [data-sb-tod] elements
   applyWorldTimeOfDay(worldEl, timeOfDay);

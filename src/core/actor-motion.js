@@ -147,14 +147,16 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       }
     }
 
-    // Layer swap strictly at F1 door 99/1 threshold (never mid-stairs; check parentNode first)
+    // Layer swap strictly at F1 door 99/1 threshold (never mid-stairs and never while in/heading to B1)
     if (rootEl) {
       resolveLayerRefs();
       const desc = lastDescs.get(id);
       const thresholdY = desc?.streetThresholdY;
-      const isOutside = Number.isFinite(thresholdY)
+      const nextWpZone = a.waypoints[0]?.zone;
+      const inBasement = a.zone === 'b1' || nextWpZone === 'b1' || a.floor === -1;
+      const isOutside = !inBasement && (Number.isFinite(thresholdY)
         ? a.y >= thresholdY
-        : a.zone === 'street';
+        : a.zone === 'street');
       const targetLayer = isOutside ? cachedStreetLayer : cachedActorsLayer;
       if (targetLayer && dom.outer.parentNode && dom.outer.parentNode !== targetLayer) {
         targetLayer.appendChild(dom.outer);
@@ -311,6 +313,51 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     ];
 
     setWaypoints(a, fullRoute, 'f1_errand', 0.92);
+    a.errandCooldownMs = nextErrandDelayMs();
+    applyActorDom(a.id, a);
+    return true;
+  }
+
+  function startB1ErrandFor(a, desc, state, forcedAmenityId = null) {
+    const targets = Array.isArray(desc.b1Targets) ? desc.b1Targets : [];
+    if (targets.length === 0) return false;
+    let target = null;
+    if (typeof forcedAmenityId === 'string' && forcedAmenityId) {
+      target = targets.find((t) => t.amenityId === forcedAmenityId) || targets[0];
+    } else {
+      target = rng.pick(targets);
+    }
+    if (!target) return false;
+
+    const jitterX = targets.length > 0 ? rng.int(-18, 18) : 0;
+    const destX = target.x + jitterX;
+    const destY = Number.isFinite(target.y) ? target.y : desc.b1Y;
+
+    const outRoute = adapter.buildRoute(
+      state,
+      { x: a.x, y: a.y, floor: a.floor, zone: a.zone, doorX: desc.doorX, slot: desc.slot },
+      { x: destX, y: destY, floor: -1, zone: 'b1' },
+      { corridorWarp: true, streetY: desc.streetY }
+    );
+    const backRoute = adapter.buildRoute(
+      state,
+      { x: destX, y: destY, floor: -1, zone: 'b1' },
+      { x: desc.homePos.x, y: desc.homePos.y, floor: desc.floor, zone: 'room', doorX: desc.doorX, slot: desc.slot },
+      { corridorWarp: true, streetY: desc.streetY }
+    );
+
+    const fullRoute = [
+      ...outRoute,
+      {
+        kind: 'wait',
+        durationMs: 1800 + rng.int(0, 1200), // 1.8..3.0s using B1 zone
+        facing: rng.chance(0.5) ? 1 : -1,
+      },
+      ...backRoute.slice(1),
+    ];
+
+    a.carryProp = null;
+    setWaypoints(a, fullRoute, 'b1_errand', 0.9);
     a.errandCooldownMs = nextErrandDelayMs();
     applyActorDom(a.id, a);
     return true;
@@ -702,12 +749,18 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
           continue;
         }
 
-        // 2. Daytime / Evening: F1 Errand every 6..14s if F1 has at least 1 amenity
-        if (Array.isArray(desc.f1Targets) && desc.f1Targets.length > 0) {
+        // 2. Daytime / Evening: F1 or B1 Errand every 6..14s if F1 or B1 has at least 1 amenity
+        const hasF1Targets = Array.isArray(desc.f1Targets) && desc.f1Targets.length > 0;
+        const hasB1Targets = Array.isArray(desc.b1Targets) && desc.b1Targets.length > 0;
+        if (hasF1Targets || hasB1Targets) {
           a.errandCooldownMs -= safeDt;
           if (a.errandCooldownMs <= 0) {
             if (rng.chance(0.55)) {
-              startF1ErrandFor(a, desc, state);
+              if (hasB1Targets && (!hasF1Targets || rng.chance(0.45))) {
+                startB1ErrandFor(a, desc, state);
+              } else {
+                startF1ErrandFor(a, desc, state);
+              }
               continue;
             }
             a.errandCooldownMs = nextErrandDelayMs();
@@ -738,6 +791,14 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     if (!a || !desc || a.hidden) return false;
     a.staggerDelayMs = 0;
     return startF1ErrandFor(a, desc, state, slotIdx);
+  }
+
+  function triggerB1Errand(id, state, amenityId = null) {
+    const a = actors.get(id);
+    const desc = lastDescs.get(id);
+    if (!a || !desc || a.hidden) return false;
+    a.staggerDelayMs = 0;
+    return startB1ErrandFor(a, desc, state, amenityId);
   }
 
   function triggerNightSneak(id, state) {
@@ -790,6 +851,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     syncActors,
     step,
     triggerF1Errand,
+    triggerB1Errand,
     triggerNightSneak,
     getActorSnapshot,
     getAllActorSnapshots,

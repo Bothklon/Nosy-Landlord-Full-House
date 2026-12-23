@@ -2284,30 +2284,18 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       for (let s = 0; s < slots; s += 1) {
         const cx = s * DIM.slotW + DIM.slotW / 2;
         itemG.appendChild(el('rect', { x: cx - 28, y: 6, width: 56, height: 4, rx: 2, fill: '#E8F7FF' }));
-        // Bay divider + bay number P1..P3
+        // Bay divider + bay number P1..P3 (clear vertical gap below overhead zone sign)
         if (s > 0) {
-          itemG.appendChild(el('rect', { x: s * DIM.slotW - 2, y: 28, width: 3, height: ih - 32, fill: '#F2C14E', opacity: 0.75 }));
+          itemG.appendChild(el('rect', { x: s * DIM.slotW - 2, y: 35, width: 3, height: ih - 39, fill: '#F2C14E', opacity: 0.75 }));
         }
-        itemG.appendChild(thaiLabel(cx, 24, `P${s + 1}`, { size: 12, fill: '#F2C14E', weight: 800 }));
+        itemG.appendChild(thaiLabel(cx, 32, `P${s + 1}`, { size: 12, fill: '#F2C14E', weight: 800 }));
       }
-      // Papercut parked compact car 1 (Bay 1), scooter (Bay 2), compact car 2 (Bay 3)
-      const drawCar = (cx, bodyColor) => {
-        itemG.appendChild(paperShape(RR(cx - 34, 42, 68, 22, 5), bodyColor, { shadow: 2 }));
-        itemG.appendChild(paperShape(RR(cx - 22, 31, 44, 14, 4), bodyColor, { shadow: 1 }));
-        itemG.appendChild(el('rect', { x: cx - 17, y: 34, width: 34, height: 8, rx: 2, fill: '#BCE6F2' }));
-        itemG.appendChild(circle(cx - 20, 64, 6.5, '#14233C'));
-        itemG.appendChild(circle(cx + 20, 64, 6.5, '#14233C'));
-        itemG.appendChild(circle(cx - 20, 64, 2.8, '#D7E3F0'));
-        itemG.appendChild(circle(cx + 20, 64, 2.8, '#D7E3F0'));
-      };
-      drawCar(DIM.slotW * 0.5, P.coral);
-      if (slots >= 2) drawCar(DIM.slotW * 1.5, P.tealMid);
-      if (slots >= 3) drawCar(DIM.slotW * 2.5, P.mustard);
+      // Phase 3: Static parked cars removed from baked L2-L3 plate; dynamic SVG vehicles render in #b1-vehicles-layer.
       // Hazard yellow/dark curb strip
       for (let hx = 4; hx < iw - 12; hx += 18) {
         itemG.appendChild(el('rect', { x: hx, y: ih - 5, width: 10, height: 4, fill: '#F2C14E' }));
       }
-      itemG.appendChild(paperSign(iw / 2 - 82, 3, 164, 18, `ลานจอดรถใต้หอ (${slots} ช่อง)`, {
+      itemG.appendChild(paperSign(iw / 2 - 82, 1, 164, 17, `ลานจอดรถใต้หอ (${slots} ช่อง)`, {
         frameFill: P.navyDeep,
         innerFill: P.creamCore,
         accentStroke: P.mustard,
@@ -2467,6 +2455,32 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
   layerL2L3.appendChild(gBack);
   layerL5.appendChild(gFront);
   layerHits.appendChild(hit);
+
+  // Phase 3: Dedicated direct hitbox over B1 parking bays (supports dynamic startSlot, >= 44x44px on mobile)
+  for (const item of b1Items || []) {
+    if (!item || item.id !== 'parking') continue;
+    const start = Math.max(0, Math.floor(Number(item.startSlot) || 0));
+    const slots = Math.max(1, Math.min(maxB1Slots, Math.floor(Number(item.slots) || 1)));
+    const px = slotLeftX(start) + 2;
+    const pw = slots * DIM.slotW - 4;
+    const parkHit = el('g', {
+      class: 'svg-hit b1-parking-hit',
+      'data-act': 'openBuildingCommunal',
+      'data-zone': 'B1',
+      'data-b1-id': 'parking',
+      'aria-label': 'จัดการลานจอดรถใต้หอ B1',
+      style: 'cursor:pointer',
+    });
+    parkHit.appendChild(el('rect', {
+      x: px,
+      y: b1Y + 4,
+      width: pw,
+      height: b1H - 8,
+      rx: 4,
+      fill: 'transparent',
+    }));
+    layerHits.appendChild(parkHit);
+  }
 }
 
 /**
