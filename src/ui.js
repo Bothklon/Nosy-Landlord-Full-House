@@ -62,6 +62,7 @@ import {
   getParkingAmenity,
   getParkingBayIds,
   getCurbParkedList,
+  getOverdueRentRooms,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -803,6 +804,38 @@ function cancelSheetScrollRestore(sheetEl) {
 }
 
 /**
+ * Build a reusable overdue-rent rooms summary card with SVG warning icon and quick jump buttons.
+ * Returns null when no active room has rentArrears > 0.
+ */
+function buildOverdueRoomsCard(state) {
+  const overdueRooms = getOverdueRentRooms(state);
+  if (!overdueRooms || overdueRooms.length === 0) return null;
+  const card = h('div', { class: 'card-item', 'data-role': 'overdue-rooms-card' });
+  card.append(
+    hIcon('span', { class: 'card-title' }, 'warn', `ห้องที่ค้างค่าเช่า (${overdueRooms.length} ห้อง)`, 16),
+    h('p', { class: 'card-desc' }, 'ค้างครบ 2 เดือน ผู้เช่าจะย้ายออกก่อนกำหนด · กดไปดูห้องเพื่อจัดการได้ทันที')
+  );
+  for (const item of overdueRooms) {
+    const rowEl = h('div', { class: 'overdue-room-row' });
+    const info = h('div', { class: 'overdue-room-info' });
+    const namesStr = item.memberNames.length > 0 ? item.memberNames.join(', ') : 'ผู้เช่า';
+    info.append(
+      h('div', { class: 'card-title' }, `ชั้น ${item.floor} ช่อง ${item.slot + 1} · ค้าง ${item.arrears} เดือน`),
+      h('p', { class: 'card-desc' }, `${namesStr} · ค่าเช่า ${item.rent.toLocaleString()} บ./ด.${item.hasPendingDefer ? ' · ผัดจ่ายอยู่' : ''}`)
+    );
+    const btn = h('button', {
+      type: 'button',
+      class: 'btn-ghost overdue-room-btn',
+      'data-act': 'openRoom',
+      'data-room-id': item.roomId,
+    }, 'ไปดูห้อง');
+    rowEl.append(info, btn);
+    card.appendChild(rowEl);
+  }
+  return card;
+}
+
+/**
  * Determine whether a Juristic Chat thread still requires player action/attention.
  * Pending rent deferrals, active/pending quests, and unresolved threads with remaining reply actions return true.
  */
@@ -1046,7 +1079,10 @@ export function renderSheet(sheetEl, state, uiState) {
       h('p', { class: 'card-title' }, `สุทธิรอบเดือนนี้: ${(r.netTotal || 0) >= 0 ? '+' : ''}${(r.netTotal || 0).toLocaleString()} บาท`),
       h('p', { class: 'card-desc' }, `ห้องมีผู้เช่า ${r.occupiedRooms}/${r.totalRooms} ห้อง · ค้างจ่าย ${r.unpaidCount} ห้อง`)
     );
-    body.append(card, h('button', { type: 'button', class: 'btn-primary', 'data-act': 'closeMonthly' }, 'รับทราบ'));
+    body.append(card);
+    const overdueMonthlyCard = buildOverdueRoomsCard(state);
+    if (overdueMonthlyCard) body.appendChild(overdueMonthlyCard);
+    body.appendChild(h('button', { type: 'button', class: 'btn-primary', 'data-act': 'closeMonthly' }, 'รับทราบ'));
   } else if (activeKind === 'account') {
     const pv = computeMonthlyPreview(state);
     const trend = getMarketTrendInfo(state);
@@ -1115,6 +1151,8 @@ export function renderSheet(sheetEl, state, uiState) {
       h('p', { class: 'card-desc' }, `เพ่งเล็งคาดการณ์จากสินบน: +${pv.heatPerWeekProjected}% / สัปดาห์`)
     );
     body.appendChild(riskCard);
+    const overdueAcctCard = buildOverdueRoomsCard(state);
+    if (overdueAcctCard) body.appendChild(overdueAcctCard);
   } else if (activeKind === 'scrutiny') {
     titleEl.textContent = 'โดนเพ่งเล็ง';
     const pv = computeMonthlyPreview(state);
@@ -1572,29 +1610,25 @@ export function renderSheet(sheetEl, state, uiState) {
             // Interactive 3-button reply for monthly rent deferral
             if (m.kind === 'rent_defer') {
               if (m.actionState === 'pending') {
-                const rentRow = h('div', { class: 'chat-actions' });
+                const rentRow = h('div', { class: 'chat-actions chat-rent-actions' });
+                const mkRentBtn = (cls, rentAct, titleTxt, subTxt) => {
+                  const btn = h('button', {
+                    type: 'button',
+                    class: `${cls} chat-act-btn`,
+                    'data-act': 'replyRentDefer',
+                    'data-chat-id': m.id,
+                    'data-rent-act': rentAct,
+                  });
+                  btn.append(
+                    h('span', { class: 'chat-act-title' }, titleTxt),
+                    h('span', { class: 'chat-act-effect' }, subTxt)
+                  );
+                  return btn;
+                };
                 rentRow.append(
-                  h('button', {
-                    type: 'button',
-                    class: 'btn-sage',
-                    'data-act': 'replyRentDefer',
-                    'data-chat-id': m.id,
-                    'data-rent-act': 'defer',
-                  }, 'ยอมให้ผัด 1 สัปดาห์'),
-                  h('button', {
-                    type: 'button',
-                    class: 'btn-primary',
-                    'data-act': 'replyRentDefer',
-                    'data-chat-id': m.id,
-                    'data-rent-act': 'fine',
-                  }, 'คิดค่าปรับล่าช้า (+250)'),
-                  h('button', {
-                    type: 'button',
-                    class: 'btn-ghost',
-                    'data-act': 'replyRentDefer',
-                    'data-chat-id': m.id,
-                    'data-rent-act': 'ultimatum',
-                  }, 'ยื่นคำขาดให้จ่ายเดี๋ยวนี้')
+                  mkRentBtn('btn-sage', 'defer', 'ยอมให้ผัด 1 สัปดาห์', 'อารมณ์ +5 · จ่ายสัปดาห์หน้า'),
+                  mkRentBtn('btn-primary', 'fine', 'คิดค่าปรับล่าช้า', '+250 บ. · อารมณ์ -8'),
+                  mkRentBtn('btn-ghost', 'ultimatum', 'ยื่นคำขาดให้จ่ายเดี๋ยวนี้', 'เก็บเต็มทันที · นักข่าว +4%')
                 );
                 threadBox.appendChild(rentRow);
               } else {
@@ -1644,7 +1678,7 @@ export function renderSheet(sheetEl, state, uiState) {
             }
           }
 
-          // v0.3.20: Context-aware Juristic reply commands from Single Source of Truth (getChatActionSpecs)
+          // v0.3.20 + v0.3.26: Context-aware Juristic reply commands with 2-line effect preview
           const actionSpecs = getChatActionSpecs(state, primary);
           if (actionSpecs.length > 0) {
             const toneClassMap = {
@@ -1657,14 +1691,19 @@ export function renderSheet(sheetEl, state, uiState) {
             for (const spec of actionSpecs) {
               const btnAttrs = {
                 type: 'button',
-                class: toneClassMap[spec.tone] || 'btn-ghost',
+                class: `${toneClassMap[spec.tone] || 'btn-ghost'} chat-act-btn`,
                 'data-act': 'replyJuristicChat',
                 'data-chat-id': primary.id,
                 'data-reply-act': spec.id,
               };
               if (spec.disabled) btnAttrs.disabled = true;
               if (spec.disabledReason) btnAttrs.title = spec.disabledReason;
-              cmdRow.appendChild(h('button', btnAttrs, spec.label));
+              const btn = h('button', btnAttrs);
+              btn.append(
+                h('span', { class: 'chat-act-title' }, spec.label),
+                h('span', { class: 'chat-act-effect' }, spec.effectText || '')
+              );
+              cmdRow.appendChild(btn);
             }
             threadBox.appendChild(cmdRow);
           }
@@ -2235,6 +2274,10 @@ export function renderSheet(sheetEl, state, uiState) {
         h('span', { class: 'tag' }, tier.label),
         h('span', { class: 'tag', 'data-role': 'room-rent' }, `ค่าเช่า ${getRoomRent(state, room.id).toLocaleString()}/ด.`)
       );
+      const roomArrears = hh ? Math.max(0, Math.floor(Number(hh.rentArrears) || 0)) : 0;
+      if (roomArrears > 0) {
+        rentBar.appendChild(hIcon('span', { class: 'tag overdue-tag', 'data-role': 'room-overdue-tag' }, 'warn', `ค้างค่าเช่า ${roomArrears} เดือน`, 13));
+      }
       if (room.legacy === 'blessed') {
         rentBar.appendChild(hIcon('span', { class: 'tag legacy-blessed' }, 'sparkle', 'ห้องมงคล (+8%)', 13));
       } else if (room.legacy === 'haunted') {
@@ -2262,6 +2305,15 @@ export function renderSheet(sheetEl, state, uiState) {
 
       if (activeRoomTab === 'occupants') {
         if (hh) {
+          if (roomArrears > 0) {
+            const overdueBox = h('div', { class: 'overdue-alert-box', 'data-role': 'room-overdue-alert' });
+            const overdueHead = hIcon('div', { class: 'overdue-alert-head' }, 'warn', `ค้างค่าเช่า ${roomArrears} เดือน`, 16);
+            const overdueDesc = h('p', { class: 'overdue-alert-desc' }, roomArrears >= 2
+              ? 'ค้างครบ 2 เดือนแล้ว เสี่ยงย้ายออกก่อนกำหนดในรอบเก็บค่าเช่าถัดไป'
+              : 'หากค้างครบ 2 เดือน ผู้เช่าจะย้ายออกก่อนกำหนด');
+            overdueBox.append(overdueHead, overdueDesc);
+            body.appendChild(overdueBox);
+          }
           const occCard = h('div', { class: 'card-item' });
           occCard.appendChild(h('span', { class: 'card-title' }, `สมาชิกในห้อง (${hh.memberIds.length}/${tier.maxOccupants} คน)`));
           for (const pid of hh.memberIds) {
@@ -3944,6 +3996,9 @@ export function renderSheet(sheetEl, state, uiState) {
         h('p', { class: 'card-desc' }, `ลูกหลานแยกห้อง ${state.stats.age20RentedLocal} · คู่แต่งงาน ${state.stats.marriages} · เกิดใหม่ ${state.stats.births} · ล่วงลับ ${state.stats.passedAway}`)
       );
       body.appendChild(statCard);
+
+      const overdueRosterCard = buildOverdueRoomsCard(state);
+      if (overdueRosterCard) body.appendChild(overdueRosterCard);
 
       // v0.3.11: Commemorative Badges (shown only when unlocked, zero impact on 54 Legend Book count)
       const commBadges = getCommemorativeBadges(state);

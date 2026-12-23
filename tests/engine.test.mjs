@@ -134,6 +134,7 @@ import {
   canReplyJuristicChat,
   getChatActionProfile,
   getChatActionSpecs,
+  getOverdueRentRooms,
   CHAT_VOUCHER_COST,
   CHAT_INVESTIGATE_COST,
   CHAT_TREAT_COST,
@@ -307,7 +308,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.25');
+  assert.equal(GAME_VERSION, '0.3.26');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4636,7 +4637,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.25');
+  assert.equal(GAME_VERSION, '0.3.26');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5211,7 +5212,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.25';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.26';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5874,7 +5875,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.25'"), 'sw.js must use nlfh-v0.3.25');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.26'"), 'sw.js must use nlfh-v0.3.26');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6486,7 +6487,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.25';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.26';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -7637,4 +7638,89 @@ test('v0.3.25 Browser QA Fixes (1-3): curb vehicle X-slot stability across shift
     i += 1;
   }
   assert.deepEqual(violations, [], `src/ui.js must not misuse h(tag, attrs, text) with DOM children: ${violations.join('; ')}`);
+});
+
+test('v0.3.26: Juristic chat action effectText matches real formulas across all 7 profiles & getOverdueRentRooms tracks rentArrears with 0 RNG drift', () => {
+  let s = createInitialState(32601);
+  s.cash = 100000;
+  s.week = 14;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1); s = r2.state;
+  const r3 = buildRoom(s, 2, 2, 1); s = r3.state;
+  const acc1 = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = acc1.state;
+  const acc2 = acceptApplicant(s, s.applicants[0].id, r2.roomId); s = acc2.state;
+  const acc3 = acceptApplicant(s, s.applicants[0].id, r3.roomId); s = acc3.state;
+
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+  const forbiddenRe = /\b(Heat|Risk|Buff|Debuff|Cooldown|Synergy)\b|ครับ|ค่ะ|คะ|โยม/i;
+
+  // 1. All 7 profiles return accurate non-empty effectText without forbidden terms
+  const sampleMsgs = [
+    { profile: 'praise', msg: { id: 'c_p1', kind: 'praise', roomId: r1.roomId, text: 'หอสะอาดมาก' } },
+    { profile: 'praise', msg: { id: 'c_p2', kind: 'alumni_visit', text: 'ศิษย์เก่าแวะเยี่ยม' } },
+    { profile: 'gossip', msg: { id: 'c_g1', kind: 'gossip', roomId: r1.roomId, sourceRoomId: r2.roomId, text: 'เห็นพิรุธ' } },
+    { profile: 'maintenance', msg: { id: 'c_m1', kind: 'info', roomId: r1.roomId, text: 'ฝนตกหนักฝ้าซึม', meta: { subKind: 'rain_leak' } } },
+    { profile: 'maintenance', msg: { id: 'c_m2', kind: 'zone_drama', roomId: r1.roomId, text: 'เครื่องมือคลังช่าง B1 หาย', meta: { zoneEventId: 'zone_b1_workshop_tools' } } },
+    { profile: 'mystery', msg: { id: 'c_my1', kind: 'complaint', chemId: 'theft', roomId: r1.roomId, text: 'ของหน้าห้องหาย' } },
+    { profile: 'mystery', msg: { id: 'c_my2', kind: 'legacy_drama', roomId: r1.roomId, text: 'เจอของเก่าตกค้าง', meta: { legacyType: 'room_history' } } },
+    { profile: 'violation', msg: { id: 'c_v1', kind: 'info', roomId: r1.roomId, text: 'ขอค้างไว้ก่อน', meta: { subKind: 'rent_default' } } },
+    { profile: 'dispute', msg: { id: 'c_d1', kind: 'complaint', chemId: 'wall_noise', roomId: r1.roomId, sourceRoomId: r2.roomId, text: 'เสียงดังมาก' } },
+    { profile: 'none', msg: { id: 'c_n1', kind: 'quest', roomId: r1.roomId, actionState: 'pending', text: 'คำขอพิเศษ' } },
+  ];
+
+  for (const { profile, msg } of sampleMsgs) {
+    assert.equal(getChatActionProfile(msg), profile);
+    const specs = getChatActionSpecs(s, msg);
+    if (profile === 'none') {
+      assert.equal(specs.length, 0);
+      continue;
+    }
+    assert.ok(specs.length > 0, `profile ${profile} must expose action specs`);
+    for (const sp of specs) {
+      assert.equal(typeof sp.effectText, 'string');
+      assert.ok(sp.effectText.trim().length > 0, `spec ${profile}.${sp.id} must have non-empty effectText`);
+      assert.equal(forbiddenRe.test(sp.effectText), false, `effectText "${sp.effectText}" contains forbidden wording`);
+    }
+  }
+
+  // Verify exact numbers match replyJuristicChat formulas (base + shrine/B1 modifiers)
+  const praiseSpecs = getChatActionSpecs(s, sampleMsgs[0].msg);
+  assert.equal(praiseSpecs.find((x) => x.id === 'thank').effectText, 'อารมณ์ +3 · นักข่าว -1%');
+  assert.equal(praiseSpecs.find((x) => x.id === 'treat').effectText, `-${CHAT_TREAT_COST} บ. · อารมณ์ +4 · นักข่าว -1%`);
+  assert.equal(praiseSpecs.find((x) => x.id === 'pin_review').effectText, 'อารมณ์ +2 · นักข่าว -2%');
+  const disputeSpecs = getChatActionSpecs(s, sampleMsgs[8].msg);
+  assert.equal(disputeSpecs.find((x) => x.id === 'warn').effectText, 'ตำรวจ -2% · อารมณ์ -4');
+  assert.equal(disputeSpecs.find((x) => x.id === 'voucher').effectText, `-${CHAT_VOUCHER_COST} บ. · อารมณ์ +8 · นักข่าว -3%`);
+  assert.equal(disputeSpecs.find((x) => x.id === 'investigate').effectText, `-${CHAT_INVESTIGATE_COST} บ. · ตำรวจ -2% · นักข่าว -3%`);
+
+  // Add shrine (R) + parking (B1) and confirm modifiers reflect immediately in effectText
+  const sMod = {
+    ...s,
+    communal: {
+      B1: [{ id: 'parking', level: 1, startSlot: 0 }],
+      R: [{ id: 'shrine', level: 1, startSlot: 0 }],
+    },
+  };
+  const disputeMod = getChatActionSpecs(sMod, sampleMsgs[8].msg);
+  assert.equal(disputeMod.find((x) => x.id === 'warn').effectText, 'ตำรวจ -3% · อารมณ์ -3');
+  assert.equal(disputeMod.find((x) => x.id === 'voucher').effectText, `-${CHAT_VOUCHER_COST} บ. · อารมณ์ +8 · นักข่าว -4%`);
+
+  // 2. getOverdueRentRooms sorts by arrears desc -> floor -> slot, ignores arrears === 0
+  const hh1 = s.households[s.rooms[r1.roomId].householdId];
+  const hh2 = s.households[s.rooms[r2.roomId].householdId];
+  const hh3 = s.households[s.rooms[r3.roomId].householdId];
+  hh1.rentArrears = 1;
+  hh2.rentArrears = 0;
+  hh3.rentArrears = 2;
+  const overdue = getOverdueRentRooms(s);
+  assert.equal(overdue.length, 2);
+  assert.equal(overdue[0].roomId, r3.roomId);
+  assert.equal(overdue[0].arrears, 2);
+  assert.equal(overdue[1].roomId, r1.roomId);
+  assert.equal(overdue[1].arrears, 1);
+  assert.ok(overdue[0].memberNames.length > 0);
+  assert.equal(s.rngState, rngBefore, 'v0.3.26 helpers must not mutate rngState');
+  assert.equal(s.hrRngState, hrBefore, 'v0.3.26 helpers must not mutate hrRngState');
 });

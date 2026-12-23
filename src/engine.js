@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.25';
+export const GAME_VERSION = '0.3.26';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -1160,18 +1160,121 @@ export function getChatActionSpecs(state, msg) {
   const text = String(msg?.text || '');
   const meta = msg?.meta && typeof msg.meta === 'object' ? msg.meta : {};
   const zoneEventId = String(meta.zoneEventId || '');
+  const isAlumniVisit = kind === 'alumni_visit';
+  const isAlreadyTense = Boolean(msg?.threadStatus === 'tense' || msg?.escalated);
   const isWorkshopTools = kind === 'zone_drama' && (zoneEventId === 'zone_b1_workshop_tools' || text.includes('คลังช่าง B1'));
   const isRentDefault = kind === 'info' && (meta.subKind === 'rent_default' || text.includes('ค้างไว้ก่อน') || text.includes('เบี้ยว'));
   const isTheft = kind === 'complaint' && msg?.chemId === 'theft';
   const isRoomHistory = kind === 'legacy_drama' && meta.legacyType !== 'cross_gen' && !text.includes('ฝากกุญแจ');
 
+  // Public communal/staff modifiers (never leaks hidden secretTrait or moleRoomId)
+  const b1List = Array.isArray(state?.communal?.B1) ? state.communal.B1 : [];
+  const rList = Array.isArray(state?.communal?.R) ? state.communal.R : [];
+  const f1Amenities = Array.isArray(getFloorObj(state, 1)?.amenities) ? getFloorObj(state, 1).amenities : [];
+  const hasShrine = rList.some((it) => it && it.id === 'shrine');
+  const hasStorage = b1List.some((it) => it && it.id === 'storage');
+  const hasParking = b1List.some((it) => it && it.id === 'parking');
+  const hasF1Lounge = f1Amenities.includes('cafe') || f1Amenities.includes('study_lounge');
+  const hasMaid = Boolean(state?.staff?.maid) || Boolean(getEquippedRelicBonuses(state).investigateBoost);
+
+  const treatRiskDrop = hasShrine ? 2 : 1;
+  const careMoodAdd = hasF1Lounge ? 4 : 3;
+  const careRiskDrop = hasShrine ? 2 : 1;
+  const voucherRiskDrop = 3 + (hasShrine ? 1 : 0);
+  const warnHeatDrop = (hasStorage || hasParking) ? 3 : 2;
+  const warnMoodPenalty = (hasStorage || hasParking) ? 3 : 4;
+  const mediatePushRisk = hasShrine ? 1 : 2;
+  const invHeatDrop = hasMaid ? 3 : 2;
+  const invTheftRiskDrop = hasMaid ? 3 : 2;
+
+  const mkVoucher = () => ({
+    id: 'voucher',
+    label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
+    effectText: `-${CHAT_VOUCHER_COST} บ. · อารมณ์ +8 · นักข่าว -${voucherRiskDrop}%`,
+    cost: CHAT_VOUCHER_COST,
+    tone: 'warm',
+    disabled: cash < CHAT_VOUCHER_COST,
+    disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
+  });
+  const mkInvestigate = () => ({
+    id: 'investigate',
+    label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
+    effectText: isTheft
+      ? `-${CHAT_INVESTIGATE_COST} บ. · นักข่าว -${invTheftRiskDrop}% · อารมณ์ +1`
+      : `-${CHAT_INVESTIGATE_COST} บ. · ตำรวจ -${invHeatDrop}% · นักข่าว -3%`,
+    cost: CHAT_INVESTIGATE_COST,
+    tone: 'warm',
+    disabled: cash < CHAT_INVESTIGATE_COST,
+    disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
+  });
+  const mkAck = () => ({
+    id: 'ack',
+    label: 'รับทราบ & ปิดเธรด',
+    effectText: 'ปิดเธรด · ไม่เปลี่ยนค่า',
+    cost: 0,
+    tone: 'neutral',
+    disabled: false,
+    disabledReason: '',
+  });
+  const mkCareRoom = () => ({
+    id: 'care_room',
+    label: 'รับเรื่อง & ดูแลห้อง',
+    effectText: `อารมณ์ +${careMoodAdd} · นักข่าว -${careRiskDrop}%`,
+    cost: 0,
+    tone: 'positive',
+    disabled: false,
+    disabledReason: '',
+  });
+  const mkRemind = () => ({
+    id: 'remind',
+    label: 'ประกาศเตือนในกลุ่ม',
+    effectText: isRentDefault ? 'ตำรวจ -1%' : 'อารมณ์ +1 · นักข่าว -1%',
+    cost: 0,
+    tone: 'neutral',
+    disabled: false,
+    disabledReason: '',
+  });
+  const mkMediate = () => ({
+    id: 'mediate',
+    label: 'ไกล่เกลี่ย',
+    effectText: isAlreadyTense
+      ? `เรื่องตึงต่อ · นักข่าว +${mediatePushRisk}%`
+      : `อารมณ์ +${careMoodAdd} · นักข่าว -${careRiskDrop}%`,
+    cost: 0,
+    tone: 'positive',
+    disabled: false,
+    disabledReason: '',
+  });
+  const mkWarn = () => ({
+    id: 'warn',
+    label: 'ออกใบเตือน',
+    effectText: isAlreadyTense
+      ? `ตำรวจ -${warnHeatDrop}% · นักข่าว +1% · อารมณ์ -${warnMoodPenalty}`
+      : `ตำรวจ -${warnHeatDrop}% · อารมณ์ -${warnMoodPenalty}`,
+    cost: 0,
+    tone: 'danger',
+    disabled: false,
+    disabledReason: '',
+  });
+
   if (profile === 'praise') {
     const pinned = hasPinnedReviewThisWeek(state);
     return [
-      { id: 'thank', label: 'ขอบคุณ & กดใจ', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
+      {
+        id: 'thank',
+        label: 'ขอบคุณ & กดใจ',
+        effectText: isAlumniVisit ? 'นักข่าว -1%' : 'อารมณ์ +3 · นักข่าว -1%',
+        cost: 0,
+        tone: 'positive',
+        disabled: false,
+        disabledReason: '',
+      },
       {
         id: 'treat',
         label: `เลี้ยงน้ำ/คูปอง (${CHAT_TREAT_COST})`,
+        effectText: isAlumniVisit
+          ? `-${CHAT_TREAT_COST} บ. · นักข่าว -${treatRiskDrop}%`
+          : `-${CHAT_TREAT_COST} บ. · อารมณ์ +4 · นักข่าว -${treatRiskDrop}%`,
         cost: CHAT_TREAT_COST,
         tone: 'warm',
         disabled: cash < CHAT_TREAT_COST,
@@ -1180,161 +1283,85 @@ export function getChatActionSpecs(state, msg) {
       {
         id: 'pin_review',
         label: pinned ? 'ปักหมุดแล้ว (ส.นี้)' : 'ปักหมุดรีวิว',
+        effectText: isAlumniVisit ? 'นักข่าว -2% (1 ครั้ง/ส.)' : 'อารมณ์ +2 · นักข่าว -2%',
         cost: 0,
         tone: 'positive',
         disabled: pinned,
         disabledReason: pinned ? 'ใช้สิทธิ์ปักหมุดรีวิวสัปดาห์นี้แล้ว (1 ครั้ง/สัปดาห์)' : '',
       },
-      { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
+      mkAck(),
     ];
   }
 
   if (profile === 'gossip') {
     return [
+      mkInvestigate(),
       {
-        id: 'investigate',
-        label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
-        cost: CHAT_INVESTIGATE_COST,
-        tone: 'warm',
-        disabled: cash < CHAT_INVESTIGATE_COST,
-        disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
+        id: 'thank',
+        label: 'ขอบคุณ & กดใจ',
+        effectText: 'อารมณ์สายข่าว +2',
+        cost: 0,
+        tone: 'positive',
+        disabled: false,
+        disabledReason: '',
       },
-      { id: 'thank', label: 'ขอบคุณ & กดใจ', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
     ];
   }
 
   if (profile === 'maintenance') {
-    const list = [
-      { id: 'care_room', label: 'รับเรื่อง & ดูแลห้อง', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
-    ];
-    if (isWorkshopTools) {
-      list.push({ id: 'remind', label: 'ประกาศเตือนในกลุ่ม', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' });
-    }
-    list.push(
-      {
-        id: 'voucher',
-        label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
-        cost: CHAT_VOUCHER_COST,
-        tone: 'warm',
-        disabled: cash < CHAT_VOUCHER_COST,
-        disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
-      },
-      { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' }
-    );
+    const list = [mkCareRoom()];
+    if (isWorkshopTools) list.push(mkRemind());
+    list.push(mkVoucher(), mkAck());
     return list;
   }
 
   if (profile === 'mystery') {
     if (isTheft) {
-      return [
-        {
-          id: 'investigate',
-          label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
-          cost: CHAT_INVESTIGATE_COST,
-          tone: 'warm',
-          disabled: cash < CHAT_INVESTIGATE_COST,
-          disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
-        },
-        { id: 'care_room', label: 'รับเรื่อง & ดูแลห้อง', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
-        {
-          id: 'voucher',
-          label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
-          cost: CHAT_VOUCHER_COST,
-          tone: 'warm',
-          disabled: cash < CHAT_VOUCHER_COST,
-          disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
-        },
-        { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
-      ];
+      return [mkInvestigate(), mkCareRoom(), mkVoucher(), mkAck()];
     }
     if (isRoomHistory) {
-      return [
-        { id: 'care_room', label: 'รับเรื่อง & ดูแลห้อง', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
-        {
-          id: 'investigate',
-          label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
-          cost: CHAT_INVESTIGATE_COST,
-          tone: 'warm',
-          disabled: cash < CHAT_INVESTIGATE_COST,
-          disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
-        },
-        {
-          id: 'voucher',
-          label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
-          cost: CHAT_VOUCHER_COST,
-          tone: 'warm',
-          disabled: cash < CHAT_VOUCHER_COST,
-          disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
-        },
-        { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
-      ];
+      return [mkCareRoom(), mkInvestigate(), mkVoucher(), mkAck()];
     }
-    return [
-      { id: 'mediate', label: 'ไกล่เกลี่ย', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
-      { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
-      {
-        id: 'voucher',
-        label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
-        cost: CHAT_VOUCHER_COST,
-        tone: 'warm',
-        disabled: cash < CHAT_VOUCHER_COST,
-        disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
-      },
-      {
-        id: 'investigate',
-        label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
-        cost: CHAT_INVESTIGATE_COST,
-        tone: 'warm',
-        disabled: cash < CHAT_INVESTIGATE_COST,
-        disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
-      },
-    ];
+    return [mkMediate(), mkWarn(), mkVoucher(), mkInvestigate()];
   }
 
   if (profile === 'violation') {
     if (isRentDefault) {
-      return [
-        { id: 'remind', label: 'ประกาศเตือนในกลุ่ม', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
-        { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
-        { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
-      ];
+      return [mkRemind(), mkWarn(), mkAck()];
     }
-    return [
-      { id: 'remind', label: 'ประกาศเตือนในกลุ่ม', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
-      { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
-      {
-        id: 'voucher',
-        label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
-        cost: CHAT_VOUCHER_COST,
-        tone: 'warm',
-        disabled: cash < CHAT_VOUCHER_COST,
-        disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
-      },
-      { id: 'ack', label: 'รับทราบ & ปิดเธรด', cost: 0, tone: 'neutral', disabled: false, disabledReason: '' },
-    ];
+    return [mkRemind(), mkWarn(), mkVoucher(), mkAck()];
   }
 
   // Default: 'dispute'
-  return [
-    { id: 'mediate', label: 'ไกล่เกลี่ย', cost: 0, tone: 'positive', disabled: false, disabledReason: '' },
-    { id: 'warn', label: 'ออกใบเตือน', cost: 0, tone: 'danger', disabled: false, disabledReason: '' },
-    {
-      id: 'voucher',
-      label: `สลิปปลอบใจ (${CHAT_VOUCHER_COST})`,
-      cost: CHAT_VOUCHER_COST,
-      tone: 'warm',
-      disabled: cash < CHAT_VOUCHER_COST,
-      disabledReason: cash < CHAT_VOUCHER_COST ? `เงินหอไม่พอ (${CHAT_VOUCHER_COST} บาท)` : '',
-    },
-    {
-      id: 'investigate',
-      label: `สืบต้นตอ (${CHAT_INVESTIGATE_COST})`,
-      cost: CHAT_INVESTIGATE_COST,
-      tone: 'warm',
-      disabled: cash < CHAT_INVESTIGATE_COST,
-      disabledReason: cash < CHAT_INVESTIGATE_COST ? `เงินหอไม่พอ (${CHAT_INVESTIGATE_COST} บาท)` : '',
-    },
-  ];
+  return [mkMediate(), mkWarn(), mkVoucher(), mkInvestigate()];
+}
+
+export function getOverdueRentRooms(state) {
+  const rooms = state?.rooms && typeof state.rooms === 'object' ? Object.values(state.rooms) : [];
+  const out = [];
+  for (const room of rooms) {
+    if (!room || !room.householdId) continue;
+    const hh = state.households?.[room.householdId];
+    if (!hh) continue;
+    const arrears = Math.max(0, Math.floor(safeNum(hh.rentArrears, 0)));
+    if (arrears <= 0) continue;
+    const memberNames = (Array.isArray(hh.memberIds) ? hh.memberIds : [])
+      .map((pid) => state.persons?.[pid])
+      .filter((p) => p && p.status === 'active')
+      .map((p) => p.name);
+    out.push({
+      roomId: room.id,
+      floor: Math.max(1, Math.floor(safeNum(room.floor, 2))),
+      slot: Math.max(0, Math.floor(safeNum(room.slot, 0))),
+      level: Math.max(1, Math.floor(safeNum(room.level, 1))),
+      arrears,
+      memberNames,
+      rent: getRoomRent(state, room.id),
+      hasPendingDefer: Boolean(hh.pendingRentDefer),
+    });
+  }
+  out.sort((a, b) => (b.arrears - a.arrears) || (a.floor - b.floor) || (a.slot - b.slot));
+  return out;
 }
 
 export function canReplyJuristicChat(msg) {

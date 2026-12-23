@@ -2206,10 +2206,112 @@ dialog#sheet[open] #toast.show {
 }
 
 .chat-juristic-actions button {
-  min-height: 44px;
+  min-height: 48px;
   font-size: 14px;
   padding: 6px 8px;
   width: 100%;
+}
+
+.chat-rent-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chat-act-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 7px 8px;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.chat-act-title {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.chat-act-effect {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  opacity: 0.92;
+  word-break: break-word;
+}
+
+.btn-primary .chat-act-effect,
+.btn-sage .chat-act-effect {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.btn-warm .chat-act-effect {
+  color: #5A3B08;
+}
+
+.btn-ghost .chat-act-effect {
+  color: #364B63;
+}
+
+.overdue-tag {
+  background: #FDECEC;
+  color: #9A1E2A;
+  border: 1.5px solid #D95C66;
+  font-weight: 800;
+}
+
+.overdue-alert-box {
+  background: #FFF1F2;
+  border: 2px solid #D95C66;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  color: #7D1622;
+}
+
+.overdue-alert-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #9A1E2A;
+}
+
+.overdue-alert-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #7D1622;
+}
+
+.overdue-room-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(20, 35, 60, 0.1);
+}
+
+.overdue-room-row:first-of-type {
+  border-top: none;
+}
+
+.overdue-room-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.overdue-room-btn {
+  min-height: 44px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .btn-warm {
