@@ -7,11 +7,14 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.15';
+export const GAME_VERSION = '0.3.16';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
+import { ALLEY_MASCOTS } from './pets.js';
+
 export const COMMUNAL_MAX_SLOTS = 5;
+export const ALLEY_PET_QUOTA_PER_WEEK = 2;
 export const WEEKS_PER_YEAR = 4;
 export const ENDING_TARGET_YEAR = 60;
 export const ENDING_TARGET_WEEK = WEEKS_PER_YEAR * ENDING_TARGET_YEAR;
@@ -121,7 +124,7 @@ export function applyPageRiskDelta(state, delta) {
 }
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
-export const FURN_SLOTS = Object.freeze(['bed', 'cooling', 'decor', 'security']);
+export const FURN_SLOTS = Object.freeze(['bed', 'cooling', 'decor', 'security', 'work', 'comfort', 'pet']);
 export const ROOM_UPGRADE_KEYS = Object.freeze(['thick_wall', 'seal_door', 'sound_floor']);
 
 /** 3-Season Calendar (1 in-game year = 48 weeks = 12 months, 16 weeks per season) */
@@ -991,8 +994,18 @@ export function getUnlockStatus(state, targetId) {
       ? ok()
       : locked('ปลดเมื่อสร้างลานจอดรถ B1, มี 6 ห้อง และครบปี 3');
   }
+  if (id === 'basement_gym' || id === 'tech_workshop') {
+    return (roomCount >= 5 && week >= 8)
+      ? ok()
+      : locked('ปลดเมื่อมี 5 ห้องขึ้นไป และครบปี 2');
+  }
+  if (id === 'karaoke_lounge') {
+    return (roomCount >= 6 && week >= 16)
+      ? ok()
+      : locked('ปลดเมื่อมี 6 ห้องขึ้นไป และครบปี 4');
+  }
 
-  // R Rooftop Amenities (5 slots)
+  // R Rooftop Amenities (5+ slots)
   if (id === 'zone_R' || id === 'drying_deck') {
     return (roomCount >= 6 && (hasElevator || week >= 20))
       ? ok()
@@ -1008,6 +1021,16 @@ export function getUnlockStatus(state, targetId) {
       ? ok()
       : locked('ต้องสร้างลานตากผ้า (R) มี 8 ห้องขึ้นไป และได้รางวัลประจำปีหรือครบปี 12');
   }
+  if (id === 'solar_array' || id === 'mookata_deck') {
+    return (roomCount >= 6 && (hasElevator || week >= 20))
+      ? ok()
+      : locked('ต้องมีห้องพัก 6 ห้องขึ้นไป และมีลิฟต์หรือครบปี 5');
+  }
+  if (id === 'koi_stargaze') {
+    return (roomCount >= 8 && week >= 24)
+      ? ok()
+      : locked('ต้องมีห้องพัก 8 ห้องขึ้นไป และครบปี 6');
+  }
 
   return ok();
 }
@@ -1021,6 +1044,45 @@ export function getCommunalCatalog(zone) {
 
 export function getCommunalItemMeta(zone, amenityId) {
   return getCommunalCatalog(zone).find((item) => item.id === amenityId) || null;
+}
+
+export function getCommunalMaxSlots(state, zone) {
+  const z = zone === 'B1' || zone === 'R' ? zone : 'F1';
+  if (z === 'F1') return COMMUNAL_MAX_SLOTS;
+  return Math.max(COMMUNAL_MAX_SLOTS, getBuildingWidth(state));
+}
+
+export function getCommunalLevelStats(meta, level = 1) {
+  if (!meta) return null;
+  const lv = clamp(Math.floor(safeNum(level, 1)), 1, 3);
+  const incMult = lv === 3 ? 1.95 : (lv === 2 ? 1.45 : 1);
+  const moodMult = lv === 3 ? 1.7 : (lv === 2 ? 1.35 : 1);
+  const riskMult = lv === 3 ? 1.75 : (lv === 2 ? 1.35 : 1);
+  const pctMult = lv === 3 ? 1.5 : (lv === 2 ? 1.25 : 1);
+  return {
+    level: lv,
+    weeklyIncome: Math.round(safeNum(meta.weeklyIncome, 0) * incMult),
+    moodBonus: Math.round(safeNum(meta.moodBonus, 0) * moodMult),
+    pageRiskReduce: Number((safeNum(meta.pageRiskReduce, 0) * riskMult).toFixed(1)),
+    heatReduce: Number((safeNum(meta.heatReduce, 0) * riskMult).toFixed(1)),
+    applicantBonus: safeNum(meta.applicantBonus, 0) + (lv === 3 && meta.applicantBonus ? 1 : 0),
+    repairDiscountPct: Number((safeNum(meta.repairDiscountPct, 0) * pctMult).toFixed(3)),
+    upkeepDiscountPct: Number((safeNum(meta.upkeepDiscountPct, 0) * pctMult).toFixed(3)),
+    malfunctionReduce: clamp(safeNum(meta.malfunctionReduce, 0) * pctMult, 0, 0.85),
+    coolBonusPct: safeNum(meta.coolBonusPct, 0),
+    summerUpkeepNullify: Boolean(meta.summerUpkeepNullify),
+    respectsQuietHours: Boolean(meta.respectsQuietHours),
+  };
+}
+
+export function getCommunalUpgradeCost(zone, amenityId, curLevel = 1) {
+  const lv = clamp(Math.floor(safeNum(curLevel, 1)), 1, 3);
+  if (lv >= 3) return null;
+  const meta = getCommunalItemMeta(zone, amenityId);
+  if (!meta) return null;
+  const baseCost = Math.max(0, Math.round(safeNum(meta.cost, 0)));
+  if (lv === 1) return Math.max(2200, Math.round(baseCost * 0.75));
+  return Math.max(4500, Math.round(baseCost * 1.35));
 }
 
 export function getCommunalZoneSummary(state, zone) {
@@ -1052,19 +1114,20 @@ export function getCommunalZoneSummary(state, zone) {
       reason: zoneUnlock.reason,
     };
   }
+  const maxSlots = getCommunalMaxSlots(state, z);
   const rawList = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
   const items = rawList.filter((it) => it && typeof it.id === 'string').map((it) => ({
     id: it.id,
     startSlot: Math.max(0, Math.floor(safeNum(it.startSlot, 0))),
-    slots: clamp(Math.floor(safeNum(it.slots, 1)), 1, COMMUNAL_MAX_SLOTS),
+    slots: clamp(Math.floor(safeNum(it.slots, 1)), 1, maxSlots),
     level: clamp(Math.floor(safeNum(it.level, 1)), 1, 3),
   }));
   const usedSlots = items.reduce((sum, it) => sum + it.slots, 0);
   return {
     zone: z,
-    maxSlots: COMMUNAL_MAX_SLOTS,
+    maxSlots,
     usedSlots,
-    freeSlots: Math.max(0, COMMUNAL_MAX_SLOTS - usedSlots),
+    freeSlots: Math.max(0, maxSlots - usedSlots),
     items,
     unlocked: zoneUnlock.unlocked,
     reason: zoneUnlock.reason,
@@ -1087,7 +1150,8 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
     return { ok: false, error: 'INVALID_COST', state };
   }
   const safeCost = Math.max(0, Math.round(rawCost));
-  const needSlots = clamp(Math.floor(safeNum(item.slots, 1)), 1, COMMUNAL_MAX_SLOTS);
+  const maxSlots = getCommunalMaxSlots(state, z);
+  const needSlots = clamp(Math.floor(safeNum(item.slots, 1)), 1, maxSlots);
 
   if (z === 'F1') {
     const f1 = getFloorObj(state, 1);
@@ -1108,7 +1172,7 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
   }
 
   const summary = getCommunalZoneSummary(state, z);
-  if (summary.usedSlots + needSlots > COMMUNAL_MAX_SLOTS) {
+  if (summary.usedSlots + needSlots > maxSlots) {
     return { ok: false, error: 'INSUFFICIENT_SLOTS', state };
   }
 
@@ -1118,7 +1182,7 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
   }
 
   const fitsAt = (start) => {
-    if (start < 0 || start + needSlots > COMMUNAL_MAX_SLOTS) return false;
+    if (start < 0 || start + needSlots > maxSlots) return false;
     for (let k = 0; k < needSlots; k += 1) {
       if (occupied.has(start + k)) return false;
     }
@@ -1129,7 +1193,7 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
   if (preferredStartSlot !== null && preferredStartSlot !== undefined && fitsAt(preferredStartSlot)) {
     startSlot = preferredStartSlot;
   } else {
-    for (let sIdx = 0; sIdx <= COMMUNAL_MAX_SLOTS - needSlots; sIdx += 1) {
+    for (let sIdx = 0; sIdx <= maxSlots - needSlots; sIdx += 1) {
       if (fitsAt(sIdx)) { startSlot = sIdx; break; }
     }
   }
@@ -1155,6 +1219,37 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
   return { ok: true, state: next, amenity: item, startSlot, slots: needSlots };
 }
 
+export function upgradeCommunalAmenity(state, zone, startSlot) {
+  const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
+  if (!z) return { ok: false, error: 'INVALID_ZONE', state };
+  const slotNum = Number(startSlot);
+  if (!Number.isFinite(slotNum) || slotNum < 0) return { ok: false, error: 'INVALID_SLOT', state };
+  const cleanSlot = Math.floor(slotNum);
+  if (z === 'F1') return upgradeF1Amenity(state, cleanSlot);
+
+  const list = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
+  const idx = list.findIndex((it) => it && it.startSlot === cleanSlot);
+  if (idx === -1) return { ok: false, error: 'AMENITY_NOT_FOUND', state };
+
+  const curItem = list[idx];
+  const curLv = clamp(Math.floor(safeNum(curItem.level, 1)), 1, 3);
+  if (curLv >= 3) return { ok: false, error: 'MAX_LEVEL', state };
+
+  const cost = getCommunalUpgradeCost(z, curItem.id, curLv);
+  if (cost === null) return { ok: false, error: 'UNKNOWN_AMENITY', state };
+
+  const next = cloneState(state);
+  const pay = spendCash(next, cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0)));
+
+  const nextLv = curLv + 1;
+  next.communal[z][idx] = { ...next.communal[z][idx], level: nextLv };
+  const meta = getCommunalItemMeta(z, curItem.id);
+  pushLog(next, `อัปเกรด ${meta?.name || curItem.id} ชั้น ${z} เป็น Lv.${nextLv} (-${cost.toLocaleString()} บาท)`, 'build');
+  return { ok: true, state: next, amenity: meta, level: nextLv, cost };
+}
+
 export function demolishCommunalAmenity(state, zone, startSlot) {
   const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
   if (!z) return { ok: false, error: 'INVALID_ZONE', state };
@@ -1173,7 +1268,11 @@ export function demolishCommunalAmenity(state, zone, startSlot) {
   const removed = next.communal[z].splice(idx, 1)[0];
   const meta = getCommunalItemMeta(z, removed.id);
   const metaCost = Math.max(0, safeNum(meta?.cost, 0));
-  const refund = Math.max(0, Math.round(metaCost * 0.5));
+  const lv = clamp(Math.floor(safeNum(removed.level, 1)), 1, 3);
+  let invested = metaCost;
+  if (lv >= 2) invested += safeNum(getCommunalUpgradeCost(z, removed.id, 1), 0);
+  if (lv >= 3) invested += safeNum(getCommunalUpgradeCost(z, removed.id, 2), 0);
+  const refund = Math.max(0, Math.round(invested * 0.5));
   next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) + refund));
   pushLog(next, `รื้อ ${meta?.name || removed.id} ชั้น ${z} (คืนเงิน ${refund.toLocaleString()} บาท)`, 'build');
   return { ok: true, state: next, refund, removedId: removed.id };
@@ -5083,7 +5182,206 @@ export function redeemGiftCode(state, rawCode) {
   };
 }
 
+export function petAlleyMascot(state, mascotId) {
+  if (!state || typeof state !== 'object') {
+    return { ok: false, error: 'INVALID_STATE', state };
+  }
+  const mascot = ALLEY_MASCOTS.find((m) => m.id === mascotId) || ALLEY_MASCOTS[0];
+  const curWeek = Math.max(1, Math.floor(safeNum(state.week, 1)));
+  const prevWeek = Math.floor(safeNum(state.alleyPetWeek, 0));
+  const usedThisWeek = prevWeek === curWeek ? Math.max(0, Math.floor(safeNum(state.alleyPetCount, 0))) : 0;
+
+  if (usedThisWeek >= ALLEY_PET_QUOTA_PER_WEEK) {
+    return {
+      ok: false,
+      error: 'QUOTA_REACHED',
+      state,
+      mascotName: mascot.name,
+      remainingQuota: 0,
+      message: `${mascot.name}อิ่มพุงกางแล้ว สัปดาห์นี้ลูบครบ ${ALLEY_PET_QUOTA_PER_WEEK} ครั้งแล้วนะ`,
+    };
+  }
+
+  const next = cloneState(state);
+  next.alleyPetWeek = curWeek;
+  next.alleyPetCount = usedThisWeek + 1;
+
+  const moodGain = next.dormRules?.allowPets ? 2 : 1;
+  let boosted = 0;
+  for (const p of Object.values(next.persons || {})) {
+    if (p && p.status === 'active') {
+      p.mood = clamp(safeNum(p.mood, 60) + moodGain, 0, 100);
+      boosted += 1;
+    }
+  }
+
+  const quips = Array.isArray(mascot.quips) && mascot.quips.length > 0 ? mascot.quips : [`ลูบ${mascot.name}แล้วอารมณ์ดีขึ้น!`];
+  const idx = (curWeek * 7 + next.alleyPetCount + (mascot.id === 'mascot_dog' ? 3 : 0)) % quips.length;
+  const quip = quips[idx];
+  const remaining = Math.max(0, ALLEY_PET_QUOTA_PER_WEEK - next.alleyPetCount);
+  const moodTag = boosted > 0 ? ` (อารมณ์ +${moodGain} · เหลือโควตา ${remaining}/${ALLEY_PET_QUOTA_PER_WEEK})` : ` (เหลือโควตา ${remaining}/${ALLEY_PET_QUOTA_PER_WEEK})`;
+
+  return {
+    ok: true,
+    state: next,
+    mascotId: mascot.id,
+    mascotName: mascot.name,
+    moodGain,
+    remainingQuota: remaining,
+    message: `${quip}${moodTag}`,
+  };
+}
+
+export const BUILDING_EVENT_IDS = Object.freeze([
+  'lottery_day',
+  'dorm_reviewer',
+  'soi_outage',
+  'server_boom',
+  'alley_mascot_gift',
+  'cat_blocks_f1',
+  'soi9_pet_contest',
+  'night_market_soi9',
+  'tv_legend_dorm',
+  'series_shoot_floor',
+  'landlord_assoc_contest',
+  'summer_brownout_crisis',
+  'ac_tech_shortage',
+  'alumni_homecoming',
+]);
+
 export function buildBuildingEventPayload(bEvType, state = null) {
+  if (bEvType === 'alley_mascot_gift') {
+    return {
+      type: 'building_event',
+      eventId: 'alley_mascot_gift',
+      title: 'เจ้าถิ่นซอย 9 คาบของฝากมาวางหน้าหอ',
+      text: 'เช้านี้เจ้าส้มกับเจ้าตูบประจำซอยคาบถุงขนมจากร้านปากซอยพร้อมพวงกุญแจนำโชคมาวางเรียงหน้าประตูหอ ลูกบ้านเดินผ่านถ่ายรูปกันใหญ่',
+      choices: [
+        { label: 'ซื้ออาหารเม็ดและน้ำสะอาดเลี้ยงเจ้าถิ่น (-350 บาท · อารมณ์ +6 · เพจแฉ -4%)', cash: -350, mood: 6, pageRisk: -4 },
+        { label: 'ลูบหัวขอบใจและติดป้ายมุมเจ้าถิ่นประจำหอ (ฟรี · อารมณ์ +3 · เพจแฉ -2%)', cash: 0, mood: 3, pageRisk: -2 },
+      ],
+    };
+  }
+  if (bEvType === 'cat_blocks_f1') {
+    return {
+      type: 'building_event',
+      eventId: 'cat_blocks_f1',
+      title: 'แมวส้มนั่งขวางประตูร้าน F1 เรียกลูกค้า',
+      text: 'เจ้าส้มอ้วนหน้าหอนอนแผ่พุงตรงหน้าประตูร้านชั้น 1 จนคนเดินผ่านซอยหยุดแวะถ่ายรูปและเดินเข้าร้านกันคึกคักผิดปกติ!',
+      choices: [
+        { label: 'วางเบาะนุ่ม + ป้าย "หอนี้มีแมวคุม" (-400 บาท · รับทิปร้าน +1,100 · ได้ผู้สมัครเพิ่ม)', cash: 700, mood: 6, pageRisk: -4, bonusApplicant: true },
+        { label: 'ปล่อยเจ้าส้มนอนรับแขกชิล ๆ (+450 บาท · อารมณ์ +4)', cash: 450, mood: 4, pageRisk: -1 },
+      ],
+    };
+  }
+  if (bEvType === 'soi9_pet_contest') {
+    return {
+      type: 'building_event',
+      eventId: 'soi9_pet_contest',
+      title: 'ศึกประกวดสัตว์เลี้ยงขวัญใจซอย 9',
+      text: 'ชุมชนท้ายซอยจัดงานประกวดความน่ารักสัตว์เลี้ยงประจำปี ลูกบ้านที่มีน้องประจำห้องและแฟนคลับเจ้าถิ่นชวนส่งตัวแทนหอไปร่วมสนุก!',
+      choices: [
+        { label: 'ส่งทีมหอเข้าประกวดพร้อมซุ้มขนมสัตว์เลี้ยง (-600 บาท · อารมณ์ +9 · เพจแฉ -6%)', cash: -600, mood: 9, pageRisk: -6, bonusApplicant: true },
+        { label: 'จัดมุมถ่ายรูปน้อง ๆ หน้าหอแทน (+500 บาท · อารมณ์ +4)', cash: 500, mood: 4, pageRisk: -2 },
+      ],
+    };
+  }
+  if (bEvType === 'night_market_soi9') {
+    return {
+      type: 'building_event',
+      eventId: 'night_market_soi9',
+      title: 'ตลาดกลางคืนบุกปากซอย 9',
+      text: 'ปากซอยเปิดตลาดนัดกลางคืนสุดคึกคัก ของกินเพียบแต่คนเดินพลุกพล่านหน้าหอ ลูกบ้านถามว่านิติจะรับมือยังไงดี',
+      choices: [
+        { label: 'เปิดมุมฝากของ & ไฟส่องสว่างหน้าซุ้ม (-900 บาท · อารมณ์ +7 · ได้ผู้สมัครเพิ่ม)', cash: -900, mood: 7, pageRisk: -4, bonusApplicant: true },
+        { label: 'เพิ่มรอบตรวจประตูหน้าหอเข้มงวด (-300 บาท · เพจแฉ -5%)', cash: -300, mood: 2, pageRisk: -5 },
+      ],
+    };
+  }
+  if (bEvType === 'tv_legend_dorm') {
+    return {
+      type: 'building_event',
+      eventId: 'tv_legend_dorm',
+      title: 'รายการทีวีขอถ่ายหอในตำนานซอย 9',
+      text: 'ทีมรายการสารคดีชีวิตคนเมืองติดต่อขอมาสัมภาษณ์เจ้าหอและลูกบ้านที่อยู่กันมาหลายปี หากออกอากาศดีชื่อหอจะดังข้ามอำเภอ!',
+      choices: [
+        { label: 'เลี้ยงรับรองทีมงานและจัดมุมถ่ายสวย ๆ (-1,500 บาท · เพจแฉ -10% · อารมณ์ +6 · ได้ผู้สมัครเพิ่ม)', cash: -1500, mood: 6, pageRisk: -10, bonusApplicant: true },
+        { label: 'อนุญาตให้ถ่ายเฉพาะภายนอกตึก (+1,200 บาท · อารมณ์ +2 · เพจแฉ -3%)', cash: 1200, mood: 2, pageRisk: -3 },
+      ],
+    };
+  }
+  if (bEvType === 'series_shoot_floor') {
+    return {
+      type: 'building_event',
+      eventId: 'series_shoot_floor',
+      title: 'กองถ่ายซีรีส์ขอเหมาโถงถ่ายทำ 1 วัน',
+      text: 'ผู้กำกับซีรีส์วัยรุ่นถูกใจสไตล์ตึกซอย 9 ขอเช่ามุมโถงและหน้าตึกถ่ายฉากสำคัญหนึ่งวันเต็มพร้อมจ่ายค่าสถานที่งาม ๆ',
+      choices: [
+        { label: 'รับค่าเช่าสถานที่เต็มจำนวน (+3,800 บาท · อารมณ์ -2 · เพจแฉ -3%)', cash: 3800, mood: -2, pageRisk: -3 },
+        { label: 'ขอให้กองถ่ายเลี้ยงข้าวลูกบ้านทั้งตึกแทน (+1,600 บาท · อารมณ์ +7 · เพจแฉ -5%)', cash: 1600, mood: 7, pageRisk: -5 },
+      ],
+    };
+  }
+  if (bEvType === 'landlord_assoc_contest') {
+    return {
+      type: 'building_event',
+      eventId: 'landlord_assoc_contest',
+      title: 'สมาคมเจ้าหอชวนประกวดหอพักดีเด่น',
+      text: 'สมาคมผู้ประกอบการหอพักประจำเขตส่งจดหมายเชิญหอซอย 9 เข้ารอบชิงรางวัลหอพักน่าอยู่ประจำทศวรรษ!',
+      choices: [
+        { label: 'ปรับภูมิทัศน์และทาสีรั้วรับกรรมการ (-2,200 บาท · อารมณ์ +8 · เพจแฉ -8% · ได้ผู้สมัครเพิ่ม)', cash: -2200, mood: 8, pageRisk: -8, bonusApplicant: true },
+        { label: 'ส่งแฟ้มผลงานตามจริงแบบประหยัด (-450 บาท · อารมณ์ +3 · เพจแฉ -3%)', cash: -450, mood: 3, pageRisk: -3 },
+      ],
+    };
+  }
+  if (bEvType === 'summer_brownout_crisis') {
+    const hasSolar = Array.isArray(state?.communal?.R) && state.communal.R.some((it) => it && it.id === 'solar_array');
+    return {
+      type: 'building_event',
+      eventId: 'summer_brownout_crisis',
+      title: 'วิกฤตไฟตกช่วงหน้าร้อนซอย 9',
+      text: hasSolar
+        ? 'อากาศร้อนจัดจนไฟทั้งซอยตกวูบวาบ แต่แผงโซลาร์เซลล์บนดาดฟ้าของหอช่วยพยุงระบบไฟสำรองไว้ได้ทันเวลา!'
+        : 'อากาศร้อนจัดจนแอร์เปิดพร้อมกันทั้งซอย ไฟตกวูบวาบจนลูกบ้านเริ่มทักมาถามในแชทกันรัว ๆ',
+      choices: hasSolar
+        ? [
+            { label: 'สลับจ่ายไฟจากแผงโซลาร์เซลล์ดาดฟ้าทันที (ฟรี · อารมณ์ +8 · เพจแฉ -6%)', cash: 0, mood: 8, pageRisk: -6 },
+            { label: 'เปิดโถง F1 แจกน้ำแข็งใสคลายร้อนเพิ่ม (-500 บาท · อารมณ์ +11 · เพจแฉ -8%)', cash: -500, mood: 11, pageRisk: -8 },
+          ]
+        : [
+            { label: 'เช่าเครื่องปั่นไฟสำรองแก้ขัด (-1,800 บาท · อารมณ์ +6 · เพจแฉ -5%)', cash: -1800, mood: 6, pageRisk: -5 },
+            { label: 'ประกาศสลับเวลาใช้ไฟรอซ่อมสาย (ฟรี · อารมณ์ -5 · เพจแฉ +3%)', cash: 0, mood: -5, pageRisk: 3 },
+          ],
+    };
+  }
+  if (bEvType === 'ac_tech_shortage') {
+    const hasWorkshop = Array.isArray(state?.communal?.B1) && state.communal.B1.some((it) => it && it.id === 'tech_workshop');
+    const techCost = hasWorkshop ? 800 : 1600;
+    return {
+      type: 'building_event',
+      eventId: 'ac_tech_shortage',
+      title: 'ช่างแอร์ขาดตลาดกลางฤดูร้อน',
+      text: hasWorkshop
+        ? 'คิวล้างแอร์ทั้งซอยยาวเหยียด แต่หอเรามีคลังช่าง B1 พร้อมอะไหล่ครบ ทำให้เรียกช่างมาดูแลได้ในราคาครึ่งเดียว!'
+        : 'คิวช่างล้างแอร์ยาวไปสองสัปดาห์ แอร์หลายห้องเริ่มไม่เย็นจนลูกบ้านเริ่มเหงื่อตก',
+      choices: [
+        { label: `เหมาช่างล้างแอร์ด่วนรอบนอกเวลา (-${techCost.toLocaleString()} บาท · อารมณ์ +7 · เพจแฉ -4%)`, cash: -techCost, mood: 7, pageRisk: -4 },
+        { label: 'แจกน้ำสมุนไพรเย็นปลอบใจระหว่างรอคิว (-350 บาท · อารมณ์ +1)', cash: -350, mood: 1, pageRisk: 0 },
+      ],
+    };
+  }
+  if (bEvType === 'alumni_homecoming') {
+    return {
+      type: 'building_event',
+      eventId: 'alumni_homecoming',
+      title: 'ศิษย์เก่ารวมตัวคืนสู่เหย้าซอย 9',
+      text: 'อดีตลูกบ้านหลายรุ่นนัดรวมตัวกลับมาเยี่ยมหอเก่าพร้อมหิ้วของฝากมาเต็มมือ ชวนจัดมินิปาร์ตี้หน้าลานหอ!',
+      choices: [
+        { label: 'จัดโต๊ะเลี้ยงต้อนรับศิษย์เก่าทั้งตึก (-1,400 บาท · อารมณ์ +10 · เพจแฉ -7% · ได้ผู้สมัครเพิ่ม)', cash: -1400, mood: 10, pageRisk: -7, bonusApplicant: true },
+        { label: 'เปิดโถงให้ถ่ายรูปและรับเงินสมทบกองกลาง (+900 บาท · อารมณ์ +5 · เพจแฉ -3%)', cash: 900, mood: 5, pageRisk: -3 },
+      ],
+    };
+  }
   if (bEvType === 'lottery_day') {
     return {
       type: 'building_event',
@@ -5255,15 +5553,34 @@ export function computeMonthlyUpkeep(state) {
   const roomBaseUpkeep = roomCount * safeNum(cfg.upkeepPerRoom, 700);
   const furnUpkeep = furnCount * safeNum(cfg.upkeepPerFurniture, 110);
   const roomUpkeep = roomBaseUpkeep + furnUpkeep + hiddenRoommateUpkeep;
-  const repairCost = safeNum(cfg.monthlyRepairBase, 350)
+  const baseRepairCost = safeNum(cfg.monthlyRepairBase, 350)
     + roomCount * safeNum(cfg.monthlyRepairPerRoom, 140)
     + extraCols * 180;
+  let workshopRepairDiscount = 0;
+  for (const it of (state.communal?.B1 || [])) {
+    if (!it || it.id !== 'tech_workshop') continue;
+    const st = getCommunalLevelStats(getCommunalItemMeta('B1', it.id), it.level);
+    workshopRepairDiscount += safeNum(st?.repairDiscountPct, 0);
+  }
+  const repairCost = Math.max(0, Math.round(baseRepairCost * (1 - clamp(workshopRepairDiscount, 0, 0.45))));
+
+  let solarUpkeepDiscount = 0;
+  let hasSolarNullifySummer = false;
+  for (const it of (state.communal?.R || [])) {
+    if (!it || it.id !== 'solar_array') continue;
+    const st = getCommunalLevelStats(getCommunalItemMeta('R', it.id), it.level);
+    solarUpkeepDiscount += safeNum(st?.upkeepDiscountPct, 0);
+    if (st?.summerUpkeepNullify) hasSolarNullifySummer = true;
+  }
+
   const season = getSeasonInfo(state.week, state.mutator);
-  const seasonSurcharge = season.id === 'summer' ? Math.round((floorUpkeep + roomUpkeep) * 0.12) : 0;
+  const seasonSurcharge = (season.id === 'summer' && !hasSolarNullifySummer)
+    ? Math.round((floorUpkeep + roomUpkeep) * 0.12)
+    : 0;
   const themeUpkeepMult = state.buildingTheme === 'minimal'
     ? 1.15
     : (state.buildingTheme === 'cyber_soi9' ? 0.80 : 1.0);
-  const relicUpkeepPct = clamp(safeNum(getEquippedRelicBonuses(state).upkeepPct, 0), -0.45, 0.5);
+  const relicUpkeepPct = clamp(safeNum(getEquippedRelicBonuses(state).upkeepPct, 0) - clamp(solarUpkeepDiscount, 0, 0.35), -0.55, 0.5);
   const adjFloorUpkeep = Math.max(0, Math.round(floorUpkeep * themeUpkeepMult));
   const rawTotal = adjFloorUpkeep + roomUpkeep + repairCost + seasonSurcharge;
   const mutatorSurcharge = state.mutator === 'permanent_flood' ? Math.round(rawTotal * 0.2) : 0;
@@ -5455,20 +5772,32 @@ export function tickWeek(state) {
     });
   }
   let communalHeatReduce = 0;
+  let communalApplicantBonus = 0;
   for (const z of ['B1', 'R']) {
     for (const it of (next.communal?.[z] || [])) {
       const meta = getCommunalItemMeta(z, it?.id);
       if (!meta) continue;
-      const inc = safeNum(meta.weeklyIncome, 0);
+      const st = getCommunalLevelStats(meta, it?.level);
+      let inc = safeNum(st?.weeklyIncome, 0);
+      if (st?.coolBonusPct && season.id === 'cool') {
+        inc = Math.round(inc * (1 + st.coolBonusPct));
+      }
+      if (st?.respectsQuietHours && next.dormRules?.quietHours) {
+        inc = Math.round(inc * 0.92);
+      }
       f1Income += inc;
-      f1Mood += safeNum(meta.moodBonus, 0);
-      let prRed = safeNum(meta.pageRiskReduce, 0);
+      f1Mood += safeNum(st?.moodBonus, 0);
+      let prRed = safeNum(st?.pageRiskReduce, 0);
       if (it.id === 'shrine' && next.buildingTheme === 'mu_gold') {
         prRed *= 2;
       }
       f1PageReduce += prRed;
-      communalHeatReduce += safeNum(meta.heatReduce, 0);
+      communalHeatReduce += safeNum(st?.heatReduce, 0);
+      communalApplicantBonus += safeNum(st?.applicantBonus, 0);
     }
+  }
+  if (communalApplicantBonus > 0 && getVacantRooms(next).length > 0 && (next.applicants || []).length < 6 && rand.chance(0.28)) {
+    next.applicants = [generateApplicant(next, hrRng), ...(next.applicants || [])].slice(0, 6);
   }
   // v0.3.0: Equipped Relics + Theme + Lucky Cat weekly bonuses
   const relicBonuses = getEquippedRelicBonuses(next);
@@ -5786,6 +6115,7 @@ export function tickWeek(state) {
         if (!fId) continue;
         const item = (activeData.catalog.FURNITURE || []).find((f) => f.id === fId);
         if (item?.moodBonus) moodDelta += Math.ceil(item.moodBonus / 4);
+        if (season.id === 'summer' && item?.summerMoodBonus) moodDelta += Math.ceil(item.summerMoodBonus / 2);
         if (item?.heatReduce) next.heat = clamp(next.heat - item.heatReduce * 0.25, 0, 100);
         if (item?.pageRiskReduce) next.pageRisk = clamp(next.pageRisk - item.pageRiskReduce * 0.25, 0, 100);
       }
@@ -5847,7 +6177,13 @@ export function tickWeek(state) {
         }
       } else if (sm?.kind === 'rule_breaker') {
         if (sm.wearPerWeek) {
-          room.wearScore = Number((safeNum(room.wearScore, 0) + sm.wearPerWeek).toFixed(1));
+          let wearAdd = sm.wearPerWeek;
+          if (p.secretTrait === 'secret_pet' && room.furniture?.pet === 'pet_condo') {
+            const petFurn = (activeData.catalog.FURNITURE || []).find((f) => f.id === 'pet_condo');
+            const reduce = clamp(safeNum(petFurn?.wearReduce, 0.45), 0, 0.8);
+            wearAdd = Number((wearAdd * (1 - reduce)).toFixed(2));
+          }
+          room.wearScore = Number((safeNum(room.wearScore, 0) + wearAdd).toFixed(1));
         }
         if (sm.pageRiskPerWeek && rand.chance(0.4)) {
           applyPageRiskDelta(next, sm.pageRiskPerWeek);
@@ -6035,20 +6371,30 @@ export function tickWeek(state) {
 
     const eligibleZoneEvents = zoneDefs.filter((zd) => {
       if (zd.id === 'zone_f1_malfunction' && next.buildingTheme === 'cyber_soi9') return false;
+      if (zd.skipWhenQuietHours && next.dormRules?.quietHours) return false;
       const reqs = Array.isArray(zd.requires) ? zd.requires : [];
       if (zd.zoneId === 'B1') return b1Items.some((it) => it && reqs.includes(it.id));
       if (zd.zoneId === 'F1') return f1Am.some((aId) => aId && reqs.includes(aId));
       if (zd.zoneId === 'R') return rItems.some((it) => it && reqs.includes(it.id));
+      if (zd.zoneId === 'FURN') {
+        return occupiedRoomsNow.some((rm) => FURN_SLOTS.some((sl) => reqs.includes(rm.furniture?.[sl])));
+      }
       return false;
     });
 
     if (eligibleZoneEvents.length > 0 && rand.chance(0.2)) {
-      const chosen = (season.isRainy && eligibleZoneEvents.some((e) => e.id === 'zone_f1_malfunction') && rand.chance(0.5))
-        ? eligibleZoneEvents.find((e) => e.id === 'zone_f1_malfunction')
-        : rand.pick(eligibleZoneEvents);
-      // Guard reduces zone_b1_revving chance by 50%
+      const recentZD = Array.isArray(next.recentZoneDramas) ? next.recentZoneDramas : [];
+      const freshZD = eligibleZoneEvents.filter((e) => !recentZD.includes(e.id));
+      const zdPool = freshZD.length > 0 ? freshZD : eligibleZoneEvents;
+      const chosen = (season.isRainy && zdPool.some((e) => e.id === 'zone_f1_malfunction') && rand.chance(0.5))
+        ? zdPool.find((e) => e.id === 'zone_f1_malfunction')
+        : rand.pick(zdPool);
+      // Guard reduces zone_b1_revving chance by 50%; tech_workshop reduces zone_f1_malfunction chance
+      const hasWorkshop = b1Items.some((it) => it && it.id === 'tech_workshop');
       const blockedByGuard = Boolean(chosen && chosen.id === 'zone_b1_revving' && next.staff?.guard && rand.chance(0.5));
-      if (chosen && !blockedByGuard) {
+      const blockedByWorkshop = Boolean(chosen && chosen.id === 'zone_f1_malfunction' && hasWorkshop && rand.chance(0.5));
+      if (chosen && !blockedByGuard && !blockedByWorkshop) {
+        next.recentZoneDramas = [chosen.id, ...recentZD.filter((x) => x !== chosen.id)].slice(0, 5);
         let callerPool = occupiedRoomsNow;
         if (chosen.zoneId === 'B1') {
           const f2Rooms = occupiedRoomsNow.filter((r) => r.floor === 2);
@@ -6509,12 +6855,25 @@ export function tickWeek(state) {
     }
   }
 
-  // 5.8 Building-Wide Events (lottery_day, dorm_reviewer, soi_outage, server_boom) with anti-repeat
-  if (!next.pendingEvent && Object.keys(next.households).length > 0 && next.week >= 4 && rand.chance(0.07)) {
-    const allBuildingEvents = ['lottery_day', 'dorm_reviewer', 'soi_outage', 'server_boom'];
-    const bEvPool = allBuildingEvents.filter((id) => id !== next.lastBuildingEventId);
-    const bEvType = rand.pick(bEvPool.length > 0 ? bEvPool : allBuildingEvents);
+  // 5.8 Building-Wide Events (14 events incl. pet & late-game Year 15-60+/Endless) with 6-slot anti-repeat queue
+  if (!next.pendingEvent && Object.keys(next.households).length > 0 && next.week >= 4 && rand.chance(0.08)) {
+    const curYear = Math.floor((next.week - 1) / WEEKS_PER_YEAR) + 1;
+    const hasPetActivity = Boolean(next.dormRules?.allowPets)
+      || Object.values(next.rooms || {}).some((r) => r && r.furniture?.pet === 'pet_condo')
+      || Object.values(next.persons || {}).some((p) => p && p.status === 'active' && p.secretTrait === 'secret_pet');
+    const eligibleBuildingEvents = BUILDING_EVENT_IDS.filter((id) => {
+      if (id === 'soi9_pet_contest' && !hasPetActivity) return false;
+      if ((id === 'tv_legend_dorm' || id === 'series_shoot_floor') && curYear < 15) return false;
+      if (id === 'landlord_assoc_contest' && curYear < 20) return false;
+      if (id === 'alumni_homecoming' && curYear < 15 && (!Array.isArray(next.alumni) || next.alumni.length === 0)) return false;
+      return true;
+    });
+    const recentB = Array.isArray(next.recentBuildingEvents) ? next.recentBuildingEvents : [];
+    const bEvPool = eligibleBuildingEvents.filter((id) => id !== next.lastBuildingEventId && !recentB.includes(id));
+    const fallbackPool = eligibleBuildingEvents.filter((id) => id !== next.lastBuildingEventId);
+    const bEvType = rand.pick(bEvPool.length > 0 ? bEvPool : (fallbackPool.length > 0 ? fallbackPool : eligibleBuildingEvents));
     next.lastBuildingEventId = bEvType;
+    next.recentBuildingEvents = [bEvType, ...recentB.filter((x) => x !== bEvType)].slice(0, 6);
     next.pendingEvent = buildBuildingEventPayload(bEvType, next);
   }
 
@@ -6540,6 +6899,11 @@ export function tickWeek(state) {
       const uncompleted = (activeData.arcs.arcs || []).filter((a) => !next.completedArcs.includes(a.id));
       const eligible = uncompleted.filter((a) => {
         if (next.dormRules?.allowPets && (PET_BAN_ARC_IDS.has(a.id) || a.forbidWhenAllowPets)) return false;
+        if (a.skipWhenQuietHours && next.dormRules?.quietHours) return false;
+        if (a.requireCommunal && a.requireCommunal.zone && a.requireCommunal.id) {
+          const zList = Array.isArray(next.communal?.[a.requireCommunal.zone]) ? next.communal[a.requireCommunal.zone] : [];
+          if (!zList.some((it) => it && it.id === a.requireCommunal.id)) return false;
+        }
         if (!a.requireSecret) return true;
         return Object.values(next.persons).some((p) => p.status === 'active' && p.secretTrait === a.requireSecret);
       });

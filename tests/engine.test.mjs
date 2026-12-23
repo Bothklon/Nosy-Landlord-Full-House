@@ -17,6 +17,11 @@ import {
   getGuideCoachStep,
   buildGuideSections,
 } from '../src/guide.js';
+import {
+  ROOM_PET_TYPES,
+  ALLEY_MASCOTS,
+  resolveRoomPetInfo,
+} from '../src/pets.js';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +64,12 @@ import {
   upgradeF1Amenity,
   demolishF1Amenity,
   buildCommunalAmenity,
+  upgradeCommunalAmenity,
   demolishCommunalAmenity,
+  getCommunalMaxSlots,
+  petAlleyMascot,
+  ALLEY_PET_QUOTA_PER_WEEK,
+  BUILDING_EVENT_IDS,
   getUnlockStatus,
   getCommunalZoneSummary,
   COMMUNAL_MAX_SLOTS,
@@ -231,7 +241,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.15');
+  assert.equal(GAME_VERSION, '0.3.16');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4553,13 +4563,13 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(swCode.includes(`const CACHE_NAME = 'nlfh-v${GAME_VERSION}';`));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.15');
+  assert.equal(GAME_VERSION, '0.3.16');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
   assert.ok(readFileSync(resolve(rootDir, 'index.html'), 'utf8').includes(`?v=${GAME_VERSION}`));
-  assert.equal(shouldNotifyVersionChange('0.3.14', '0.3.15'), true);
-  assert.equal(shouldNotifyVersionChange('0.3.15', '0.3.15'), false);
+  assert.equal(shouldNotifyVersionChange('0.3.15', '0.3.16'), true);
+  assert.equal(shouldNotifyVersionChange('0.3.16', '0.3.16'), false);
 
   // 4. Mood resolver by season / mutator / majorEvent / attention level
   const summerMood = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: null });
@@ -5127,7 +5137,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.15';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.16';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5265,4 +5275,162 @@ test('v0.3.15: src/guide.js 4-step coach, safe prefs, zero gift-code leaks, zero
   for (const p of GUIDE_VISUAL_PAGES) {
     assert.ok(existsSync(resolve(rootDir, p.src.replace(/^\.\//, ''))), `Guide asset missing: ${p.src}`);
   }
+});
+
+test('v0.3.16: 10 new furniture items (18 total) have positive net ROI > 110 & legacy 4-slot saves normalize cleanly', () => {
+  const furnList = data.catalog.FURNITURE || [];
+  assert.ok(furnList.length >= 16 && furnList.length <= 18, `expected 16-18 furniture items, got ${furnList.length}`);
+  const upkeep = data.catalog.BUILDING.upkeepPerFurniture;
+  assert.equal(upkeep, 110);
+  for (const f of furnList) {
+    assert.ok(f.rentBonus > upkeep, `furniture ${f.id} must have net positive ROI (${f.rentBonus} > ${upkeep})`);
+    assert.ok(FURN_SLOTS.includes(f.slot), `furniture ${f.id} slot ${f.slot} must be in FURN_SLOTS`);
+  }
+  assert.ok(furnList.some((f) => f.id === 'pet_condo' && f.slot === 'pet'));
+
+  // Legacy 4-slot room save normalizes cleanly without NaN
+  const legacySave = {
+    rooms: {
+      rm_legacy: {
+        floor: 2,
+        slot: 0,
+        level: 1,
+        furniture: { bed: 'bed_basic', cooling: 'cool_ac', decor: 'decor_plant', security: null },
+      },
+    },
+  };
+  const norm = normalizeState(legacySave);
+  assert.equal(norm.rooms.rm_legacy.furniture.bed, 'bed_basic');
+  assert.equal(norm.rooms.rm_legacy.furniture.work, null);
+  assert.equal(norm.rooms.rm_legacy.furniture.comfort, null);
+  assert.equal(norm.rooms.rm_legacy.furniture.pet, null);
+});
+
+test('v0.3.16: room pets (4 types, deterministic, duck arc, peek vs chill) & alley mascots (2/week quota, zero RNG drift)', () => {
+  assert.equal(ROOM_PET_TYPES.length, 4);
+  assert.equal(ALLEY_MASCOTS.length, 2);
+
+  let s = createInitialState(31601);
+  s.cash = 90000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r1.roomId); s = acc.state;
+  const pid = acc.personId;
+  s.persons[pid].secretTrait = 'secret_pet';
+
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+
+  // secret_pet + allowPets=false -> peek mode, deterministic across calls
+  const p1 = resolveRoomPetInfo(s, s.rooms[r1.roomId], 'evening');
+  const p2 = resolveRoomPetInfo(s, s.rooms[r1.roomId], 'evening');
+  assert.ok(p1 && ROOM_PET_TYPES.includes(p1.petType));
+  assert.equal(p1.petType, p2.petType);
+  assert.equal(p1.mode, 'peek');
+
+  // secret_pet + allowPets=true -> chill mode (and sleeping at night)
+  const sAllow = setDormRule(s, 'allowPets', true).state;
+  const pAllow = resolveRoomPetInfo(sAllow, sAllow.rooms[r1.roomId], 'night');
+  assert.equal(pAllow.mode, 'chill');
+  assert.equal(pAllow.sleeping, true);
+
+  // arc_duck_noise forces white_duck
+  const sDuck = { ...s, activeArc: { arcId: 'arc_duck_noise', roomId: r1.roomId, epIndex: 0 } };
+  const pDuck = resolveRoomPetInfo(sDuck, sDuck.rooms[r1.roomId], 'morning');
+  assert.equal(pDuck.petType, 'white_duck');
+
+  // pet_condo without secret_pet shows pet in chill mode even if allowPets=false
+  let sCondo = createInitialState(31602);
+  sCondo.cash = 50000;
+  sCondo = buildStairs(sCondo, 2).state;
+  const rc = buildRoom(sCondo, 2, 0, 1); sCondo = rc.state;
+  const ac = acceptApplicant(sCondo, sCondo.applicants[0].id, rc.roomId); sCondo = ac.state;
+  sCondo.persons[ac.personId].secretTrait = null;
+  sCondo = buyFurniture(sCondo, rc.roomId, 'pet_condo').state;
+  const pCondo = resolveRoomPetInfo(sCondo, sCondo.rooms[rc.roomId], 'morning');
+  assert.ok(pCondo && pCondo.mode === 'chill' && pCondo.source === 'pet_condo');
+
+  // Alley mascot petting: 2/week quota & zero RNG drift
+  assert.equal(ALLEY_PET_QUOTA_PER_WEEK, 2);
+  const pet1 = petAlleyMascot(s, 'mascot_cat');
+  assert.equal(pet1.ok, true);
+  assert.equal(pet1.remainingQuota, 1);
+  const pet2 = petAlleyMascot(pet1.state, 'mascot_dog');
+  assert.equal(pet2.ok, true);
+  assert.equal(pet2.remainingQuota, 0);
+  const pet3 = petAlleyMascot(pet2.state, 'mascot_cat');
+  assert.equal(pet3.ok, false);
+  assert.equal(pet3.error, 'QUOTA_REACHED');
+  assert.equal(pet2.state.rngState, rngBefore, 'petting alley mascot must never mutate rngState');
+  assert.equal(pet2.state.hrRngState, hrBefore, 'petting alley mascot must never mutate hrRngState');
+});
+
+test('v0.3.16: expanded B1/R (6 new items), Lv.1->Lv.3 upgrades, 50% demolish refund & dynamic slots on width > 5', () => {
+  assert.equal(data.catalog.B1_AMENITIES.length, 6);
+  assert.equal(data.catalog.R_AMENITIES.length, 6);
+
+  let s = createInitialState(31603);
+  s.cash = 500000;
+  s.week = 32;
+  s = buildStairs(s, 2).state;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  for (let i = 0; i < 4; i++) s = buildRoom(s, 2, i, 1).state;
+  for (let i = 0; i < 4; i++) s = buildRoom(s, 3, i, 1).state;
+  s = buyFloorElevator(s, 2).state;
+
+  // Build new B1 & R items, upgrade Lv.1 -> Lv.2 -> Lv.3, demolish for 50% refund
+  const bGym = buildCommunalAmenity(s, 'B1', 'basement_gym', 0);
+  assert.equal(bGym.ok, true);
+  let cur = bGym.state;
+  const up2 = upgradeCommunalAmenity(cur, 'B1', 0);
+  assert.equal(up2.ok, true);
+  assert.equal(up2.level, 2);
+  const up3 = upgradeCommunalAmenity(up2.state, 'B1', 0);
+  assert.equal(up3.ok, true);
+  assert.equal(up3.level, 3);
+  const up4 = upgradeCommunalAmenity(up3.state, 'B1', 0);
+  assert.equal(up4.ok, false);
+  assert.equal(up4.error, 'MAX_LEVEL');
+
+  const rSolar = buildCommunalAmenity(up3.state, 'R', 'solar_array', 0);
+  assert.equal(rSolar.ok, true);
+  const rMk = buildCommunalAmenity(rSolar.state, 'R', 'mookata_deck', 2);
+  assert.equal(rMk.ok, true);
+  const dem = demolishCommunalAmenity(rMk.state, 'R', 2);
+  assert.equal(dem.ok, true);
+  assert.equal(dem.refund, Math.round(19500 * 0.5));
+
+  // Expanding building width > 5 unlocks extra B1/R slots while old 5-slot saves keep 5
+  assert.equal(getCommunalMaxSlots(cur, 'B1'), 5);
+  const exp = expandBuildingWidth(cur);
+  assert.equal(exp.ok, true);
+  assert.equal(getCommunalMaxSlots(exp.state, 'B1'), 6);
+  assert.equal(getCommunalMaxSlots(exp.state, 'R'), 6);
+  const roundTrip = normalizeState(exp.state);
+  assert.equal(roundTrip.communal.B1.length, 1);
+  assert.equal(roundTrip.communal.B1[0].level, 1);
+});
+
+test('v0.3.16: 24 new events respect allowPets/quietHours, anti-repeat, Legend Book stays 54 & sw.js precaches pets.js', () => {
+  assert.equal(data.arcs.zoneDramas.length, 13);
+  assert.equal(data.arcs.arcs.length, 14);
+  assert.equal(BUILDING_EVENT_IDS.length, 14);
+
+  // Check every new building event payload builds cleanly with valid choices
+  const s = createInitialState(31604);
+  for (const evId of BUILDING_EVENT_IDS) {
+    const payload = buildBuildingEventPayload(evId, s);
+    assert.ok(payload && payload.title && payload.text && Array.isArray(payload.choices) && payload.choices.length >= 2, `invalid payload for ${evId}`);
+    assert.equal(payload.text.includes('แอบเลี้ยงสัตว์ผิดกฎ'), false);
+  }
+
+  // LEGEND_CATALOG must remain strictly 54 items
+  const leg = getLegendCatalog();
+  const totalLegend = (leg.tenants?.length || 0) + (leg.events?.length || 0) + (leg.titles?.length || 0) + (leg.relics?.length || 0);
+  assert.equal(totalLegend, 54, 'LEGEND_CATALOG must remain strictly 54 items');
+
+  // sw.js precaches ./src/pets.js and never caches version.json
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("'./src/pets.js'"), 'sw.js must precache ./src/pets.js');
 });

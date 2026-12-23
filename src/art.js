@@ -15,6 +15,7 @@ import { el, rect, thaiLabel, createShadowboxDefs } from './scene-kit.js';
 import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
 import { isShadySecret, getMoveInPropForPerson, getUnlockStatus, getLegendCatalog, getCollectionProgress } from './engine.js';
+import { renderAlleyMascots, syncRoomPetsLayer } from './pets.js';
 import {
   applyShadowboxTod,
   buildBackdropLayer,
@@ -865,7 +866,7 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, bounds.buildingW, state.communal?.B1 || [], slotLeftX, DIM);
   }
   if (Array.isArray(state.communal?.R) && state.communal.R.length > 0) {
-    drawCommunalRooftopR(layerL5, layerHits, bX, bTop, state.communal.R, slotLeftX, DIM);
+    drawCommunalRooftopR(layerL5, layerHits, bX, bTop, state.communal.R, slotLeftX, DIM, bounds.buildingW);
   }
   // v0.3.1: Elevated Rooftop Signboard & Equipped Title Plaque on top of layerL5 (never occluded by R communal props)
   layerL5.appendChild(buildRoofSignLayer(bX, bTop, bounds.buildingW, themeOpts));
@@ -911,6 +912,8 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
   // Live FX Layer (#layer-live-fx)
   const layerLiveFx = buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTopY);
+  // v0.3.16: Soi 9 Alley Mascots on sidewalk (zero rebake, >= 44x44px hitboxes in #layer-hits)
+  renderAlleyMascots(layerLiveFx, layerHits, bounds, streetY, bX);
 
   // Append in exact 5-Layer Sandwich order!
   worldEl.appendChild(layerL1Sky);
@@ -919,6 +922,9 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
   worldEl.appendChild(layerL5);
   worldEl.appendChild(layerLiveFx);
   worldEl.appendChild(layerHits);
+
+  // v0.3.16: Room Pets inside #actors-layer (#room-pets-layer, zero rebake, zero RNG drift)
+  syncRoomPetsLayer(worldEl, state, { timeOfDay, slotLeftX, floorBaseY, DIM });
 
   // Apply initial timeOfDay attributes onto worldEl and all [data-sb-tod] elements
   applyWorldTimeOfDay(worldEl, timeOfDay);

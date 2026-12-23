@@ -245,9 +245,16 @@ const ICON_SHAPES = {
   },
   book: (g) => {
     g.append(
-      sEl('path', { d: 'M4.5 5.2 C4.5 4.2 5.3 3.5 6.3 3.5 H11.2 C11.6 3.5 12 3.9 12 4.3 V19.5 C11.2 18.7 9.8 18.3 8.2 18.3 H6.3 C5.3 18.3 4.5 17.5 4.5 16.5 Z', fill: '#FBF5E6', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }),
-      sEl('path', { d: 'M19.5 5.2 C19.5 4.2 18.7 3.5 17.7 3.5 H12.8 C12.4 3.5 12 3.9 12 4.3 V19.5 C12.8 18.7 14.2 18.3 15.8 18.3 H17.7 C18.7 18.3 19.5 17.5 19.5 16.5 Z', fill: '#F5EBD6', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }),
-      sEl('path', { d: 'M7 8 H9.8 M7 11.2 H9.8 M14.2 8 H17 M14.2 11.2 H17', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round' })
+      // Crisp outer dark navy cover silhouette with center spine notch
+      sEl('path', { d: 'M3 5.2 C3 4 3.9 3.2 5.1 3.2 H10.4 C11.1 3.2 11.7 3.6 12 4.2 C12.3 3.6 12.9 3.2 13.6 3.2 H18.9 C20.1 3.2 21 4 21 5.2 V18.2 C21 19.3 20.1 20.1 19 20.1 H13.6 C12.9 20.1 12.3 20.4 12 21 C11.7 20.4 11.1 20.1 10.4 20.1 H5 C3.9 20.1 3 19.3 3 18.2 Z', fill: '#14233C' }),
+      // Left & right cream open pages
+      sEl('path', { d: 'M4.8 5.2 H10.2 C10.8 5.2 11.3 5.6 11.4 6.2 V18.4 C10.8 18 10 17.8 9.2 17.8 H4.8 Z', fill: '#FFFDF7' }),
+      sEl('path', { d: 'M19.2 5.2 H13.8 C13.2 5.2 12.7 5.6 12.6 6.2 V18.4 C13.2 18 14 17.8 14.8 17.8 H19.2 Z', fill: '#F3E7CC' }),
+      // Center spine crease & crimson bookmark tab
+      sEl('path', { d: 'M12 5.4 V19.6', stroke: '#14233C', 'stroke-width': 1.6, 'stroke-linecap': 'round' }),
+      sEl('path', { d: 'M14.8 5.2 H17.2 V10.2 L16 9 L14.8 10.2 Z', fill: '#D95C66' }),
+      // Crisp navy page text lines
+      sEl('path', { d: 'M6.4 8.2 H9.8 M6.4 11.2 H9.8 M6.4 14.2 H9.2 M14.2 12.8 H17.6 M14.2 15.4 H17', stroke: '#14233C', 'stroke-width': 1.45, 'stroke-linecap': 'round' })
     );
   },
 };

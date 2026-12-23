@@ -9,10 +9,12 @@
 
 import { getUnlockStatus, getCollectionProgress } from './engine.js';
 import { syncActorAnimVisuals } from './anim.js';
+import { syncRoomPetsLayer } from './pets.js';
 import { B1_GROUND_GAP } from './theme/dorm-scenes.js';
 import {
   DIM,
   floorTopY,
+  floorBaseY,
   slotLeftX,
   getBuildingBakeBox,
   createNightClueBadge,
@@ -93,6 +95,9 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
       activeBanter: animCtx?.activeBanter || (banterCtrl?.getActiveBanter ? banterCtrl.getActiveBanter() : null),
       animEnabled: animCtx?.animEnabled !== false,
     });
+
+    // 1b. Sync live room pets (#room-pets-layer inside #actors-layer) with zero rebake delta
+    syncRoomPetsLayer(worldEl, state, { timeOfDay, slotLeftX, floorBaseY, DIM });
 
     // 2. Patch .night-clue-badge on each built room in #layer-hits (never invalidates Baked plates!)
     for (const roomObj of Object.values(state.rooms || {})) {

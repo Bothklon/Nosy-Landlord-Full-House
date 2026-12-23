@@ -487,6 +487,68 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
     fx.appendChild(laundryG);
   }
 
+  // - v0.3.16: Live FX for mookata_deck (BBQ .waft smoke + warm papercut string lights) & koi_stargaze (water glint)
+  for (const item of rItems) {
+    if (!item) continue;
+    const slots = Math.max(1, item.slots || 2);
+    const ix = slotLeftX(item.startSlot || 0) + 4;
+    const iw = slots * 148 - 8;
+    if (item.id === 'mookata_deck') {
+      const mkFx = el('g', {
+        class: 'fx-mookata-deck',
+        transform: `translate(${ix} ${deckY - 56})`,
+        'pointer-events': 'none',
+      });
+      // Warm papercut string-light bulbs along top wire (opacity-only, zero blur)
+      for (let lx = 26, bi = 0; lx < iw - 22; lx += 30, bi += 1) {
+        mkFx.appendChild(el('circle', {
+          class: 'fx-neon-bulb',
+          cx: lx,
+          cy: 18 + (bi % 2) * 2,
+          r: 2.6,
+          fill: '#FFE594',
+          style: `--bulb-d:${(-0.3 * (bi % 4)).toFixed(2)}s`,
+        }));
+      }
+      // Subtle BBQ steam wisps rising from tabletop pans
+      const panXs = [Math.round(iw * 0.3), Math.round(iw * 0.68)];
+      panXs.forEach((px, idx) => {
+        const wispWrap = el('g', { transform: `translate(${px} 36)` });
+        wispWrap.appendChild(el('path', {
+          class: 'waft fx-cafe-waft',
+          style: `--delay:${(-0.6 - idx * 0.85).toFixed(2)}s`,
+          d: 'M0 0q-4-4 0-8.5t0-8.5q4 4 1.5 8.5T3 0z',
+          fill: '#FFFDF7',
+          stroke: P.navyDeep,
+          'stroke-opacity': 0.45,
+          'stroke-width': 1,
+        }));
+        mkFx.appendChild(wispWrap);
+      });
+      fx.appendChild(mkFx);
+    } else if (item.id === 'koi_stargaze') {
+      const koiFx = el('g', {
+        class: 'fx-koi-pond',
+        transform: `translate(${ix} ${deckY - 56})`,
+        'pointer-events': 'none',
+      });
+      for (let rx = 38, ri = 0; rx < iw - 44; rx += 46, ri += 1) {
+        koiFx.appendChild(el('ellipse', {
+          class: 'fx-neon-bulb',
+          cx: rx,
+          cy: 43,
+          rx: 9,
+          ry: 2.2,
+          fill: 'none',
+          stroke: '#FFFDF7',
+          'stroke-width': 1.2,
+          style: `--bulb-d:${(-0.4 * (ri % 3)).toFixed(2)}s`,
+        }));
+      }
+      fx.appendChild(koiFx);
+    }
+  }
+
   // - Beckoning paw for Giant Lucky Cat (body stays razor-sharp in Baked L5)
   const pp = state?.prestigeProps || {};
   const baseRoofY = bTop - 16;
@@ -1452,6 +1514,18 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
   g.appendChild(el('path', { d: `M0 78h${rw}l4 18h-${rw + 8}z`, fill: 'url(#pat-diamond-floor)' }));
   g.appendChild(el('path', { d: `M0 78h${rw}`, stroke: '#A87648', 'stroke-width': 1.2, opacity: 0.55 }));
 
+  // 3a. Vintage woven rug (drawn under furniture & actors so nothing overlaps)
+  const furnEarly = roomObj.furniture || {};
+  if (furnEarly.comfort === 'comf_rug') {
+    const rug = el('g', { class: 'furn-item', 'data-furn': 'comf_rug' });
+    const rugW = Math.min(rw - 44, roomObj.width >= 2 ? 120 : 68);
+    const rugX = Math.round((rw - rugW) / 2);
+    rug.appendChild(paperShape(RR(rugX, 82, rugW, 11, 2), P.coralDark, { shadow: 1 }));
+    rug.appendChild(el('rect', { x: rugX + 4, y: 84, width: rugW - 8, height: 7, rx: 1, fill: P.mustard, opacity: 0.85 }));
+    rug.appendChild(el('rect', { x: rugX + 9, y: 85.8, width: rugW - 18, height: 3.4, rx: 0.8, fill: P.tealDark, opacity: 0.85 }));
+    g.appendChild(rug);
+  }
+
   // 3b. Structural Upgrades (permanent in room.upgrades): thick_wall & sound_floor
   const upgrades = roomObj.upgrades || {};
   if (upgrades.thick_wall) {
@@ -1645,6 +1719,118 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     fan.appendChild(l(`M${fx - 6} 66h12M${fx} 60v12`, '#7E9BA0', 1.2));
     fan.appendChild(circle(fx, 66, 2.8, P.tealMid));
     g.appendChild(fan);
+  }
+
+  // 8h. cool_blinds: warm wooden slats over window(s)
+  if (furn.cooling === 'cool_blinds') {
+    const bl = el('g', { class: 'furn-item', 'data-furn': 'cool_blinds' });
+    for (const wx of winXs) {
+      bl.appendChild(paperShape(RR(wx - 1, 27, 40, 4, 1), P.woodDark, { shadow: 1 }));
+      for (let sy = 32; sy <= 42; sy += 3.5) {
+        bl.appendChild(el('rect', { x: wx, y: sy, width: 38, height: 2.2, rx: 0.6, fill: P.woodWarm }));
+      }
+      bl.appendChild(l(`M${wx + 35} 31v18`, P.creamCore, 1.1));
+    }
+    g.appendChild(bl);
+  }
+
+  // 8i. decor_aquarium: crystal fish tank on teak stand (x: 60..88, y: 60..91)
+  if (furn.decor === 'decor_aquarium') {
+    const aq = el('g', { class: 'furn-item', 'data-furn': 'decor_aquarium' });
+    const ax = 60;
+    aq.appendChild(paperShape(RR(ax, 76, 28, 15, 1.5), P.woodDark, { shadow: 2 }));
+    aq.appendChild(paperShape(RR(ax + 1, 61, 26, 15, 1.8), '#9BE3EC', { shadow: 1, rim: true, rimColor: P.paperWhite }));
+    aq.appendChild(el('rect', { x: ax + 3, y: 63, width: 22, height: 11, rx: 1, fill: '#47B2C2', opacity: 0.72 }));
+    aq.appendChild(el('rect', { x: ax + 3, y: 72, width: 22, height: 2.5, fill: '#E5C687' }));
+    aq.appendChild(el('ellipse', { cx: ax + 11, cy: 67.5, rx: 3.2, ry: 1.8, fill: P.coral }));
+    aq.appendChild(el('ellipse', { cx: ax + 19, cy: 69.5, rx: 2.6, ry: 1.5, fill: P.mustard }));
+    aq.appendChild(el('rect', { x: ax, y: 60, width: 28, height: 2.4, rx: 1, fill: P.navyDeep }));
+    g.appendChild(aq);
+  }
+
+  // 8j. work slot: work_desk / work_bookshelf / work_minifridge
+  if (furn.work === 'work_desk') {
+    const dk = el('g', { class: 'furn-item', 'data-furn': 'work_desk' });
+    const dx = roomObj.width >= 2 ? 92 : rw - 76;
+    dk.appendChild(paperShape(R(dx + 2, 74, 3.5, 17), P.woodDark, { shadow: 1 }));
+    dk.appendChild(paperShape(R(dx + 28, 74, 3.5, 17), P.woodDark, { shadow: 1 }));
+    dk.appendChild(paperShape(RR(dx, 71, 34, 4.5, 1.2), P.woodWarm, { shadow: 2 }));
+    // Flat papercut laptop & mug
+    dk.appendChild(paperShape(RR(dx + 6, 63, 13, 8, 1.2), P.navyDeep, { shadow: 1 }));
+    dk.appendChild(el('rect', { x: dx + 7.5, y: 64.5, width: 10, height: 5, fill: '#BCE6F2' }));
+    dk.appendChild(paperShape(RR(dx + 22, 66, 5, 5, 1), P.coral, { shadow: 1 }));
+    g.appendChild(dk);
+  } else if (furn.work === 'work_bookshelf') {
+    const bs = el('g', { class: 'furn-item', 'data-furn': 'work_bookshelf' });
+    const bx = roomObj.width >= 2 ? 96 : rw - 66;
+    bs.appendChild(paperShape(RR(bx, 50, 22, 41, 1.8), P.woodDark, { shadow: 2 }));
+    bs.appendChild(el('rect', { x: bx + 2.5, y: 53, width: 17, height: 10, fill: '#5B3E2A' }));
+    bs.appendChild(el('rect', { x: bx + 2.5, y: 66, width: 17, height: 10, fill: '#5B3E2A' }));
+    bs.appendChild(el('rect', { x: bx + 2.5, y: 79, width: 17, height: 9, fill: '#5B3E2A' }));
+    bs.appendChild(el('rect', { x: bx + 4, y: 55, width: 3.5, height: 8, fill: P.coral }));
+    bs.appendChild(el('rect', { x: bx + 8.5, y: 56, width: 3.5, height: 7, fill: P.mustard }));
+    bs.appendChild(el('rect', { x: bx + 13, y: 54.5, width: 4, height: 8.5, fill: P.tealSoft }));
+    bs.appendChild(el('rect', { x: bx + 4, y: 68, width: 4, height: 8, fill: P.tealMid }));
+    bs.appendChild(el('rect', { x: bx + 9, y: 69, width: 3.5, height: 7, fill: P.creamCore }));
+    bs.appendChild(el('rect', { x: bx + 13.5, y: 67.5, width: 4, height: 8.5, fill: P.coral }));
+    g.appendChild(bs);
+  } else if (furn.work === 'work_minifridge') {
+    const fr = el('g', { class: 'furn-item', 'data-furn': 'work_minifridge' });
+    const fx = roomObj.width >= 2 ? 96 : rw - 68;
+    fr.appendChild(paperShape(RR(fx, 63, 20, 28, 3), '#E7F3EE', { shadow: 2, rim: true, rimColor: P.paperWhite }));
+    fr.appendChild(el('rect', { x: fx + 2, y: 72, width: 16, height: 1.5, fill: '#B6CFC5' }));
+    fr.appendChild(el('rect', { x: fx + 15, y: 66.5, width: 2.2, height: 4, rx: 1, fill: P.tealDark }));
+    fr.appendChild(el('rect', { x: fx + 15, y: 76, width: 2.2, height: 6, rx: 1, fill: P.tealDark }));
+    g.appendChild(fr);
+  }
+
+  // 8k. comfort slot: comf_lamp / comf_sofa / comf_tv_soundbar (comf_rug drawn on floor above)
+  if (furn.comfort === 'comf_lamp') {
+    const lm = el('g', { class: 'furn-item', 'data-furn': 'comf_lamp' });
+    const lx = 58;
+    lm.appendChild(paperShape(RR(lx - 5, 88, 10, 3, 1.5), P.navyDeep, { shadow: 1 }));
+    lm.appendChild(l(`M${lx} 61v27`, P.woodDark, 2));
+    lm.appendChild(paperShape(`M${lx - 7} 61L${lx - 4.5} 51H${lx + 4.5}L${lx + 7} 61Z`, P.mustard, { shadow: 1 }));
+    lm.appendChild(el('path', {
+      d: `M${lx - 6} 61h12l8 26h-28z`,
+      fill: 'url(#grad-lamp-cone)',
+      opacity: 0.16,
+      'data-sb-tod': 'lamp-cone',
+    }));
+    g.appendChild(lm);
+  } else if (furn.comfort === 'comf_sofa') {
+    const sf = el('g', { class: 'furn-item', 'data-furn': 'comf_sofa' });
+    const sx = roomObj.width >= 2 ? Math.round(rw / 2 - 26) : 56;
+    const sw = roomObj.width >= 2 ? 52 : 42;
+    sf.appendChild(paperShape(RR(sx, 71, sw, 15, 3), P.tealMid, { shadow: 2 }));
+    sf.appendChild(paperShape(RR(sx + 3, 76, sw - 6, 11, 2), P.tealSoft, { shadow: 1 }));
+    sf.appendChild(paperShape(RR(sx - 2, 75, 6, 13, 2), P.tealDark, { shadow: 1 }));
+    sf.appendChild(paperShape(RR(sx + sw - 4, 75, 6, 13, 2), P.tealDark, { shadow: 1 }));
+    sf.appendChild(paperShape(RR(sx + 6, 73, 10, 7, 2), P.mustard, { shadow: 1 }));
+    g.appendChild(sf);
+  } else if (furn.comfort === 'comf_tv_soundbar') {
+    const tv = el('g', { class: 'furn-item', 'data-furn': 'comf_tv_soundbar' });
+    const tx = roomObj.width >= 2 ? Math.round(rw / 2 - 22) : 64;
+    tv.appendChild(paperShape(RR(tx, 27, 36, 20, 2), P.navyDeep, { shadow: 2, rim: true, rimColor: '#3B5478' }));
+    tv.appendChild(el('rect', { x: tx + 2.5, y: 29.5, width: 31, height: 15, rx: 1, fill: '#2D6073' }));
+    tv.appendChild(el('path', { d: `M${tx + 5} 42l8-6 6 4 7-7 5 9z`, fill: P.mustard, opacity: 0.65 }));
+    tv.appendChild(paperShape(RR(tx + 4, 49, 28, 3.8, 1.5), '#25354C', { shadow: 1 }));
+    tv.appendChild(circle(tx + 28, 50.9, 1, '#4BE08B'));
+    g.appendChild(tv);
+  }
+
+  // 8l. pet slot: pet_condo (cat condo & cozy pet cushion, clear of faces/Zzz)
+  if (furn.pet === 'pet_condo') {
+    const pc = el('g', { class: 'furn-item', 'data-furn': 'pet_condo' });
+    const px = roomObj.width >= 2 ? rw - 54 : rw - 46;
+    pc.appendChild(paperShape(RR(px, 84, 20, 7, 2), P.woodWarm, { shadow: 1 }));
+    pc.appendChild(paperShape(R(px + 8, 66, 4, 19), '#D8B788', { shadow: 1 }));
+    pc.appendChild(paperShape(RR(px + 2, 62, 16, 5, 1.5), P.creamCore, { shadow: 1 }));
+    pc.appendChild(paperShape(RR(px + 1, 75, 11, 9, 2), P.coral, { shadow: 1 }));
+    pc.appendChild(circle(px + 6.5, 80, 2.8, P.navyDeep));
+    // Cozy cushion beside condo
+    pc.appendChild(paperShape(RR(px - 10, 86, 12, 5, 2.5), P.mustard, { shadow: 1 }));
+    g.appendChild(pc);
   }
 
   appendCavityShading(g, 0, 0, rw, rh);
@@ -2071,9 +2257,11 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
   gFront.appendChild(thaiLabel(bX - 10, b1Y + 24, 'B1', { size: 12, fill: P.paperWhite, weight: 800 }));
 
   const occupied = new Set();
+  const maxB1Slots = Math.max(5, Math.round((buildingW - DIM.core) / DIM.slotW));
   for (const item of b1Items || []) {
     const start = Math.max(0, Math.floor(Number(item.startSlot) || 0));
-    const slots = Math.max(1, Math.min(5, Math.floor(Number(item.slots) || 1)));
+    const slots = Math.max(1, Math.min(maxB1Slots, Math.floor(Number(item.slots) || 1)));
+    const lv = Math.max(1, Math.min(3, Math.floor(Number(item.level) || 1)));
     for (let k = 0; k < slots; k += 1) occupied.add(start + k);
     const ix = slotLeftX(start) + 2;
     const iw = slots * DIM.slotW - 4;
@@ -2084,6 +2272,7 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       class: `b1-item-${item.id}`,
       'data-b1-id': item.id,
       'data-slots': String(slots),
+      'data-level': String(lv),
       transform: `translate(${ix} ${iy})`,
     });
 
@@ -2154,13 +2343,86 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
         accentStroke: '#3B8C5B',
         textFill: P.tealDark,
       }));
+    } else if (item.id === 'basement_gym') {
+      // 2-slot underground gym: rubber floor, mirror wall, treadmills & dumbbell rack
+      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: '#27384D' }));
+      itemG.appendChild(el('rect', { x: 0, y: ih - 14, width: iw, height: 14, fill: '#1C2A3B' }));
+      itemG.appendChild(el('rect', { x: 14, y: 26, width: iw - 28, height: 24, rx: 2, fill: '#BCE6F2', opacity: 0.4 }));
+      // Two papercut treadmills
+      [34, 114].forEach((tx) => {
+        if (tx + 46 < iw) {
+          itemG.appendChild(paperShape(RR(tx, 62, 46, 8, 2), P.navyDeep, { shadow: 1 }));
+          itemG.appendChild(l(`M${tx + 38} 62L${tx + 44} 38`, P.coral, 3));
+          itemG.appendChild(paperShape(RR(tx + 34, 34, 14, 7, 2), P.mustard, { shadow: 1 }));
+        }
+      });
+      // Dumbbell rack on right
+      const rxRack = iw - 74;
+      if (rxRack > 155) {
+        itemG.appendChild(paperShape(RR(rxRack, 56, 56, 14, 2), P.tealDark, { shadow: 1 }));
+        [0, 18, 36].forEach((dx) => {
+          itemG.appendChild(circle(rxRack + 8 + dx, 54, 4, P.coral));
+          itemG.appendChild(circle(rxRack + 14 + dx, 54, 4, P.coral));
+        });
+      }
+      itemG.appendChild(paperSign(iw / 2 - 66, 3, 132, 18, 'ฟิตเนสใต้ดิน', {
+        frameFill: P.navyDeep,
+        innerFill: P.creamCore,
+        accentStroke: P.coral,
+        textFill: P.navyDeep,
+      }));
+    } else if (item.id === 'tech_workshop') {
+      // 1-slot engineering & repair workshop
+      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: '#2F3640' }));
+      itemG.appendChild(paperShape(RR(12, 26, iw - 24, 26, 2), '#4B5766', { shadow: 1 }));
+      itemG.appendChild(paperShape(RR(18, 52, iw - 36, 22, 2), P.woodDark, { shadow: 2 }));
+      itemG.appendChild(paperShape(RR(24, 44, 24, 10, 2), P.coral, { shadow: 1 }));
+      itemG.appendChild(circle(iw - 34, 38, 7, P.mustard));
+      itemG.appendChild(circle(iw - 34, 38, 3, '#2F3640'));
+      itemG.appendChild(paperSign(8, 3, iw - 16, 18, 'คลังช่าง B1', {
+        frameFill: P.navyDeep,
+        innerFill: P.creamCore,
+        accentStroke: P.mustard,
+        textFill: P.navyDeep,
+      }));
+    } else if (item.id === 'karaoke_lounge') {
+      // 2-slot soundproof game & karaoke lounge
+      itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: '#2B2142' }));
+      // Acoustic foam panels
+      for (let px = 14; px < iw - 24; px += 28) {
+        itemG.appendChild(el('rect', { x: px, y: 26, width: 20, height: 14, rx: 2, fill: '#433166' }));
+      }
+      // Big glowing karaoke screen + U-sofa
+      itemG.appendChild(paperShape(RR(iw / 2 - 42, 25, 84, 26, 2), '#14233C', { shadow: 2, rim: true, rimColor: '#E57EC2' }));
+      itemG.appendChild(el('rect', { x: iw / 2 - 38, y: 28, width: 76, height: 20, rx: 1, fill: '#3A7D96' }));
+      itemG.appendChild(paperShape(RR(24, 56, iw - 48, 16, 4), P.coralDark, { shadow: 2 }));
+      itemG.appendChild(paperShape(RR(iw / 2 - 28, 60, 56, 9, 2), P.mustard, { shadow: 1 }));
+      itemG.appendChild(paperSign(iw / 2 - 74, 3, 148, 18, 'เกม & คาราโอเกะ', {
+        frameFill: '#3C234B',
+        innerFill: P.creamCore,
+        accentStroke: '#E57EC2',
+        textFill: '#3C234B',
+      }));
     }
+
+    // Crisp Lv.x badge at top-right of every B1 item
+    itemG.appendChild(paperShape(RR(iw - 40, 3, 36, 16, 4), lv >= 3 ? P.mustard : P.navyDeep, {
+      shadow: 1,
+      rim: true,
+      rimColor: P.creamCore,
+      rimOpacity: 0.75,
+    }));
+    itemG.appendChild(thaiLabel(iw - 22, 14.5, `Lv.${lv}`, {
+      size: 11,
+      fill: lv >= 3 ? P.navyDeep : P.creamCore,
+      weight: 800,
+    }));
 
     gBack.appendChild(itemG);
   }
 
-  // Empty B1 slots (up to 5 slots) — high-contrast mobile 390x844 styling
-  for (let s = 0; s < 5; s += 1) {
+  // Empty B1 slots (scales with building width, minimum 5 slots) — high-contrast mobile 390x844 styling
+  for (let s = 0; s < maxB1Slots; s += 1) {
     if (occupied.has(s)) continue;
     const sx = slotLeftX(s) + 6;
     const sw = DIM.slotW - 12;
@@ -2211,10 +2473,12 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
  * v0.2.7: Rooftop R Communal Zone (5 real slots on roof deck)
  * Supports multi-slot zones (drying_deck = 2 slots, rooftop_garden = 2 slots, shrine = 1 slot).
  */
-export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotLeftX, DIM) {
+export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotLeftX, DIM, buildingW = null) {
   if (!Array.isArray(rItems) || rItems.length === 0) return;
   const g = el('g', { class: 'layer-rooftop-communal', 'data-communal-zone': 'R' });
   const deckY = bTop - 16;
+  const hitW = Math.max(5 * DIM.slotW + DIM.core, Number(buildingW) || 0);
+  const maxRSlots = Math.max(5, Math.round((hitW - DIM.core) / DIM.slotW));
 
   // R Rooftop badge on left parapet
   g.appendChild(paperShape(RR(bX - 18, deckY - 34, 24, 18, 4), P.coral, { shadow: 2, rim: true, rimColor: P.creamCore }));
@@ -2222,13 +2486,15 @@ export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotL
 
   for (const item of rItems) {
     const start = Math.max(0, Math.floor(Number(item.startSlot) || 0));
-    const slots = Math.max(1, Math.min(5, Math.floor(Number(item.slots) || 1)));
+    const slots = Math.max(1, Math.min(maxRSlots, Math.floor(Number(item.slots) || 1)));
+    const lv = Math.max(1, Math.min(3, Math.floor(Number(item.level) || 1)));
     const ix = slotLeftX(start) + 4;
     const iw = slots * DIM.slotW - 8;
     const itemG = el('g', {
       class: `r-item-${item.id}`,
       'data-r-id': item.id,
       'data-slots': String(slots),
+      'data-level': String(lv),
       transform: `translate(${ix} ${deckY - 56})`,
     });
 
@@ -2277,7 +2543,69 @@ export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotL
         accentStroke: P.mustard,
         textFill: P.coralDark,
       }));
+    } else if (item.id === 'solar_array') {
+      // 2-slot rooftop solar panel array
+      itemG.appendChild(paperShape(RR(4, 48, iw - 8, 8, 2), '#495B70', { shadow: 1 }));
+      const panelCount = Math.max(2, Math.floor((iw - 20) / 64));
+      const pw = Math.floor((iw - 24 - (panelCount - 1) * 10) / panelCount);
+      for (let i = 0; i < panelCount; i += 1) {
+        const px = 12 + i * (pw + 10);
+        itemG.appendChild(l(`M${px + 10} 48v-14M${px + pw - 10} 48v-20`, '#788EA6', 2.4));
+        itemG.appendChild(paperShape(`M${px} 38L${px + pw} 24L${px + pw - 4} 42L${px - 4} 48Z`, '#1D4D73', { shadow: 2, rim: true, rimColor: '#9CDCF6' }));
+        itemG.appendChild(l(`M${px + pw / 2} 31v13`, '#9CDCF6', 1.1));
+      }
+      itemG.appendChild(paperSign(iw / 2 - 64, -6, 128, 18, 'แผงโซลาร์เซลล์', {
+        frameFill: P.navyDeep,
+        innerFill: P.creamCore,
+        accentStroke: '#4BE08B',
+        textFill: P.navyDeep,
+      }));
+    } else if (item.id === 'mookata_deck') {
+      // 2-slot rooftop Thai BBQ (หมูกระทะ) deck with wooden deck, poles, wire & 2 tables
+      itemG.appendChild(paperShape(RR(0, 48, iw, 8, 2), P.woodWarm, { shadow: 1 }));
+      itemG.appendChild(l(`M12 14v36M${iw - 12} 14v36`, P.woodDark, 2.8));
+      itemG.appendChild(l(`M12 16Q${iw / 2} 22 ${iw - 12} 16`, P.navyDeep, 1.4));
+      // Two BBQ tables with brass pans (live smoke & lights in #layer-live-fx)
+      [Math.round(iw * 0.3), Math.round(iw * 0.68)].forEach((tx) => {
+        itemG.appendChild(paperShape(RR(tx - 24, 38, 48, 10, 2), P.coralDark, { shadow: 1 }));
+        itemG.appendChild(paperShape(RR(tx - 10, 33, 20, 6, 3), P.mustard, { shadow: 1 }));
+      });
+      itemG.appendChild(paperSign(iw / 2 - 68, -6, 136, 18, 'ลานหมูกระทะ R', {
+        frameFill: P.coralDark,
+        innerFill: P.creamCore,
+        accentStroke: P.mustard,
+        textFill: P.coralDark,
+      }));
+    } else if (item.id === 'koi_stargaze') {
+      // 2-slot rooftop koi pond & stargazing lounge
+      itemG.appendChild(paperShape(RR(4, 42, iw - 8, 14, 4), '#6E7F8D', { shadow: 2 }));
+      itemG.appendChild(el('rect', { x: 10, y: 45, width: iw - 20, height: 8, rx: 3, fill: '#3B9BB0' }));
+      itemG.appendChild(el('ellipse', { cx: 48, cy: 49, rx: 6, ry: 2.2, fill: P.coral }));
+      itemG.appendChild(el('ellipse', { cx: iw - 66, cy: 48.5, rx: 5.5, ry: 2, fill: P.mustard }));
+      // Wooden stargazing telescope on right deck
+      const tx = iw - 34;
+      itemG.appendChild(l(`M${tx} 42L${tx - 7} 26M${tx} 42L${tx + 7} 26`, P.woodDark, 2));
+      itemG.appendChild(paperShape(`M${tx - 14} 28L${tx + 12} 18L${tx + 14} 23L${tx - 12} 33Z`, P.creamCore, { shadow: 1 }));
+      itemG.appendChild(paperSign(iw / 2 - 72, -6, 144, 18, 'บ่อปลา & ดูดาว', {
+        frameFill: P.navyDeep,
+        innerFill: P.creamCore,
+        accentStroke: P.tealSoft,
+        textFill: P.navyDeep,
+      }));
     }
+
+    // Crisp Lv.x badge on every Rooftop R item
+    itemG.appendChild(paperShape(RR(iw - 38, 14, 34, 15, 4), lv >= 3 ? P.mustard : P.navyDeep, {
+      shadow: 1,
+      rim: true,
+      rimColor: P.creamCore,
+      rimOpacity: 0.75,
+    }));
+    itemG.appendChild(thaiLabel(iw - 21, 25, `Lv.${lv}`, {
+      size: 11,
+      fill: lv >= 3 ? P.navyDeep : P.creamCore,
+      weight: 800,
+    }));
 
     g.appendChild(itemG);
   }
@@ -2291,7 +2619,7 @@ export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotL
   hit.appendChild(el('rect', {
     x: bX,
     y: deckY - 66,
-    width: 5 * DIM.slotW + DIM.core,
+    width: hitW,
     height: 66,
     fill: 'transparent',
   }));

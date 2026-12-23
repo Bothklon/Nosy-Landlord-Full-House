@@ -1,6 +1,6 @@
 {
   "WEEKS_PER_AGE_YEAR": 4,
-  "FURN_SLOTS": ["bed", "cooling", "decor", "security"],
+  "FURN_SLOTS": ["bed", "cooling", "decor", "security", "work", "comfort", "pet"],
   "BUILDING": {
     "baseSlotsPerFloor": 5,
     "sideExpandBaseCost": 8500,
@@ -159,6 +159,40 @@
       "pageRiskReduce": 2.0,
       "heatReduce": 1.0,
       "desc": "กินพื้นที่ 1 ช่อง · รายได้ +240/สัปดาห์ · ลดเพจแฉ -2.0 · ลดเพ่งเล็ง -1.0"
+    },
+    {
+      "id": "basement_gym",
+      "zone": "B1",
+      "slots": 2,
+      "name": "ฟิตเนสใต้ดิน",
+      "cost": 14000,
+      "weeklyIncome": 920,
+      "moodBonus": 8,
+      "applicantBonus": 1,
+      "desc": "กินพื้นที่ 2 ช่อง · รายได้ +920/สัปดาห์ · อารมณ์ +8 · ดึงใบสมัครใหม่ +1"
+    },
+    {
+      "id": "tech_workshop",
+      "zone": "B1",
+      "slots": 1,
+      "name": "คลังช่าง & ห้องเครื่อง",
+      "cost": 11500,
+      "weeklyIncome": 380,
+      "moodBonus": 3,
+      "repairDiscountPct": 0.15,
+      "malfunctionReduce": 0.5,
+      "desc": "กินพื้นที่ 1 ช่อง · รายได้ +380/สัปดาห์ · ลดค่าซ่อมพื้นฐาน 15% · ลดตู้ F1 รวนและน้ำท่วม"
+    },
+    {
+      "id": "karaoke_lounge",
+      "zone": "B1",
+      "slots": 2,
+      "name": "ห้องเกม & คาราโอเกะเก็บเสียง",
+      "cost": 26000,
+      "weeklyIncome": 1480,
+      "moodBonus": 10,
+      "respectsQuietHours": true,
+      "desc": "กินพื้นที่ 2 ช่อง · รายได้ +1,480/สัปดาห์ · อารมณ์ +10 · เคารพกฎงดเสียงหลัง 4 ทุ่ม"
     }
   ],
   "R_AMENITIES": [
@@ -194,6 +228,42 @@
       "pageRiskReduce": 2.2,
       "heatReduce": 1.5,
       "desc": "กินพื้นที่ 1 ช่อง · อารมณ์ +7 · ลดเพจแฉ -2.2 · ลดเพ่งเล็ง -1.5"
+    },
+    {
+      "id": "solar_array",
+      "zone": "R",
+      "slots": 2,
+      "name": "แผงโซลาร์เซลล์ดาดฟ้า",
+      "cost": 28000,
+      "weeklyIncome": 640,
+      "moodBonus": 4,
+      "upkeepDiscountPct": 0.12,
+      "summerUpkeepNullify": true,
+      "desc": "กินพื้นที่ 2 ช่อง · รายได้ +640/สัปดาห์ · ลดค่าดูแลชั้น/ค่าไฟหน้าร้อน 12% คุ้มระยะยาว"
+    },
+    {
+      "id": "mookata_deck",
+      "zone": "R",
+      "slots": 2,
+      "name": "ลานหมูกระทะดาดฟ้า",
+      "cost": 19500,
+      "weeklyIncome": 1220,
+      "moodBonus": 10,
+      "coolBonusPct": 0.25,
+      "respectsQuietHours": true,
+      "desc": "กินพื้นที่ 2 ช่อง · รายได้ +1,220/สัปดาห์ (หน้าหนาว +25%) · อารมณ์ +10 · เคารพกฎงดเสียงหลัง 4 ทุ่ม"
+    },
+    {
+      "id": "koi_stargaze",
+      "zone": "R",
+      "slots": 2,
+      "name": "บ่อปลาคาร์ป & มุมดูดาว",
+      "cost": 34000,
+      "weeklyIncome": 780,
+      "moodBonus": 12,
+      "pageRiskReduce": 2.5,
+      "heatReduce": 1.8,
+      "desc": "กินพื้นที่ 2 ช่อง · รายได้ +780/สัปดาห์ · อารมณ์ +12 · ลดเพจแฉ -2.5 · ลดเพ่งเล็ง -1.8"
     }
   ],
   "FURNITURE": [
@@ -204,7 +274,17 @@
     { "id": "decor_plant", "slot": "decor", "name": "กระถางมอนสเตอร่า", "cost": 800, "rentBonus": 150, "moodBonus": 5, "desc": "ค่าเช่า +150/ด. · ห้องน่านอน" },
     { "id": "decor_amulet", "slot": "decor", "name": "ยันต์กันดราม่าหน้าประตู", "cost": 1600, "rentBonus": 240, "moodBonus": 4, "pageRiskReduce": 1, "desc": "ค่าเช่า +240/ด. · ลดเสี่ยงเพจแฉ" },
     { "id": "sec_deadbolt", "slot": "security", "name": "กลอนดิจิทัล", "cost": 1500, "rentBonus": 220, "moodBonus": 4, "heatReduce": 1, "desc": "ค่าเช่า +220/ด. · ปลอดภัยขึ้น" },
-    { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2400, "rentBonus": 320, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +320/ด. · จับโป๊ะสายเทาอัตโนมัติ" }
+    { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2400, "rentBonus": 320, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +320/ด. · จับโป๊ะสายเทาอัตโนมัติ" },
+    { "id": "cool_blinds", "slot": "cooling", "name": "มู่ลี่ไม้กันแดด", "cost": 1450, "rentBonus": 240, "moodBonus": 5, "summerMoodBonus": 3, "desc": "ค่าเช่า +240/ด. · อารมณ์ +5 · หน้าร้อนอารมณ์เพิ่มอีก +3" },
+    { "id": "decor_aquarium", "slot": "decor", "name": "ตู้ปลาคริสตัล", "cost": 5200, "rentBonus": 660, "moodBonus": 11, "pageRiskReduce": 1, "desc": "ค่าเช่า +660/ด. · อารมณ์ +11 · ลดเพจแฉ -1" },
+    { "id": "work_desk", "slot": "work", "name": "โต๊ะทำงานมินิมอล", "cost": 1350, "rentBonus": 220, "moodBonus": 4, "desc": "ค่าเช่า +220/ด. · อารมณ์ +4 · เหมาะสายทำงานที่ห้อง" },
+    { "id": "work_bookshelf", "slot": "work", "name": "ชั้นหนังสือไม้สัก", "cost": 2100, "rentBonus": 310, "moodBonus": 6, "desc": "ค่าเช่า +310/ด. · อารมณ์ +6 · แต่งห้องอบอุ่น" },
+    { "id": "work_minifridge", "slot": "work", "name": "ตู้เย็นจิ๋วในห้อง", "cost": 2700, "rentBonus": 390, "moodBonus": 7, "desc": "ค่าเช่า +390/ด. · อารมณ์ +7 · ลูกบ้านกะดึกปลื้ม" },
+    { "id": "comf_rug", "slot": "comfort", "name": "พรมทอวินเทจ", "cost": 1150, "rentBonus": 190, "moodBonus": 5, "desc": "ค่าเช่า +190/ด. · อารมณ์ +5 · พื้นนุ่มสบายเท้า" },
+    { "id": "comf_lamp", "slot": "comfort", "name": "โคมไฟตั้งพื้นอบอุ่น", "cost": 1650, "rentBonus": 260, "moodBonus": 6, "desc": "ค่าเช่า +260/ด. · อารมณ์ +6 · แสงนวลยามค่ำ" },
+    { "id": "comf_sofa", "slot": "comfort", "name": "โซฟาเบดผ้าลินิน", "cost": 4800, "rentBonus": 620, "moodBonus": 9, "desc": "ค่าเช่า +620/ด. · อารมณ์ +9 · มุมพักผ่อนรับแขก" },
+    { "id": "comf_tv_soundbar", "slot": "comfort", "name": "ทีวีจอใหญ่ & ซาวด์บาร์", "cost": 11500, "rentBonus": 1250, "moodBonus": 12, "desc": "ค่าเช่า +1,250/ด. · อารมณ์ +12 · ของหรูสายฟาร์ม" },
+    { "id": "pet_condo", "slot": "pet", "name": "คอนโดแมว & เบาะสัตว์เลี้ยง", "cost": 2400, "rentBonus": 340, "moodBonus": 8, "wearReduce": 0.45, "desc": "ค่าเช่า +340/ด. · อารมณ์ +8 · มีน้องประจำห้อง & ลดรอยขีดข่วนสัตว์เลี้ยง" }
   ],
   "ROOM_UPGRADES": [
     {

@@ -4,6 +4,7 @@
  */
 
 import { loadDataInBrowser } from './data-store.js';
+import { spawnMascotPetFx } from './pets.js';
 import {
   GAME_VERSION,
   initGameData,
@@ -17,7 +18,9 @@ import {
   upgradeF1Amenity,
   demolishF1Amenity,
   buildCommunalAmenity,
+  upgradeCommunalAmenity,
   demolishCommunalAmenity,
+  petAlleyMascot,
   getUnlockStatus,
   buildRoom,
   upgradeRoom,
@@ -736,6 +739,7 @@ function handleAction(target) {
   }
   if (act === 'openGuide' || act === 'openGuideFromCoach') {
     const ret = uiState.modal?.kind === 'settings' ? 'settings' : (uiState.modal?.returnTo || null);
+    uiState.tutorialStep = null;
     uiState.modal = { kind: 'guide', tab: 'start', returnTo: ret };
     renderAll();
     return;
@@ -1229,6 +1233,22 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'petAlleyMascot') {
+    const now = Date.now();
+    if (now - (handleAction._lastMascotPetAt || 0) < 700) return;
+    handleAction._lastMascotPetAt = now;
+    const mascotId = target.dataset.mascotId || 'mascot_cat';
+    const res = petAlleyMascot(state, mascotId);
+    if (!res.ok) {
+      showToast(res.message || 'สัปดาห์นี้ลูบเจ้าถิ่นครบโควตาแล้ว');
+      return;
+    }
+    state = res.state;
+    spawnMascotPetFx(worldEl, mascotId);
+    audioSfx.play('coin', { force: true });
+    commit(res.state, res.message);
+    return;
+  }
   if (act === 'openBuildingCommunal') {
     uiState.modal = { kind: 'building', tab: 'communal', zone: target.dataset.zone || 'B1' };
     renderAll();
@@ -1393,6 +1413,19 @@ function handleAction(target) {
     audioSfx.play('build', { force: true });
     commit(res.state, `ติดตั้ง ${res.amenity?.name || 'ส่วนกลาง'} ชั้น ${zone} เรียบร้อย!`);
     fitCamera(cameraMode);
+    return;
+  }
+  if (act === 'upgradeCommunal') {
+    const zone = target.dataset.zone || 'B1';
+    const res = upgradeCommunalAmenity(state, zone, Number(target.dataset.startSlot));
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พออัปเกรดส่วนกลางนี้');
+      if (res.error === 'MAX_LEVEL') return showToast('อัปเกรดถึงระดับสูงสุด (Lv.3) แล้ว');
+      return showToast('อัปเกรดส่วนกลางไม่สำเร็จ');
+    }
+    state = res.state;
+    audioSfx.play('build', { force: true });
+    commit(res.state, `อัปเกรด ${res.amenity?.name || 'ส่วนกลาง'} เป็น Lv.${res.level} เรียบร้อย (-${res.cost.toLocaleString()} บาท)`);
     return;
   }
   if (act === 'demolishCommunal') {

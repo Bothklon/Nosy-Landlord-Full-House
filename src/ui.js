@@ -33,6 +33,8 @@ import {
   getCommunalCatalog,
   getCommunalZoneSummary,
   getCommunalItemMeta,
+  getCommunalLevelStats,
+  getCommunalUpgradeCost,
   getStaffCatalog,
   getMajorEventChoices,
   getLegendCatalog,
@@ -62,9 +64,12 @@ export const GUIDE_PAGES = GUIDE_VISUAL_PAGES;
 
 const SLOT_LABELS = {
   bed: 'เตียงนอน',
-  cooling: 'ความเย็น',
+  cooling: 'ความเย็น & กันแดด',
   decor: 'ของแต่งห้อง',
   security: 'ความปลอดภัย',
+  work: 'มุมทำงาน & ไลฟ์สไตล์',
+  comfort: 'ความสบาย & ของหรู',
+  pet: 'มุมสัตว์เลี้ยง',
 };
 
 const TOD_LABELS = {
@@ -2390,13 +2395,16 @@ export function renderSheet(sheetEl, state, uiState) {
       }
       body.appendChild(meterCard);
 
-      const formatCommunalStats = (meta) => {
+      const formatCommunalStats = (meta, lv = 1) => {
         if (!meta) return '';
+        const st = getCommunalLevelStats(meta, lv) || meta;
         const parts = [];
-        if (meta.weeklyIncome) parts.push(`รายได้ +${Number(meta.weeklyIncome).toLocaleString()}/สัปดาห์`);
-        if (meta.moodBonus) parts.push(`อารมณ์ +${meta.moodBonus}`);
-        if (meta.pageRiskReduce) parts.push(`เพจแฉ -${meta.pageRiskReduce}`);
-        if (meta.heatReduce) parts.push(`เพ่งเล็ง -${meta.heatReduce}`);
+        if (st.weeklyIncome) parts.push(`รายได้ +${Number(st.weeklyIncome).toLocaleString()}/สัปดาห์`);
+        if (st.moodBonus) parts.push(`อารมณ์ +${st.moodBonus}`);
+        if (st.pageRiskReduce) parts.push(`เพจแฉ -${st.pageRiskReduce}`);
+        if (st.heatReduce) parts.push(`เพ่งเล็ง -${st.heatReduce}`);
+        if (st.upkeepDiscountPct) parts.push(`ลดค่าดูแล -${Math.round(st.upkeepDiscountPct * 100)}%`);
+        if (st.repairDiscountPct) parts.push(`ลดค่าซ่อม -${Math.round(st.repairDiscountPct * 100)}%`);
         const upkeep = Number(meta.weeklyUpkeep) || 0;
         parts.push(upkeep > 0 ? `ค่าบำรุง -${upkeep.toLocaleString()}/สัปดาห์` : 'ค่าบำรุง 0/สัปดาห์');
         return parts.join(' · ');
@@ -2408,24 +2416,41 @@ export function renderSheet(sheetEl, state, uiState) {
         instCard.appendChild(h('span', { class: 'card-title' }, `ติดตั้งแล้ว (${summary.items.length} รายการ)`));
         for (const it of summary.items) {
           const meta = getCommunalItemMeta(selZone, it.id);
-          const refund = Math.max(0, Math.round((Number(meta?.cost) || 0) * 0.5));
+          const curLv = Math.max(1, Math.min(3, Number(it.level) || 1));
+          let invested = Number(meta?.cost) || 0;
+          if (selZone !== 'F1') {
+            if (curLv >= 2) invested += Number(getCommunalUpgradeCost(selZone, it.id, 1)) || 0;
+            if (curLv >= 3) invested += Number(getCommunalUpgradeCost(selZone, it.id, 2)) || 0;
+          }
+          const refund = Math.max(0, Math.round(invested * 0.5));
+          const upgCost = selZone !== 'F1' ? getCommunalUpgradeCost(selZone, it.id, curLv) : null;
           const iRow = h('div', { class: 'rule-row' });
           const iInfo = h('div', { class: 'communal-item-info' });
           iInfo.append(
-            h('div', { class: 'card-title' }, `${meta?.name || it.id} (${it.slots} ช่อง)`),
+            h('div', { class: 'card-title' }, `${meta?.name || it.id} · Lv.${curLv} (${it.slots} ช่อง)`),
             h('p', { class: 'card-desc' }, `ช่องที่ ${it.startSlot + 1}${it.slots > 1 ? `-${it.startSlot + it.slots}` : ''}`),
-            h('p', { class: 'communal-stat-line' }, formatCommunalStats(meta))
+            h('p', { class: 'communal-stat-line' }, formatCommunalStats(meta, curLv))
           );
-          iRow.append(
-            iInfo,
-            h('button', {
+          const btnWrap = h('div', { style: 'display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:124px;' });
+          if (selZone !== 'F1' && upgCost !== null) {
+            btnWrap.appendChild(h('button', {
               type: 'button',
-              class: 'btn-ghost rule-toggle-btn communal-demolish-btn',
-              'data-act': 'demolishCommunal',
+              class: 'btn-primary rule-toggle-btn',
+              'data-act': 'upgradeCommunal',
               'data-zone': selZone,
               'data-start-slot': it.startSlot,
-            }, `รื้อ (+${refund.toLocaleString()})`)
-          );
+            }, `อัป Lv.${curLv + 1} (-${upgCost.toLocaleString()})`));
+          } else if (selZone !== 'F1') {
+            btnWrap.appendChild(h('span', { class: 'tag', style: 'text-align:center;' }, 'Lv.3 สูงสุด'));
+          }
+          btnWrap.appendChild(h('button', {
+            type: 'button',
+            class: 'btn-ghost rule-toggle-btn communal-demolish-btn',
+            'data-act': 'demolishCommunal',
+            'data-zone': selZone,
+            'data-start-slot': it.startSlot,
+          }, `รื้อ (+${refund.toLocaleString()})`));
+          iRow.append(iInfo, btnWrap);
           instCard.appendChild(iRow);
         }
         body.appendChild(instCard);
@@ -3613,6 +3638,15 @@ export function renderSheet(sheetEl, state, uiState) {
       }
     }
 
+    const helpCard = h('div', { class: 'card-item' });
+    helpCard.append(
+      h('span', { class: 'card-title' }, 'คู่มือและบทสอนเล่น'),
+      hIcon('button', { type: 'button', class: 'btn-sage', 'data-act': 'openGuide' }, 'book', 'คู่มือช่วยเล่น', 16),
+      h('p', { class: 'card-desc', style: 'margin:2px 0 8px;' }, 'อ่านโพยระบบ & ภาพคู่มือ 6 หน้า (ตัวเลขตรงตามสูตรเกม)'),
+      h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'restartTutorial' }, 'ดูบทสอน 6 ขั้นซ้ำ'),
+      h('p', { class: 'card-desc', style: 'margin:2px 0 0;' }, 'เริ่มไฮไลต์สอนกดบนหน้าจอใหม่ทีละขั้น')
+    );
+
     body.append(
       modeCard,
       soundCard,
@@ -3624,10 +3658,9 @@ export function renderSheet(sheetEl, state, uiState) {
     );
     if (installCard) body.appendChild(installCard);
     body.append(
+      helpCard,
       hIcon('button', { type: 'button', class: 'btn-primary', 'data-act': 'openNgPlus' }, 'trophy', 'เริ่มเกมใหม่ / โหมดท้าทาย', 16),
-      hIcon('button', { type: 'button', class: 'btn-sage', 'data-act': 'openGuide' }, 'book', 'คู่มือช่วยเล่น', 16),
-      h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openWhatsNew' }, 'มีอะไรใหม่'),
-      h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'restartTutorial' }, 'ดูบทสอน 6 ขั้นซ้ำ')
+      h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openWhatsNew' }, 'มีอะไรใหม่')
     );
     if (!uiState.showTitle) {
       body.appendChild(hIcon('button', { type: 'button', class: 'btn-ghost', 'data-act': 'returnToTitle' }, 'building', 'กลับหน้าไตเติ้ล', 16));

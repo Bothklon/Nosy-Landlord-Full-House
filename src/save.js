@@ -285,6 +285,14 @@ export function normalizeState(raw) {
         bonus: Math.max(0, Math.round(safeNum(a.bonus, 2000))),
       }))
       : [],
+    alleyPetWeek: Math.max(0, Math.floor(safeNum(raw.alleyPetWeek, 0))),
+    alleyPetCount: clamp(Math.floor(safeNum(raw.alleyPetCount, 0)), 0, 10),
+    recentBuildingEvents: Array.isArray(raw.recentBuildingEvents)
+      ? raw.recentBuildingEvents.filter((s) => typeof s === 'string' && s).slice(0, 8)
+      : [],
+    recentZoneDramas: Array.isArray(raw.recentZoneDramas)
+      ? raw.recentZoneDramas.filter((s) => typeof s === 'string' && s).slice(0, 8)
+      : [],
   };
 
   // Building width (migrate legacy 3-slot saves cleanly to minimum 5 slots)
@@ -330,16 +338,17 @@ export function normalizeState(raw) {
     });
   }
 
-  // Communal slot-based amenities (B1 & R; max 5 slots/zone; old saves default cleanly to empty arrays)
+  // Communal slot-based amenities (B1 & R; >= 5 slots/zone, scales with buildingWidth; old saves stay 100% compatible)
+  const communalSlotCap = Math.max(COMMUNAL_MAX_SLOTS, detectedWidth);
   const sanitizeCommunalList = (rawList) => {
     if (!Array.isArray(rawList)) return [];
     const cleaned = [];
     let used = 0;
     for (const item of rawList) {
       if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) continue;
-      const slots = clamp(Math.floor(safeNum(item.slots, 1)), 1, COMMUNAL_MAX_SLOTS);
-      if (used + slots > COMMUNAL_MAX_SLOTS) continue;
-      const startSlot = clamp(Math.floor(safeNum(item.startSlot, used)), 0, COMMUNAL_MAX_SLOTS - slots);
+      const slots = clamp(Math.floor(safeNum(item.slots, 1)), 1, communalSlotCap);
+      if (used + slots > communalSlotCap) continue;
+      const startSlot = clamp(Math.floor(safeNum(item.startSlot, used)), 0, communalSlotCap - slots);
       cleaned.push({
         id: item.id,
         startSlot,
