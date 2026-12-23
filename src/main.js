@@ -27,6 +27,8 @@ import {
   upgradeRoom,
   buyFurniture,
   buyRoomUpgrade,
+  getBulkInstallEligibleRooms,
+  bulkInstallRoomItem,
   buyFloorKeycard,
   buyFloorElevator,
   inspectRoom,
@@ -1469,8 +1471,81 @@ function handleAction(target) {
     return;
   }
   if (act === 'switchBuildingTab') {
-    uiState.modal = { kind: 'building', tab: target.dataset.tab || 'structure', zone: uiState.modal?.zone || 'B1' };
+    const nextTab = target.dataset.tab || 'structure';
+    uiState.modal = {
+      kind: 'building',
+      tab: nextTab,
+      zone: uiState.modal?.zone || 'B1',
+      bulkCategory: uiState.modal?.bulkCategory || 'furniture',
+      bulkItemId: uiState.modal?.bulkItemId || '',
+      bulkSelectedIds: nextTab === 'bulk' ? (uiState.modal?.bulkSelectedIds || []) : [],
+    };
     renderAll();
+    return;
+  }
+  if (act === 'openBulkInstall') {
+    uiState.modal = {
+      kind: 'building',
+      tab: 'bulk',
+      zone: uiState.modal?.zone || 'B1',
+      bulkCategory: target.dataset.category === 'upgrade' ? 'upgrade' : 'furniture',
+      bulkItemId: target.dataset.itemId || '',
+      bulkSelectedIds: [],
+    };
+    renderAll();
+    return;
+  }
+  if (act === 'selectBulkCategory') {
+    const nextCat = target.dataset.category === 'upgrade' ? 'upgrade' : 'furniture';
+    uiState.modal = {
+      ...uiState.modal,
+      kind: 'building',
+      tab: 'bulk',
+      bulkCategory: nextCat,
+      bulkItemId: '',
+      bulkSelectedIds: [],
+    };
+    renderAll();
+    return;
+  }
+  if (act === 'bulkToggleRoom') {
+    const rid = target.dataset.roomId || '';
+    if (!rid) return;
+    const prev = Array.isArray(uiState.modal?.bulkSelectedIds) ? uiState.modal.bulkSelectedIds : [];
+    const nextSel = prev.includes(rid) ? prev.filter((id) => id !== rid) : [...prev, rid];
+    uiState.modal = { ...uiState.modal, bulkSelectedIds: nextSel };
+    renderAll();
+    return;
+  }
+  if (act === 'bulkSelectAll') {
+    const cat = uiState.modal?.bulkCategory === 'upgrade' ? 'upgrade' : 'furniture';
+    const itemId = uiState.modal?.bulkItemId || '';
+    const info = getBulkInstallEligibleRooms(state, cat, itemId);
+    const allIds = info.ok ? info.eligibleRooms.map((r) => r.id) : [];
+    uiState.modal = { ...uiState.modal, bulkSelectedIds: allIds };
+    renderAll();
+    return;
+  }
+  if (act === 'bulkClearSelection') {
+    uiState.modal = { ...uiState.modal, bulkSelectedIds: [] };
+    renderAll();
+    return;
+  }
+  if (act === 'confirmBulkInstall') {
+    const cat = uiState.modal?.bulkCategory === 'upgrade' ? 'upgrade' : 'furniture';
+    const itemId = uiState.modal?.bulkItemId || '';
+    const selIds = Array.isArray(uiState.modal?.bulkSelectedIds) ? uiState.modal.bulkSelectedIds : [];
+    const res = bulkInstallRoomItem(state, cat, itemId, selIds);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') {
+        return showToast(`เงินหอไม่พอเหมาติด (ต้องการ ${Number(res.needed || 0).toLocaleString()} บาท)`);
+      }
+      return showToast('เลือกห้องที่ยังไม่ได้ติดก่อน');
+    }
+    audioSfx.play('build', { force: true });
+    uiState.modal = { ...uiState.modal, bulkSelectedIds: [] };
+    const extraMsg = res.revealedCount > 0 ? ` · กล้องจับโป๊ะได้ ${res.revealedCount} คน!` : '';
+    commit(res.state, `เหมาติด ${res.item.name} ให้ ${res.installedRoomIds.length} ห้องเรียบร้อย!${extraMsg}`);
     return;
   }
   if (act === 'selectCommunalZone') {
@@ -2551,6 +2626,16 @@ sheetEl.addEventListener('pointerup', (ev) => {
 });
 sheetEl.addEventListener('pointercancel', () => {
   guideSwipeStart = null;
+});
+sheetEl.addEventListener('change', (ev) => {
+  const sel = ev.target?.closest?.('select[data-act="selectBulkItem"]');
+  if (!sel || uiState.modal?.kind !== 'building' || uiState.modal?.tab !== 'bulk') return;
+  uiState.modal = {
+    ...uiState.modal,
+    bulkItemId: sel.value || '',
+    bulkSelectedIds: [],
+  };
+  renderAll();
 });
 window.addEventListener('keydown', (ev) => {
   if (uiState.modal?.kind !== 'guideImages') return;

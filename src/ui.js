@@ -54,6 +54,7 @@ import {
   getCommemorativeBadges,
   isSystemChatNotice,
   canReplyJuristicChat,
+  getBulkInstallEligibleRooms,
 } from './engine.js';
 import { getRoomWorldRect } from './art.js';
 import { createBustSvg } from './avatar.js';
@@ -682,6 +683,19 @@ function buildButtonWithNoWrap(attrs, parts) {
   return btn;
 }
 
+function resolveBulkItemId(bulkCat, modalItemId, data) {
+  const furnCatalog = (data?.catalog?.FURNITURE || []).filter((f) => FURN_SLOTS.includes(f.slot));
+  const upgCatalog = data?.catalog?.ROOM_UPGRADES || [];
+  const activeCatalog = bulkCat === 'upgrade' ? upgCatalog : furnCatalog;
+  if (modalItemId && activeCatalog.some((it) => it.id === modalItemId)) {
+    return modalItemId;
+  }
+  const defaultItem = bulkCat === 'furniture'
+    ? (activeCatalog.find((it) => it.slot === 'cooling') || activeCatalog[0])
+    : activeCatalog[0];
+  return defaultItem ? defaultItem.id : '';
+}
+
 export function getSheetViewKey(activeKind, state, uiState) {
   if (!activeKind) return '';
   const modal = uiState?.modal || null;
@@ -732,7 +746,14 @@ export function getSheetViewKey(activeKind, state, uiState) {
         ? 'communal'
         : (modal?.tab === 'staff'
           ? 'staff'
-          : (modal?.tab === 'themes' ? 'themes' : 'structure'));
+          : (modal?.tab === 'themes'
+            ? 'themes'
+            : (modal?.tab === 'bulk' ? 'bulk' : 'structure')));
+      if (activeBuildTab === 'bulk') {
+        const bulkCat = modal?.bulkCategory === 'upgrade' ? 'upgrade' : 'furniture';
+        const bulkItemId = resolveBulkItemId(bulkCat, modal?.bulkItemId || '', getGameData());
+        return `building:bulk:${bulkCat}:${bulkItemId}`;
+      }
       const selZone = activeBuildTab === 'communal'
         ? (['B1', 'F1', 'R'].includes(modal?.zone) ? modal.zone : 'B1')
         : '';
@@ -770,6 +791,50 @@ function cancelSheetScrollRestore(sheetEl) {
     cancelAnimationFrame(sheetEl._scrollRestoreRaf);
     sheetEl._scrollRestoreRaf = 0;
   }
+}
+
+/**
+ * Determine whether a Juristic Chat thread still requires player action/attention.
+ * Pending rent deferrals, active/pending quests, and unresolved threads with remaining reply actions return true.
+ */
+export function isChatThreadUnresolved(state, threadMsgs) {
+  const msgs = Array.isArray(threadMsgs) ? threadMsgs : [];
+  if (msgs.length === 0) return false;
+  for (const m of msgs) {
+    if (m.kind === 'rent_defer' && m.actionState === 'pending') return true;
+    if (m.kind === 'quest' && (m.actionState === 'pending' || m.actionState === 'accepted')) return true;
+  }
+  const primary = msgs[0];
+  if (!primary || isSystemChatNotice(primary)) return false;
+  if (primary.threadStatus === 'resolved') return false;
+  return getChatActionSpecs(state, primary).length > 0;
+}
+
+/**
+ * Partition grouped Juristic Chat threads into unresolved (top) and resolved (bottom),
+ * keeping newest-first order deterministically within each group without touching RNG.
+ */
+export function partitionChatThreads(state, threads) {
+  const pending = [];
+  const resolved = [];
+  const list = Array.isArray(threads) ? threads : [];
+  list.forEach((th, idx) => {
+    const msgs = Array.isArray(th?.msgs) ? th.msgs : [];
+    const maxWeek = msgs.reduce((acc, m) => Math.max(acc, Number(m?.week || 0)), 0);
+    const wrapped = { th, maxWeek, idx };
+    if (isChatThreadUnresolved(state, msgs)) {
+      pending.push(wrapped);
+    } else {
+      resolved.push(wrapped);
+    }
+  });
+  const cmp = (a, b) => (b.maxWeek - a.maxWeek) || (a.idx - b.idx);
+  pending.sort(cmp);
+  resolved.sort(cmp);
+  return {
+    pendingThreads: pending.map((x) => x.th),
+    resolvedThreads: resolved.map((x) => x.th),
+  };
 }
 
 export function renderSheet(sheetEl, state, uiState) {
@@ -1349,7 +1414,9 @@ export function renderSheet(sheetEl, state, uiState) {
           tense: { label: 'ตึงต่อ', cls: 'status-tense' },
         };
 
-        for (const th of threads) {
+        const { pendingThreads, resolvedThreads } = partitionChatThreads(state, threads);
+
+        const renderChatThreadCard = (th) => {
           const primary = th.msgs[0];
           const hasEsc = th.msgs.some((x) => x.escalated);
           const isSysNotice = isSystemChatNotice(primary);
@@ -1615,6 +1682,24 @@ export function renderSheet(sheetEl, state, uiState) {
           }
 
           body.appendChild(threadBox);
+        };
+
+        if (pendingThreads.length > 0) {
+          body.appendChild(
+            h('div', { class: 'chat-group-head is-pending', 'data-chat-group': 'pending' }, `รอจัดการ (${pendingThreads.length})`)
+          );
+          for (const th of pendingThreads) renderChatThreadCard(th);
+        } else if (resolvedThreads.length > 0) {
+          body.appendChild(
+            h('div', { class: 'chat-group-head is-clear', 'data-chat-group': 'pending' }, 'รอจัดการ (0) · ไม่มีเรื่องค้าง')
+          );
+        }
+
+        if (resolvedThreads.length > 0) {
+          body.appendChild(
+            h('div', { class: 'chat-group-head is-resolved', 'data-chat-group': 'resolved' }, `จัดการแล้ว (${resolvedThreads.length})`)
+          );
+          for (const th of resolvedThreads) renderChatThreadCard(th);
         }
       }
     } else {
@@ -2457,9 +2542,21 @@ export function renderSheet(sheetEl, state, uiState) {
             );
             upgCard.appendChild(row);
           }
+          upgCard.appendChild(h('button', {
+            type: 'button',
+            class: 'btn-ghost bulk-shortcut-btn',
+            'data-act': 'openBulkInstall',
+            'data-category': 'upgrade',
+          }, 'เหมาติดงานช่างหลายห้องพร้อมกัน'));
           body.appendChild(upgCard);
         }
       } else if (activeRoomTab === 'furniture') {
+        body.appendChild(h('button', {
+          type: 'button',
+          class: 'btn-sage bulk-shortcut-btn',
+          'data-act': 'openBulkInstall',
+          'data-category': 'furniture',
+        }, 'เหมาติดแอร์ / เฟอร์นิเจอร์หลายห้องพร้อมกัน'));
         // Furniture by FURN_SLOTS (bed, cooling, decor, security)
         for (const slot of FURN_SLOTS) {
           const installedId = room.furniture?.[slot];
@@ -2553,14 +2650,18 @@ export function renderSheet(sheetEl, state, uiState) {
       ? 'communal'
       : (modal.tab === 'staff'
         ? 'staff'
-        : (modal.tab === 'themes' ? 'themes' : 'structure'));
+        : (modal.tab === 'themes'
+          ? 'themes'
+          : (modal.tab === 'bulk' ? 'bulk' : 'structure')));
     titleEl.textContent = activeBuildTab === 'communal'
       ? 'ส่วนกลาง B1/F1/R'
       : (activeBuildTab === 'staff'
         ? 'พนักงานหอ & รีวิว'
         : (activeBuildTab === 'themes'
           ? 'ธีมตึก & ของแต่งหน้าตึก'
-          : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`));
+          : (activeBuildTab === 'bulk'
+            ? 'เหมาติดของหลายห้อง'
+            : `ตึก & กฎหอ (${state.floors.length}ช·${curW}ช่อง)`)));
 
     const bTabBar = h('div', { class: 'tab-bar building-tab-bar' });
     bTabBar.append(
@@ -2587,7 +2688,13 @@ export function renderSheet(sheetEl, state, uiState) {
         class: activeBuildTab === 'themes' ? 'btn-primary' : 'btn-ghost',
         'data-act': 'switchBuildingTab',
         'data-tab': 'themes',
-      }, 'ธีม & ของแต่ง')
+      }, 'ธีม & ของแต่ง'),
+      h('button', {
+        type: 'button',
+        class: activeBuildTab === 'bulk' ? 'btn-primary building-tab-full' : 'btn-sage building-tab-full',
+        'data-act': 'switchBuildingTab',
+        'data-tab': 'bulk',
+      }, 'เหมาติดแอร์ / เฟอร์นิเจอร์หลายห้อง')
     );
     body.appendChild(bTabBar);
 
@@ -2913,6 +3020,175 @@ export function renderSheet(sheetEl, state, uiState) {
           disabled: isActive || (!isOwned && state.cash < th.cost),
         }, isActive ? 'กำลังใช้งานธีมนี้' : (isOwned ? `สลับใช้ธีม ${th.name}` : `ซื้อและรีโนเวต (${th.cost.toLocaleString()} บาท)`)));
         body.appendChild(tCard);
+      }
+    } else if (activeBuildTab === 'bulk') {
+      const bulkCat = modal.bulkCategory === 'upgrade' ? 'upgrade' : 'furniture';
+      const furnCatalog = (data.catalog.FURNITURE || []).filter((f) => FURN_SLOTS.includes(f.slot));
+      const upgCatalog = data.catalog.ROOM_UPGRADES || [];
+      const furnById = new Map(furnCatalog.map((f) => [f.id, f]));
+
+      const selItemId = resolveBulkItemId(bulkCat, modal.bulkItemId || '', data);
+      modal.bulkItemId = selItemId;
+
+      const catBar = h('div', { class: 'bulk-cat-bar' });
+      catBar.append(
+        h('button', {
+          type: 'button',
+          class: bulkCat === 'furniture' ? 'btn-primary' : 'btn-ghost',
+          'data-act': 'selectBulkCategory',
+          'data-category': 'furniture',
+        }, 'เฟอร์นิเจอร์ในห้อง'),
+        h('button', {
+          type: 'button',
+          class: bulkCat === 'upgrade' ? 'btn-primary' : 'btn-ghost',
+          'data-act': 'selectBulkCategory',
+          'data-category': 'upgrade',
+        }, 'งานช่างโครงสร้าง')
+      );
+      body.appendChild(catBar);
+
+      const pickerCard = h('div', { class: 'card-item' });
+      pickerCard.appendChild(h('label', { class: 'card-title', for: 'bulk-item-select' }, 'เลือกรายการที่จะเหมาติด'));
+      const selEl = h('select', {
+        id: 'bulk-item-select',
+        class: 'bulk-item-select',
+        'data-act': 'selectBulkItem',
+      });
+      if (bulkCat === 'furniture') {
+        for (const slot of FURN_SLOTS) {
+          const slotItems = furnCatalog.filter((f) => f.slot === slot);
+          if (slotItems.length === 0) continue;
+          const grp = h('optgroup', { label: SLOT_LABELS[slot] || slot });
+          for (const it of slotItems) {
+            const info = getBulkInstallEligibleRooms(state, 'furniture', it.id);
+            const miss = info.eligibleRooms.length;
+            const statusText = info.totalRooms === 0
+              ? 'ยังไม่มีห้อง'
+              : (miss === 0 ? 'ครบทุกห้อง' : `ขาด ${miss} ห้อง`);
+            const opt = h('option', { value: it.id }, `${it.name} · ${it.cost.toLocaleString()} บ. (${statusText})`);
+            if (it.id === selItemId) opt.selected = true;
+            grp.appendChild(opt);
+          }
+          selEl.appendChild(grp);
+        }
+      } else {
+        for (const it of upgCatalog) {
+          const info = getBulkInstallEligibleRooms(state, 'upgrade', it.id);
+          const miss = info.eligibleRooms.length;
+          const statusText = info.totalRooms === 0
+            ? 'ยังไม่มีห้อง'
+            : (miss === 0 ? 'ครบทุกห้อง' : `ขาด ${miss} ห้อง`);
+          const opt = h('option', { value: it.id }, `${it.name} · ${it.cost.toLocaleString()} บ. (${statusText})`);
+          if (it.id === selItemId) opt.selected = true;
+          selEl.appendChild(opt);
+        }
+      }
+      pickerCard.appendChild(selEl);
+
+      const bulkInfo = selItemId ? getBulkInstallEligibleRooms(state, bulkCat, selItemId) : null;
+      if (bulkInfo && bulkInfo.ok && bulkInfo.item) {
+        const it = bulkInfo.item;
+        const metaRow = h('div', { class: 'card-top' });
+        metaRow.append(
+          h('span', { class: 'card-cost' }, `${it.cost.toLocaleString()} บาท / ห้อง`),
+          h('span', { class: 'tag' }, `ติดแล้ว ${bulkInfo.installedCount}/${bulkInfo.totalRooms} ห้อง`)
+        );
+        pickerCard.append(metaRow, h('p', { class: 'card-desc' }, it.desc));
+      }
+      body.appendChild(pickerCard);
+
+      if (!bulkInfo || !bulkInfo.ok) {
+        const empty = h('div', { class: 'card-item' });
+        empty.appendChild(h('p', { class: 'card-desc' }, 'ไม่พบรายการที่เลือก'));
+        body.appendChild(empty);
+      } else if (bulkInfo.totalRooms === 0) {
+        const empty = h('div', { class: 'card-item' });
+        empty.appendChild(h('p', { class: 'card-desc' }, 'ยังไม่มีห้องพักในหอ สร้างห้องบนชั้น 2 ขึ้นไปก่อนแล้วค่อยกลับมาเหมาติดได้เลย'));
+        body.appendChild(empty);
+      } else if (bulkInfo.eligibleRooms.length === 0) {
+        const doneCard = h('div', { class: 'card-item' });
+        doneCard.appendChild(hIcon('p', { class: 'card-desc note-line' }, 'check', `ทุกห้องในหอ (${bulkInfo.totalRooms} ห้อง) ติดตั้ง "${bulkInfo.item.name}" ครบหมดแล้ว!`, 15));
+        body.appendChild(doneCard);
+      } else {
+        const eligibleSet = new Set(bulkInfo.eligibleRooms.map((r) => r.id));
+        const selectedIds = (Array.isArray(modal.bulkSelectedIds) ? modal.bulkSelectedIds : []).filter((id) => eligibleSet.has(id));
+        const selectedSet = new Set(selectedIds);
+        const totalCost = bulkInfo.item.cost * selectedIds.length;
+        const canAfford = state.cash >= totalCost;
+
+        const ctrlCard = h('div', { class: 'card-item' });
+        const ctrlHead = h('div', { class: 'card-top' });
+        ctrlHead.append(
+          h('span', { class: 'card-title' }, `ห้องที่ยังไม่ได้ติด (${bulkInfo.eligibleRooms.length} ห้อง)`),
+          h('span', { class: 'tag' }, `เลือก ${selectedIds.length} ห้อง`)
+        );
+        const ctrlBar = h('div', { class: 'bulk-ctrl-bar' });
+        ctrlBar.append(
+          h('button', {
+            type: 'button',
+            class: 'btn-sage',
+            'data-act': 'bulkSelectAll',
+            disabled: selectedIds.length === bulkInfo.eligibleRooms.length,
+          }, `เลือกทุกห้องที่ยังขาด (${bulkInfo.eligibleRooms.length})`),
+          h('button', {
+            type: 'button',
+            class: 'btn-ghost',
+            'data-act': 'bulkClearSelection',
+            disabled: selectedIds.length === 0,
+          }, 'ล้างที่เลือก')
+        );
+        ctrlCard.append(ctrlHead, ctrlBar);
+
+        const roomList = h('div', { class: 'bulk-room-list' });
+        for (const r of bulkInfo.eligibleRooms) {
+          const isSel = selectedSet.has(r.id);
+          const rowBtn = h('button', {
+            type: 'button',
+            class: isSel ? 'bulk-room-row is-selected' : 'bulk-room-row',
+            'data-act': 'bulkToggleRoom',
+            'data-room-id': r.id,
+            'aria-pressed': String(isSel),
+          });
+          const checkBox = h('span', { class: isSel ? 'bulk-check is-selected' : 'bulk-check', 'aria-hidden': 'true' });
+          if (isSel) checkBox.appendChild(createUiIcon('check', 14));
+          const roomInfo = h('span', { class: 'bulk-room-info' });
+          const mainLabel = h('span', { class: 'bulk-room-name' }, `ชั้น ${r.floor} · ช่อง ${r.slot + 1} (Lv.${r.level})`);
+          const subParts = [r.occupied ? 'มีผู้เช่า' : 'ห้องว่าง'];
+          if (r.replacesId) {
+            const oldItem = furnById.get(r.replacesId);
+            subParts.push(`แทน: ${oldItem ? oldItem.name : r.replacesId}`);
+          }
+          roomInfo.append(mainLabel, h('span', { class: 'bulk-room-sub' }, subParts.join(' · ')));
+          rowBtn.append(checkBox, roomInfo, h('span', { class: 'bulk-room-price' }, `${bulkInfo.item.cost.toLocaleString()}`));
+          roomList.appendChild(rowBtn);
+        }
+        ctrlCard.appendChild(roomList);
+        body.appendChild(ctrlCard);
+
+        const sumCard = h('div', { class: 'card-item bulk-summary-card' });
+        const sumTop = h('div', { class: 'card-top' });
+        sumTop.append(
+          h('span', { class: 'card-title' }, `สรุปเหมาติด: ${selectedIds.length} ห้อง`),
+          h('span', { class: 'card-cost' }, `รวม ${totalCost.toLocaleString()} บาท`)
+        );
+        const cashHint = selectedIds.length > 0 && !canAfford
+          ? `เงินหอที่มี ${state.cash.toLocaleString()} บาท (ขาดอีก ${(totalCost - state.cash).toLocaleString()} บาท)`
+          : `เงินหอที่มี ${state.cash.toLocaleString()} บาท`;
+        sumCard.append(
+          sumTop,
+          h('p', { class: selectedIds.length > 0 && !canAfford ? 'card-desc cost-hint' : 'card-desc' }, cashHint),
+          h('button', {
+            type: 'button',
+            class: 'btn-primary bulk-confirm-btn',
+            'data-act': 'confirmBulkInstall',
+            disabled: selectedIds.length === 0 || !canAfford,
+          }, selectedIds.length === 0
+            ? 'เลือกห้องที่ต้องการติดตั้งก่อน'
+            : (!canAfford
+              ? `เงินหอไม่พอ (ต้องการ ${totalCost.toLocaleString()} บาท)`
+              : `ยืนยันเหมาติด ${selectedIds.length} ห้อง (${totalCost.toLocaleString()} บาท)`))
+        );
+        body.appendChild(sumCard);
       }
     } else {
     // Dorm Identity + Soi 9 Market Trend + Current Season Banner

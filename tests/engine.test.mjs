@@ -107,6 +107,8 @@ import {
   upgradeRoom,
   buyFurniture,
   buyRoomUpgrade,
+  getBulkInstallEligibleRooms,
+  bulkInstallRoomItem,
   buyFloorKeycard,
   buyFloorElevator,
   evaluateBuildingChemistry,
@@ -264,7 +266,7 @@ import {
 import { createActorMotion } from '../src/core/actor-motion.js';
 import { createRedrawController, computeStructureKey } from '../src/redraw.js';
 import { applyAnimPrefsToDom, syncActorAnimVisuals } from '../src/anim.js';
-import { getSheetViewKey } from '../src/ui.js';
+import { getSheetViewKey, isChatThreadUnresolved, partitionChatThreads } from '../src/ui.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const data = await loadDataInNode();
@@ -276,7 +278,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.21');
+  assert.equal(GAME_VERSION, '0.3.22');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4596,7 +4598,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.21');
+  assert.equal(GAME_VERSION, '0.3.22');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5171,7 +5173,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.21';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.22';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5832,9 +5834,9 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
   assert.equal(/sb_secret_[A-Za-z0-9_-]{8,}/.test(cloudConfigSrc), false, 'cloud-config must not contain sb_secret key');
   assert.ok(CLOUD_CONFIG.publishableKey.startsWith('sb_publishable_'), 'cloud-config must use sb_publishable key');
 
-  // sw.js checks: v0.3.21 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
+  // sw.js checks: v0.3.22 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.21'"), 'sw.js must use nlfh-v0.3.21');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.22'"), 'sw.js must use nlfh-v0.3.22');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6446,7 +6448,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.21';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.22';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -6497,4 +6499,119 @@ test('v0.3.21: getSheetViewKey distinguishes rooms/tabs/zones while keeping same
   assert.ok(uiSrc.includes('bodyEl.scrollTop = targetTop'), 'renderSheet must restore clamped scrollTop');
   assert.ok(uiSrc.includes('requestAnimationFrame'), 'renderSheet must include iOS Safari rAF scroll restore guard');
   assert.equal(uiSrc.includes('.innerHTML'), false, 'src/ui.js must never use .innerHTML');
+});
+
+test('v0.3.22 [1/2]: Juristic Chat partitions unresolved threads to top and resolved/system notices to bottom without RNG mutation', () => {
+  const s = createInitialState(32201);
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+
+  const thResolvedNew = {
+    key: 'th_res_new',
+    msgs: [{ id: 'c_res_1', week: 12, kind: 'complaint', text: 'เสียงดัง', threadStatus: 'resolved', replyTurns: 1 }],
+  };
+  const thPendingOld = {
+    key: 'th_pend_old',
+    msgs: [{ id: 'c_pend_1', week: 8, kind: 'complaint', text: 'น้ำรั่ว', threadStatus: 'pending', replyTurns: 0 }],
+  };
+  const thRentPending = {
+    key: 'th_rent_pend',
+    msgs: [{ id: 'c_rent_1', week: 10, kind: 'rent_defer', text: 'ขอผัดค่าเช่า', actionState: 'pending' }],
+  };
+  const thRentDone = {
+    key: 'th_rent_done',
+    msgs: [{ id: 'c_rent_2', week: 11, kind: 'rent_defer', text: 'ขอผัดค่าเช่าเก่า', actionState: 'deferred', threadStatus: 'resolved' }],
+  };
+  const thQuestActive = {
+    key: 'th_quest_act',
+    msgs: [{ id: 'c_q_1', week: 9, kind: 'quest', text: 'ขอติดแอร์', actionState: 'accepted' }],
+  };
+  const thQuestDone = {
+    key: 'th_quest_done',
+    msgs: [{ id: 'c_q_2', week: 13, kind: 'quest', text: 'เควสต์จบแล้ว', actionState: 'completed' }],
+  };
+  const thSystem = {
+    key: 'th_sys',
+    msgs: [{ id: 'c_sys_1', week: 14, kind: 'notice', text: 'แจ้งเตือนระบบ', systemNotice: true }],
+  };
+
+  assert.equal(isChatThreadUnresolved(s, thPendingOld.msgs), true);
+  assert.equal(isChatThreadUnresolved(s, thRentPending.msgs), true);
+  assert.equal(isChatThreadUnresolved(s, thQuestActive.msgs), true);
+  assert.equal(isChatThreadUnresolved(s, thResolvedNew.msgs), false);
+  assert.equal(isChatThreadUnresolved(s, thRentDone.msgs), false);
+  assert.equal(isChatThreadUnresolved(s, thQuestDone.msgs), false);
+  assert.equal(isChatThreadUnresolved(s, thSystem.msgs), false);
+
+  const { pendingThreads, resolvedThreads } = partitionChatThreads(s, [
+    thSystem, thQuestDone, thResolvedNew, thRentDone, thPendingOld, thRentPending, thQuestActive,
+  ]);
+  assert.deepEqual(pendingThreads.map((t) => t.key), ['th_rent_pend', 'th_quest_act', 'th_pend_old']);
+  assert.deepEqual(resolvedThreads.map((t) => t.key), ['th_sys', 'th_quest_done', 'th_res_new', 'th_rent_done']);
+  assert.equal(s.rngState, rngBefore);
+  assert.equal(s.hrRngState, hrBefore);
+});
+
+test('v0.3.22 [2/2]: bulkInstallRoomItem installs furniture & upgrades atomically across rooms, blocks duplicates/low cash, and keeps 0 RNG drift', () => {
+  let s = createInitialState(32202);
+  s.cash = 50000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  const r2 = buildRoom(s, 2, 1, 1); s = r2.state;
+  const r3 = buildRoom(s, 2, 2, 1); s = r3.state;
+
+  // Pre-install cool_ac in r1 via single buyFurniture
+  s = buyFurniture(s, r1.roomId, 'cool_ac').state;
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+
+  const eligAc = getBulkInstallEligibleRooms(s, 'furniture', 'cool_ac');
+  assert.equal(eligAc.ok, true);
+  assert.equal(eligAc.installedCount, 1);
+  assert.equal(eligAc.totalRooms, 3);
+  assert.deepEqual(eligAc.eligibleRooms.map((r) => r.id), [r2.roomId, r3.roomId]);
+
+  // Passing duplicate IDs + already-installed r1 should only install & charge for r2 & r3
+  const cashBefore = s.cash;
+  const bulkAc = bulkInstallRoomItem(s, 'furniture', 'cool_ac', [r1.roomId, r2.roomId, r2.roomId, r3.roomId]);
+  assert.equal(bulkAc.ok, true);
+  assert.deepEqual(bulkAc.installedRoomIds, [r2.roomId, r3.roomId]);
+  assert.equal(bulkAc.totalCost, eligAc.item.cost * 2);
+  assert.equal(bulkAc.state.cash, cashBefore - eligAc.item.cost * 2);
+  assert.equal(bulkAc.state.rooms[r2.roomId].furniture.cooling, 'cool_ac');
+  assert.equal(bulkAc.state.rooms[r3.roomId].furniture.cooling, 'cool_ac');
+  assert.equal(bulkAc.state.rngState, rngBefore);
+  assert.equal(bulkAc.state.hrRngState, hrBefore);
+  s = bulkAc.state;
+
+  // All rooms now have cool_ac -> NO_ELIGIBLE_ROOMS
+  const again = bulkInstallRoomItem(s, 'furniture', 'cool_ac', [r1.roomId, r2.roomId, r3.roomId]);
+  assert.equal(again.ok, false);
+  assert.equal(again.error, 'NO_ELIGIBLE_ROOMS');
+
+  // Insufficient cash check is atomic (zero partial install)
+  const lowCashState = { ...s, cash: 500 };
+  const failUpg = bulkInstallRoomItem(lowCashState, 'upgrade', 'thick_wall', [r1.roomId, r2.roomId]);
+  assert.equal(failUpg.ok, false);
+  assert.equal(failUpg.error, 'INSUFFICIENT_CASH');
+  assert.equal(Boolean(failUpg.state.rooms[r1.roomId].upgrades?.thick_wall), false);
+
+  // Structural upgrade bulk install works cleanly
+  const cashBeforeUpg = s.cash;
+  const okUpg = bulkInstallRoomItem(s, 'upgrade', 'thick_wall', [r1.roomId, r2.roomId, r3.roomId]);
+  assert.equal(okUpg.ok, true);
+  assert.equal(okUpg.installedRoomIds.length, 3);
+  assert.equal(okUpg.state.cash, cashBeforeUpg - okUpg.item.cost * 3);
+  assert.equal(okUpg.state.rooms[r1.roomId].upgrades.thick_wall, true);
+  assert.equal(okUpg.state.rooms[r2.roomId].upgrades.thick_wall, true);
+  assert.equal(okUpg.state.rooms[r3.roomId].upgrades.thick_wall, true);
+  assert.equal(okUpg.state.rngState, rngBefore);
+  assert.equal(okUpg.state.hrRngState, hrBefore);
+
+  // ViewKey preserves scrollTop on same bulk item & resets on category/item switch
+  const kBulkA = getSheetViewKey('building', okUpg.state, { modal: { kind: 'building', tab: 'bulk', bulkCategory: 'furniture', bulkItemId: 'cool_ac' } });
+  const kBulkB = getSheetViewKey('building', okUpg.state, { modal: { kind: 'building', tab: 'bulk', bulkCategory: 'furniture', bulkItemId: 'cool_ac', bulkSelectedIds: [r1.roomId] } });
+  const kBulkUpg = getSheetViewKey('building', okUpg.state, { modal: { kind: 'building', tab: 'bulk', bulkCategory: 'upgrade', bulkItemId: 'thick_wall' } });
+  assert.equal(kBulkA, kBulkB);
+  assert.notEqual(kBulkA, kBulkUpg);
 });

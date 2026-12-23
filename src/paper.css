@@ -2026,6 +2026,37 @@ dialog#sheet[open] #toast.show {
 }
 
 /* Group-Chat Juristic Feed */
+.chat-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 800;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1.5px solid var(--line);
+  margin-top: 2px;
+}
+
+.chat-group-head.is-pending {
+  background: #FFF2F0;
+  border-color: var(--brick);
+  color: #8F2B34;
+}
+
+.chat-group-head.is-clear {
+  background: #F4FBF9;
+  border-color: var(--sage);
+  color: #1F5B65;
+}
+
+.chat-group-head.is-resolved {
+  background: #F5F1E6;
+  border-color: var(--line);
+  color: var(--muted);
+  margin-top: 8px;
+}
+
 .chat-thread {
   background: var(--card);
   border: 1.5px solid var(--line);
@@ -2279,6 +2310,124 @@ dialog#sheet[open] #toast.show {
   font-size: 14px;
   padding: 6px 6px;
   line-height: 1.2;
+}
+
+.building-tab-bar .building-tab-full {
+  grid-column: 1 / -1;
+}
+
+/* v0.3.22: Bulk Room Install */
+.bulk-cat-bar,
+.bulk-ctrl-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bulk-cat-bar button,
+.bulk-ctrl-bar button,
+.bulk-shortcut-btn {
+  min-height: 44px;
+  font-size: 14px;
+  width: 100%;
+}
+
+.bulk-item-select {
+  width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+  font-family: inherit;
+  font-weight: 700;
+  color: var(--ink);
+  background: #FFFDF7;
+  border: 1.5px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.bulk-room-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.bulk-room-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--line);
+  background: #FFFDF7;
+  color: var(--ink);
+  text-align: left;
+  font-size: 14px;
+}
+
+.bulk-room-row.is-selected {
+  border-color: var(--sage);
+  background: #EFF9F7;
+}
+
+.bulk-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 2px solid var(--line);
+  background: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 900;
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.bulk-check.is-selected {
+  border-color: var(--sage);
+  background: var(--sage);
+}
+
+.bulk-room-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.bulk-room-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.bulk-room-sub {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.bulk-room-price {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--sage);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bulk-summary-card {
+  border-color: var(--sage);
+  background: #F6FBF9;
+}
+
+.bulk-confirm-btn {
+  width: 100%;
+  min-height: 48px;
+  font-size: 15px;
 }
 
 /* v0.3.0: Legend Book (54 Items), Relic Loadout & Building Themes */

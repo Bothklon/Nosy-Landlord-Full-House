@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.21';
+export const GAME_VERSION = '0.3.22';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -1985,6 +1985,140 @@ export function buyRoomUpgrade(state, roomId, upgradeId) {
   room.upgrades[upgradeId] = true;
   pushLog(next, `ติดงานช่าง "${item.name}" ให้ห้องชั้น ${room.floor} ช่อง ${room.slot + 1}`, 'build');
   return { ok: true, state: next, item };
+}
+
+/**
+ * List rooms eligible for bulk installation of a room furniture item or permanent structural upgrade.
+ * Uses the same Single Source of Truth (FURN_SLOTS, ROOM_UPGRADE_KEYS, catalog) as single-room purchases.
+ */
+export function getBulkInstallEligibleRooms(state, category, itemId) {
+  const cat = category === 'upgrade' ? 'upgrade' : 'furniture';
+  let item = null;
+  if (cat === 'furniture') {
+    item = (activeData.catalog.FURNITURE || []).find((f) => f.id === itemId);
+    if (!item || !FURN_SLOTS.includes(item.slot)) {
+      return { ok: false, error: 'UNKNOWN_FURNITURE', category: cat, item: null, eligibleRooms: [], installedCount: 0, totalRooms: 0 };
+    }
+  } else {
+    if (!ROOM_UPGRADE_KEYS.includes(itemId)) {
+      return { ok: false, error: 'UNKNOWN_UPGRADE', category: cat, item: null, eligibleRooms: [], installedCount: 0, totalRooms: 0 };
+    }
+    const catalogList = activeData.catalog.ROOM_UPGRADES || DEFAULT_DATA.catalog.ROOM_UPGRADES;
+    item = catalogList.find((u) => u.id === itemId);
+    if (!item) {
+      return { ok: false, error: 'UNKNOWN_UPGRADE', category: cat, item: null, eligibleRooms: [], installedCount: 0, totalRooms: 0 };
+    }
+  }
+
+  const allRooms = Object.values(state?.rooms || {}).sort((a, b) => (a.floor - b.floor) || (a.slot - b.slot));
+  const eligibleRooms = [];
+  let installedCount = 0;
+  for (const room of allRooms) {
+    const alreadyHas = cat === 'furniture'
+      ? room.furniture?.[item.slot] === item.id
+      : Boolean(room.upgrades?.[item.id]);
+    if (alreadyHas) {
+      installedCount += 1;
+    } else {
+      eligibleRooms.push({
+        id: room.id,
+        floor: room.floor,
+        slot: room.slot,
+        level: room.level || 1,
+        occupied: Boolean(room.householdId),
+        replacesId: cat === 'furniture' ? (room.furniture?.[item.slot] || null) : null,
+      });
+    }
+  }
+  return {
+    ok: true,
+    category: cat,
+    item,
+    eligibleRooms,
+    installedCount,
+    totalRooms: allRooms.length,
+  };
+}
+
+/**
+ * Atomically install a furniture item or structural upgrade across multiple selected rooms at once.
+ * Prevents duplicate installs, validates total cash upfront, keeps exact single-room effects, and never mutates RNG.
+ */
+export function bulkInstallRoomItem(state, category, itemId, roomIds) {
+  const info = getBulkInstallEligibleRooms(state, category, itemId);
+  if (!info.ok) return { ok: false, error: info.error, state };
+  const { category: cat, item } = info;
+
+  const eligibleSet = new Set(info.eligibleRooms.map((r) => r.id));
+  const targetIds = [];
+  const seen = new Set();
+  for (const rid of (Array.isArray(roomIds) ? roomIds : [])) {
+    if (typeof rid !== 'string' || seen.has(rid)) continue;
+    if (!eligibleSet.has(rid)) continue;
+    seen.add(rid);
+    targetIds.push(rid);
+  }
+  if (targetIds.length === 0) {
+    return { ok: false, error: 'NO_ELIGIBLE_ROOMS', state };
+  }
+
+  const totalCost = item.cost * targetIds.length;
+  if (safeNum(state?.cash, 0) < totalCost) {
+    return { ok: false, error: 'INSUFFICIENT_CASH', needed: totalCost, count: targetIds.length, state };
+  }
+
+  const next = cloneState(state);
+  const pay = spendCash(next, totalCost);
+  if (!pay.ok) return { ok: false, error: pay.error, needed: totalCost, count: targetIds.length, state };
+
+  let revealedCount = 0;
+  let hauntedClearedCount = 0;
+  for (const rid of targetIds) {
+    const room = next.rooms[rid];
+    if (!room) continue;
+    if (cat === 'furniture') {
+      if (!room.furniture || typeof room.furniture !== 'object') room.furniture = {};
+      room.furniture[item.slot] = item.id;
+      if (item.id === 'decor_amulet' && room.legacy === 'haunted') {
+        room.legacy = null;
+        hauntedClearedCount += 1;
+      }
+      if (item.id === 'sec_cctv') {
+        const revealed = revealRoomSecretsAndTraits(next, room, false);
+        if (revealed.length > 0) {
+          revealedCount += revealed.length;
+          const msg = `กล้อง CCTV จับภาพผิดปกติในห้องชั้น ${room.floor} ได้แล้ว!`;
+          pushLog(next, msg, 'event');
+          pushChatNotice(next, 'reveal', msg);
+        }
+      }
+    } else {
+      if (!room.upgrades || typeof room.upgrades !== 'object') room.upgrades = makeEmptyUpgrades();
+      room.upgrades[item.id] = true;
+    }
+  }
+
+  if (hauntedClearedCount > 0) {
+    pushLog(next, `ติดยันต์ล้างประวัติเสียให้ ${hauntedClearedCount} ห้องเรียบร้อย!`, 'event');
+  }
+  pushLog(
+    next,
+    `เหมาติด ${item.name} ให้ ${targetIds.length} ห้อง (-${totalCost.toLocaleString()} บาท)`,
+    'build'
+  );
+  if (cat === 'furniture' && Array.isArray(next.activeQuests) && next.activeQuests.length > 0) {
+    checkAndCompleteQuests(next);
+  }
+  return {
+    ok: true,
+    state: next,
+    category: cat,
+    item,
+    installedRoomIds: targetIds,
+    totalCost,
+    revealedCount,
+    hauntedClearedCount,
+  };
 }
 
 /**
