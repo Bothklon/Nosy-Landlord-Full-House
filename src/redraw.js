@@ -80,6 +80,14 @@ export function computeStructureKey(state, tutorialTarget) {
   return `${state.buildingWidth || 5}#${floorSig}#${roomSig}#${communalSig}#${themeSig}#${activeIds}#${tutorialTarget || ''}`;
 }
 
+/**
+ * Low-memory Android phones and in-app browsers (Facebook/LINE) stall on full-size baked plates.
+ */
+export function isLiteDevice(nav = (typeof navigator !== 'undefined' ? navigator : null), inApp = false) {
+  if (!nav || !/Android/i.test(String(nav.userAgent || ''))) return false;
+  return Boolean(inApp) || (Number(nav.deviceMemory) || 4) <= 4;
+}
+
 export function createRedrawController(worldEl, { actorMotion = null, layerBaker = null, banterCtrl = null, vehicleCtrl = null } = {}) {
   let lastStructureKey = '';
   let lastTimeOfDay = '';

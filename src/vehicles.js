@@ -633,8 +633,11 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
 
   const activeTrips = new Map(); // personId -> trip state
   const prevWorkingMap = new Map(); // personId -> boolean
+  const tripNodes = new Map(); // personId -> live SVG node reused between frames
   let lastLayout = null;
   let lastTimeOfDay = 'morning';
+  let lastRoadY = null;
+  let lastRightX = null;
 
   function getGeom(state) {
     return typeof geomProvider === 'function' ? geomProvider(state) : geomProvider;
@@ -709,32 +712,72 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
       ? ensureChildGroup(layerLiveFx, 'street-vehicles-layer', { pointerEvents: 'none' })
       : null;
 
-    clearChildren(b1Transit);
-    clearChildren(streetLayer);
+    // Drop vehicles whose trip ended, was replaced, or whose layer was rebuilt
+    for (const [pid, rec] of tripNodes) {
+      if (activeTrips.get(pid) !== rec.trip || (rec.parent !== b1Transit && rec.parent !== streetLayer)) {
+        removeTripNode(pid, rec);
+      }
+    }
 
     for (const trip of activeTrips.values()) {
-      const node = buildVehicleSvg(trip.vehicleType, trip.personId, {
-        facing: trip.facing,
-        className: 'live-vehicle driving-vehicle',
-      });
-      node.setAttribute('data-trip-dir', trip.direction);
-      node.setAttribute('data-trip-layer', trip.layer);
-      node.setAttribute('transform', `translate(${trip.x.toFixed(1)} ${trip.y.toFixed(1)})`);
-      let renderTarget = node;
-      if (trip.clipped) {
-        const clipWrap = el('g', {
-          class: 'vehicle-ramp-clip-wrap',
-          'clip-path': 'url(#b1-ramp-clip)',
-          'pointer-events': 'none',
+      const parent = trip.layer === 'b1' && b1Transit ? b1Transit : streetLayer;
+      if (!parent) continue;
+      let rec = tripNodes.get(trip.personId);
+      // Rebuild only when the ramp clip wrapper or the parent layer changes (1-2 times per trip)
+      if (rec && (rec.clipped !== trip.clipped || rec.parent !== parent)) {
+        removeTripNode(trip.personId, rec);
+        rec = null;
+      }
+      if (!rec) {
+        const node = buildVehicleSvg(trip.vehicleType, trip.personId, {
+          facing: trip.facing,
+          className: 'live-vehicle driving-vehicle',
         });
-        clipWrap.appendChild(node);
-        renderTarget = clipWrap;
+        node.setAttribute('data-trip-dir', trip.direction);
+        node.setAttribute('data-trip-layer', trip.layer);
+        let root = node;
+        if (trip.clipped) {
+          root = el('g', {
+            class: 'vehicle-ramp-clip-wrap',
+            'clip-path': 'url(#b1-ramp-clip)',
+            'pointer-events': 'none',
+          });
+          root.appendChild(node);
+        }
+        parent.appendChild(root);
+        rec = { trip, node, root, parent, clipped: trip.clipped, facing: trip.facing, transform: '' };
+        tripNodes.set(trip.personId, rec);
       }
-      if (trip.layer === 'b1' && b1Transit) {
-        b1Transit.appendChild(renderTarget);
-      } else if (streetLayer) {
-        streetLayer.appendChild(renderTarget);
+      if (rec.facing !== trip.facing) {
+        rec.facing = trip.facing;
+        rec.node.firstChild.setAttribute('transform', trip.facing < 0 ? 'scale(-1 1)' : 'scale(1 1)');
       }
+      const transform = `translate(${trip.x.toFixed(1)} ${trip.y.toFixed(1)})`;
+      if (rec.transform !== transform) {
+        rec.transform = transform;
+        rec.node.setAttribute('transform', transform);
+      }
+    }
+  }
+
+  function removeTripNode(pid, rec) {
+    if (rec.root.parentNode) rec.root.parentNode.removeChild(rec.root);
+    tripNodes.delete(pid);
+  }
+
+  /** Keep cars on the road when the building grows taller (road moves down) or wider (right edge moves out). */
+  function followBuildingResize(layout) {
+    const roadY = layout.driveLaneY;
+    const rightX = layout.bX + (layout.bounds?.buildingW || 804) + 120;
+    const dy = lastRoadY === null ? 0 : roadY - lastRoadY;
+    const oldRightX = lastRightX;
+    lastRoadY = roadY;
+    lastRightX = rightX;
+    if (dy === 0 && (oldRightX === null || oldRightX === rightX)) return;
+    for (const trip of activeTrips.values()) {
+      trip.y += dy;
+      if (Number.isFinite(trip.alightY)) trip.alightY += dy;
+      trip.waypoints = trip.waypoints.map((p) => ({ ...p, x: p.x === oldRightX ? rightX : p.x, y: p.y + dy }));
     }
   }
 
@@ -745,6 +788,7 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     // Compute full layout (including working owners) to track commute flips & spawn coordinates
     const fullLayout = computeVehicleLayout(state, geom, { timeOfDay, includeWorking: true });
     fullLayout.bounds = geom.bounds;
+    followBuildingResize(fullLayout);
 
     // Detect commute transitions (isWorking flip) for residents with vehicles
     const byPid = new Map();
@@ -939,6 +983,8 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     activeTrips.clear();
     prevWorkingMap.clear();
     lastLayout = null;
+    lastRoadY = null;
+    lastRightX = null;
     renderActiveTrips();
   }
 

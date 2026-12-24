@@ -143,8 +143,8 @@ import { loadAnimPrefs, saveAnimPrefs, applyAnimPrefsToDom, syncActorAnimVisuals
 import { createActorMotion } from './core/actor-motion.js';
 import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
-import { createRedrawController } from './redraw.js';
-import { initNotices, shouldNotifyVersionChange, showUpdateBar, hideUpdateBar } from './notices.js';
+import { createRedrawController, isLiteDevice } from './redraw.js';
+import { initNotices, detectInAppBrowser, shouldNotifyVersionChange, showUpdateBar, hideUpdateBar } from './notices.js';
 import {
   renderHud,
   updateTimeBarOnly,
@@ -263,10 +263,16 @@ const initialAudioPrefs = loadAudioPrefs();
 const initialAnimPrefs = loadAnimPrefs();
 const audioBgm = createAudioBgm({ audioSfx, prefs: initialAudioPrefs });
 ensureShadowboxDefs(sceneEl);
-const layerBaker = createLayerBaker(sceneEl, { targetDpr: 2 });
+// Lite devices: smaller plates rasterized one at a time (same limits as iOS) but still caching all 3 times of day
+const liteDevice = isLiteDevice(navigator, Boolean(detectInAppBrowser()));
+const layerBaker = createLayerBaker(sceneEl, liteDevice
+  ? { targetDpr: 2, isIOS: true, maxCacheEntries: 3 }
+  : { targetDpr: 2 });
+const LITE_MOTION_STEP_MS = 30;
 let vehicleCtrl = null;
 const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), {
   visRng,
+  maxDtMs: 250,
   onBoardVehicle: (pid, _spot, st, tod) => vehicleCtrl?.launchDeparture(pid, st, tod),
   isVehicleDrivingIn: (pid) => Boolean(vehicleCtrl?.isDrivingIn(pid)),
 });
@@ -518,7 +524,6 @@ const uiState = {
   guideCoachEnabled: false,
   activeBubble: null,
   nextBubbleCooldownMs: null,
-  inAppWarning: false,
   pwa: {
     isStandalone: detectStandaloneMode(),
     inIframe: isEmbeddedIframe(),
@@ -553,6 +558,7 @@ let cam = { x: 0, y: 0, k: 0.72, minK: 0.3, maxK: 1.8 };
 let cameraMode = 'play'; // 'play' (stairwell + ~3.2 slots) | 'fitAll' (entire building)
 const activePointers = new Map();
 let isDraggingStage = false;
+let lastStagePointerTs = 0;
 let suppressClickUntil = 0;
 let lastPinchDist = 0;
 let lastPinchMid = null;
@@ -585,10 +591,18 @@ function getCachedBounds(st) {
   return cachedWorldBounds;
 }
 
+/** Always allow zooming out far enough to see the full width of a wide dorm. */
+function getMinZoom(rect, bounds) {
+  if (!bounds || !(rect?.width > 0)) return 0.3;
+  const fullWidthK = (rect.width - 12) / (bounds.width + Math.abs(bounds.minX || -48) + 8);
+  return Math.max(0.1, Math.min(0.3, fullWidthK));
+}
+
 function applyCamera() {
   if (state) {
     const rect = getCachedStageRect();
     const bounds = getCachedBounds(state);
+    cam.minK = getMinZoom(rect, bounds);
     cam = clampCamera(cam, rect.width, rect.height, bounds);
   }
   const nextTf = `translate(${cam.x.toFixed(1)} ${cam.y.toFixed(1)}) scale(${cam.k.toFixed(3)})`;
@@ -605,6 +619,7 @@ function fitCamera(mode = cameraMode) {
   if (rect.width <= 0 || rect.height <= 0) return;
 
   cameraMode = mode === 'fitAll' ? 'fitAll' : 'play';
+  cam.minK = getMinZoom(rect, bounds);
   const topPadWorld = Math.abs(bounds.minY || 0);
   if (cameraMode === 'fitAll') {
     const leftMarginW = Math.abs(bounds.minX || -48);
@@ -680,7 +695,6 @@ function syncPauseFlags() {
   timeCtrl.setPauseFlag('monthlyReportOpen', Boolean(uiState.monthlyReport));
   timeCtrl.setPauseFlag('tutorialOpen', Boolean(uiState.tutorialStep && uiState.tutorialStep !== 'start_time'));
   timeCtrl.setPauseFlag('hidden', document.hidden);
-  timeCtrl.setPauseFlag('inAppWarning', Boolean(uiState.inAppWarning));
 }
 
 function syncAudioContext() {
@@ -2038,7 +2052,7 @@ function handleAction(target) {
   }
   if (act === 'confirmExpandWidth') {
     const res = expandBuildingWidth(state);
-    if (!res.ok) return showToast('เงินหอไม่พอขยายตึกด้านข้าง');
+    if (!res.ok) return showToast(res.error === 'MAX_WIDTH' ? 'ตึกกว้างสุดแล้ว ต่อเติมชั้นใหม่แทนได้' : 'เงินหอไม่พอขยายตึกด้านข้าง');
     uiState.modal = null;
     commit(res.state, `ขยายตึกเป็น ${res.buildingWidth} ช่อง/ชั้น สำเร็จ!`);
     applyCamera();
@@ -2324,6 +2338,9 @@ document.addEventListener('click', (e) => {
 stageEl.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#zoom') || e.target.closest('.room-bubble-btn')) return;
   refreshStageRect();
+  // First finger of a new gesture: any older pointer lost its pointerup, so drop it
+  if (e.isPrimary && activePointers.size > 0) resetStagePointers();
+  lastStagePointerTs = performance.now();
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, pointerType: e.pointerType });
 
   if (activePointers.size === 2) {
@@ -2342,6 +2359,7 @@ stageEl.addEventListener('pointerdown', (e) => {
 
 stageEl.addEventListener('pointermove', (e) => {
   if (!activePointers.has(e.pointerId) || !state) return;
+  lastStagePointerTs = performance.now();
   const prev = activePointers.get(e.pointerId);
   const dx = e.clientX - prev.x;
   const dy = e.clientY - prev.y;
@@ -2385,6 +2403,7 @@ stageEl.addEventListener('pointermove', (e) => {
   }
 });
 
+const STALE_DRAG_MS = 4000;
 function resetStagePointers() {
   if (activePointers.size > 0) {
     for (const pid of Array.from(activePointers.keys())) {
@@ -2480,6 +2499,8 @@ let lastTs = performance.now();
 let lastLoopTod = '';
 let lastLoopErrTs = 0;
 let lastLoopPaused = null;
+let lastHudPauseKey = '';
+let motionAccumMs = 0;
 let lastAnimSyncTs = 0;
 let lastAnimSyncKey = '';
 function loop(ts) {
@@ -2492,7 +2513,9 @@ function loop(ts) {
     if (state) {
       if (isDraggingStage) {
         // Dedicate 100% of frame budget to smooth panning while finger is dragging
-        return;
+        if (performance.now() - lastStagePointerTs < STALE_DRAG_MS) return;
+        // Pointerup never arrived (in-app browsers, system gestures): release so time cannot freeze
+        resetStagePointers();
       }
       syncPauseFlags();
       const ticks = timeCtrl.advance(safeDt);
@@ -2505,6 +2528,12 @@ function loop(ts) {
     if (lastLoopPaused !== !running) {
       lastLoopPaused = !running;
       stageEl.classList.toggle('is-paused', !running);
+    }
+    const hudPauseKey = `${snap.autoPaused ? 1 : 0}|${snap.speed}`;
+    if (hudPauseKey !== lastHudPauseKey) {
+      // Pause flags can change without renderAll(): keep the play button in step with the clock
+      lastHudPauseKey = hudPauseKey;
+      renderHud(hudEl, state, snap, uiState);
     }
     applyAnimPrefsToDom(stageEl, { enabled: uiState.sceneAnimEnabled }, {
       hidden: document.hidden,
@@ -2524,16 +2553,18 @@ function loop(ts) {
         },
       });
     }
-    actorMotion.step(safeDt, state, {
-      running: running && uiState.sceneAnimEnabled !== false,
-      speed: snap.speed,
-      timeOfDay: snap.timeOfDay,
-    });
-    vehicleCtrl.step(safeDt, state, {
-      running: running && uiState.sceneAnimEnabled !== false,
-      speed: snap.speed,
-      timeOfDay: snap.timeOfDay,
-    });
+    // Lite devices repaint moving residents/vehicles at ~30fps instead of 60 (same travel speed)
+    motionAccumMs = Math.min(250, motionAccumMs + safeDt);
+    if (!liteDevice || motionAccumMs >= LITE_MOTION_STEP_MS) {
+      const motionSnap = {
+        running: running && uiState.sceneAnimEnabled !== false,
+        speed: snap.speed,
+        timeOfDay: snap.timeOfDay,
+      };
+      actorMotion.step(motionAccumMs, state, motionSnap);
+      vehicleCtrl.step(motionAccumMs, state, motionSnap);
+      motionAccumMs = 0;
+    }
     banterCtrl.step(safeDt, state, {
       running,
       speed: snap.speed,
@@ -2625,7 +2656,8 @@ function loop(ts) {
       const outEntries = Object.entries(res.report.roomOutputs || {});
       if (outEntries.length > 0) {
         if (!playedCoin) audioSfx.play('coin', { speed: snap.speed });
-        outEntries.forEach(([key, out], idx) => {
+        // The FX layer keeps 10 floats at most, so never build more than that per week
+        outEntries.slice(0, 10).forEach(([key, out], idx) => {
           const anchor = getOutputAnchor(state, key);
           if (anchor) {
             const jKind = out.kind === 'dirty' ? 'bribe' : (out.kind === 'warn' ? 'warn' : 'money');
@@ -2661,11 +2693,8 @@ async function boot() {
   const loaded = await loadDataInBrowser('./');
   initGameData(loaded);
 
-  const notice = initNotices(noticeBarEl, () => {
-    uiState.inAppWarning = false;
-    syncPauseFlags();
-  });
-  uiState.inAppWarning = Boolean(notice.inApp);
+  // Informational only: never pauses time (players read the paused clock as a frozen game)
+  const notice = initNotices(noticeBarEl);
   uiState.pwa.inAppBrowser = notice.inApp || null;
   uiState.pwa.isStandalone = detectStandaloneMode();
   uiState.pwa.inIframe = isEmbeddedIframe();

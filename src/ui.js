@@ -15,6 +15,7 @@ import {
   getBuildingWidth,
   getFloorUnlockCost,
   getSideExpandCost,
+  canExpandBuildingWidth,
   getStairCost,
   getRoomRent,
   getRoomDemolishRefund,
@@ -373,13 +374,16 @@ export function renderHud(hudEl, state, timeSnap, uiState) {
 }
 
 export function updateTimeBarOnly(timeSnap) {
+  // Called every frame: write only when the value changed, so idle frames never dirty layout
   const fill = document.getElementById('time-progress-fill');
-  if (fill) fill.style.width = `${Math.round(timeSnap.progress * 100)}%`;
+  const width = `${Math.round(timeSnap.progress * 100)}%`;
+  if (fill && fill.style.width !== width) fill.style.width = width;
   const tag = document.getElementById('time-tag-text');
   if (tag) {
-    tag.textContent = timeSnap.autoPaused
+    const text = timeSnap.autoPaused
       ? `พักอัตโนมัติ · ${TOD_LABELS[timeSnap.timeOfDay]}`
       : (timeSnap.speed === 0 ? 'หยุดเวลา' : `วัน ${timeSnap.dayOfWeek}/7 · ${TOD_LABELS[timeSnap.timeOfDay]}`);
+    if (tag.textContent !== text) tag.textContent = text;
   }
 }
 
@@ -3471,11 +3475,14 @@ export function renderSheet(sheetEl, state, uiState) {
 
     const sideCard = h('div', { class: 'card-item' });
     const sideTop = h('div', { class: 'card-top' });
+    const canWiden = canExpandBuildingWidth(state);
     sideTop.append(
-      h('span', { class: 'card-title' }, `ขยายด้านข้างเป็น ${curW + 1} ช่อง/ชั้น`),
-      h('span', { class: 'card-cost' }, `${sideCost.toLocaleString()} บาท`)
+      h('span', { class: 'card-title' }, canWiden ? `ขยายด้านข้างเป็น ${curW + 1} ช่อง/ชั้น` : `ตึกกว้าง ${curW} ช่อง/ชั้น`),
+      h('span', { class: 'card-cost' }, canWiden ? `${sideCost.toLocaleString()} บาท` : 'กว้างสุดแล้ว')
     );
-    sideCard.append(
+    if (!canWiden) {
+      sideCard.append(sideTop, h('p', { class: 'card-desc' }, 'ขยายด้านข้างเต็มที่แล้ว ต่อเติมชั้นใหม่เพื่อเพิ่มห้องได้'));
+    } else sideCard.append(
       sideTop,
       h('p', { class: 'card-desc' }, 'เพิ่ม +1 ช่องให้ครบทุกชั้นพร้อมกัน (รวมชั้น 1 ส่วนกลาง)'),
       h('p', { class: 'card-desc cost-hint' }, `ค่าดูแลเพิ่ม +${sideUpkeepAdd.toLocaleString()}/ด.`),

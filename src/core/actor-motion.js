@@ -20,6 +20,8 @@ import { setActorCarryProp } from './avatar-base.js';
 export const CORRIDOR_FADE_MS = 180;
 export const BOARD_VEHICLE_MS = 240;
 export const ALIGHT_VEHICLE_MS = 220;
+const SHIFT_MS_AT_1X = 60000; // one time-of-day phase lasts ~61s at 1x
+const MAX_HURRY = 10;
 
 function defaultPrefersReducedMotion() {
   return typeof window !== 'undefined'
@@ -63,6 +65,67 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   let lastSyncedState = null;
   let lastSyncedTod = '';
   let syncAccumMs = 0;
+  let lastGroundY = null;
+  let lastRightEdgeX = null;
+
+  /**
+   * Adding a floor pushes every floor and the street down; widening moves the right map edge.
+   * Carry residents (and routes in progress) along so nobody is left standing on the wrong floor.
+   */
+  function followBuildingResize(desc) {
+    const groundY = desc?.streetThresholdY;
+    const rightX = desc?.offMapRightX;
+    if (!Number.isFinite(groundY)) return;
+    const dy = lastGroundY === null ? 0 : groundY - lastGroundY;
+    const oldRightX = lastRightEdgeX;
+    const widened = oldRightX !== null && Number.isFinite(rightX) && rightX !== oldRightX;
+    lastGroundY = groundY;
+    if (Number.isFinite(rightX)) lastRightEdgeX = rightX;
+    if (dy === 0 && !widened) return;
+    const shiftPoint = (pt) => {
+      const next = { ...pt };
+      if (Number.isFinite(next.y)) next.y += dy;
+      if (Number.isFinite(next.toY)) next.toY += dy;
+      if (widened && next.x === oldRightX) next.x = rightX;
+      if (next.spot) next.spot = shiftPoint(next.spot);
+      return next;
+    };
+    for (const a of actors.values()) {
+      a.y += dy;
+      a.waypoints = a.waypoints.map(shiftPoint);
+      if (a.corridorTarget) a.corridorTarget = shiftPoint(a.corridorTarget);
+      if (a.boardingVehicle) a.boardingVehicle = shiftPoint(a.boardingVehicle);
+    }
+  }
+
+  /** Walking time of a route at 1x, used to keep long trips inside one shift. */
+  function estimateRouteMs(a, waypoints, speedMul) {
+    let ms = 0;
+    let x = a.x;
+    let y = a.y;
+    for (const wp of waypoints) {
+      if (wp.kind === 'corridor_warp') {
+        ms += (wp.delayMs || 220) + CORRIDOR_FADE_MS * 2;
+        x = wp.toX;
+        y = wp.toY;
+      } else if (Number.isFinite(wp.x) && Number.isFinite(wp.y)) {
+        ms += (Math.hypot(wp.x - x, wp.y - y) / (baseSpeed * (speedMul || 1) * (wp.speedMul || 1))) * 1000;
+        x = wp.x;
+        y = wp.y;
+      } else {
+        ms += wp.durationMs || 0;
+      }
+    }
+    return ms;
+  }
+
+  /** Tall/wide dorms and fast clocks: hurry just enough to arrive before the shift ends. */
+  function getHurry(a, speedNum, speedScale) {
+    if (!a.routeMs || a.state === 'room_idle') return 1;
+    const share = a.state === 'commute_out' || a.state === 'commute_in' ? 0.4 : 0.7;
+    const budgetMs = (SHIFT_MS_AT_1X / Math.max(1, speedNum)) * share;
+    return Math.max(1, Math.min(MAX_HURRY, a.routeMs / speedScale / budgetMs));
+  }
 
   function resolveLayerRefs() {
     if (!rootEl || typeof rootEl.querySelector !== 'function') return;
@@ -231,6 +294,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       filtered.push(wp);
     }
     a.waypoints = filtered;
+    a.routeMs = estimateRouteMs(a, filtered, speedMul);
     a.state = filtered.length > 0 ? stateName : 'room_idle';
     a.mode = filtered.length > 0 ? stateName : 'idle';
     a.speedMul = speedMul;
@@ -513,6 +577,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     const descriptors = adapter.listActors(state, timeOfDay) || [];
     const activeIds = new Set();
     lastDescs = new Map(descriptors.map((d) => [d.id, d]));
+    followBuildingResize(descriptors[0]);
 
     descriptors.forEach((desc) => {
       activeIds.add(desc.id);
@@ -725,8 +790,8 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       return { movedCount: 0 };
     }
     const timeOfDay = snap.timeOfDay || 'morning';
-    const safeDt = Math.min(dtMs, maxDtMs);
-    syncAccumMs += safeDt;
+    const frameDt = Math.min(dtMs, maxDtMs);
+    syncAccumMs += frameDt;
     if (state !== lastSyncedState || timeOfDay !== lastSyncedTod || lastDescs.size === 0 || syncAccumMs >= 250) {
       syncActors(state, timeOfDay);
       lastSyncedState = state;
@@ -734,7 +799,6 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       syncAccumMs = 0;
     }
 
-    const dtSec = safeDt / 1000;
     const speedNum = Number(snap.speed) || 1;
     const speedScale = speedNum >= 8 ? 1.55 : speedNum >= 4 ? 1.35 : speedNum >= 2 ? 1.18 : 1.0;
     const reduced = Boolean(checkReducedMotion());
@@ -745,6 +809,10 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     for (const [id, a] of actors.entries()) {
       const desc = descById.get(id);
       if (!desc) continue;
+
+      const hurry = getHurry(a, speedNum, speedScale);
+      const safeDt = frameDt * hurry;
+      const dtSec = safeDt / 1000;
 
       // Off-map actors stay completely idle & hidden until shift change
       if (a.state === 'off_map' && a.waypoints.length === 0) {
@@ -765,7 +833,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       }
 
       if (a.staggerDelayMs > 0) {
-        a.staggerDelayMs = Math.max(0, a.staggerDelayMs - safeDt);
+        a.staggerDelayMs = Math.max(0, a.staggerDelayMs - safeDt * Math.max(1, speedNum / 2));
         continue;
       }
 
@@ -923,7 +991,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
         if (stepped) {
           movedCount += 1;
           if (a.waypoints.length > 0 && !a.corridorPhase && a.waypoints[0].kind !== 'wait') {
-            a.bobPhase += dtSec * 14 * (a.speedMul || 1);
+            a.bobPhase += (frameDt / 1000) * 14 * (a.speedMul || 1);
           } else {
             a.bobPhase = 0;
             if (a.waypoints.length === 0 && !a.corridorPhase && a.state !== 'off_map') {
@@ -1089,6 +1157,8 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     actors.clear();
     domCache.clear();
     lastDescs.clear();
+    lastGroundY = null;
+    lastRightEdgeX = null;
   }
 
   return {

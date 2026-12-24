@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.28';
+export const GAME_VERSION = '0.3.29';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -1534,6 +1534,15 @@ export function getFloorCapacity(floorObj, state = null) {
   return Math.max(1, Math.floor(safeNum(floorObj?.slots, fallback)));
 }
 
+/** Widest a dorm can be expanded to. Older saves that are already wider keep their full width. */
+export function getMaxBuildingWidth() {
+  return Math.max(5, Math.floor(safeNum(activeData.catalog.BUILDING.maxSlotsPerFloor, 10)));
+}
+
+export function canExpandBuildingWidth(state) {
+  return getBuildingWidth(state) < getMaxBuildingWidth();
+}
+
 export function getSideExpandCost(state) {
   const cfg = activeData.catalog.BUILDING;
   const baseW = Math.max(5, Math.floor(safeNum(cfg.baseSlotsPerFloor, 5)));
@@ -1606,6 +1615,7 @@ export function buildFloor(state) {
 }
 
 export function expandBuildingWidth(state) {
+  if (!canExpandBuildingWidth(state)) return { ok: false, error: 'MAX_WIDTH', state };
   const next = cloneState(state);
   const cost = getSideExpandCost(next);
   const pay = spendCash(next, cost);

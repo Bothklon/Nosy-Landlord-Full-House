@@ -301,7 +301,7 @@ import {
   renderBuildingWorld,
 } from '../src/art.js';
 import { createActorMotion } from '../src/core/actor-motion.js';
-import { createRedrawController, computeStructureKey } from '../src/redraw.js';
+import { createRedrawController, computeStructureKey, isLiteDevice } from '../src/redraw.js';
 import { applyAnimPrefsToDom, syncActorAnimVisuals } from '../src/anim.js';
 import { getSheetViewKey, isChatThreadUnresolved, partitionChatThreads } from '../src/ui.js';
 
@@ -315,7 +315,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.28');
+  assert.equal(GAME_VERSION, '0.3.29');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4644,7 +4644,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.28');
+  assert.equal(GAME_VERSION, '0.3.29');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5219,7 +5219,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.28';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.29';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5882,7 +5882,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.28'"), 'sw.js must use nlfh-v0.3.28');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.29'"), 'sw.js must use nlfh-v0.3.29');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6494,7 +6494,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.28';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.29';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -7258,9 +7258,18 @@ test('Phase 3 (Live SVG Vehicles, B1 Ramp & Curb Overflow): dynamic B1 bays behi
 
     let sawClippedRamp = false;
     let sawDriveLane = false;
+    const seenTripNodes = new Set();
     for (let i = 0; i < 240; i += 1) {
       ctrl.step(50, s, { running: true, speed: 2, timeOfDay: 'morning' });
       const snap = ctrl.getSnapshot();
+      // v0.3.29: driving SVGs are reused between frames (never rebuilt per frame) and removed when the trip ends
+      const driving = world.querySelectorAll('.driving-vehicle');
+      assert.equal(driving.length, snap.activeTrips.length, 'one live SVG per active trip');
+      driving.forEach((n, idx) => {
+        seenTripNodes.add(n);
+        const t = snap.activeTrips[idx];
+        assert.equal(n.attrs.transform, `translate(${t.x.toFixed(1)} ${t.y.toFixed(1)})`);
+      });
       for (const t of snap.activeTrips) {
         if (t.clipped) sawClippedRamp = true;
         if (t.layer === 'street') {
@@ -7270,6 +7279,7 @@ test('Phase 3 (Live SVG Vehicles, B1 Ramp & Curb Overflow): dynamic B1 bays behi
       }
       if (snap.activeTrips.length === 0) break;
     }
+    assert.ok(seenTripNodes.size >= 1 && seenTripNodes.size <= 3, `trip must reuse its SVG node (built ${seenTripNodes.size} times)`);
     assert.equal(sawClippedRamp, true, 'B1 drive-out trip must pass through clipped ramp portal');
     assert.equal(sawDriveLane, true, 'driving vehicle must travel on asphalt driving lane (streetY + 76)');
 
@@ -8122,4 +8132,90 @@ test('v0.3.28: stackable B1 parking garages sum capacity (10+10=20, 50+50=100), 
   assert.equal(hasAnyNaN(imp.state), false);
   assert.equal(getParkingCapacity(imp.state), 50);
   assert.equal(getParkingOccupancy(imp.state).used, 18);
+});
+
+test('v0.3.29: lite-device profile, in-app notice never pauses time, lost pointerup cannot freeze the loop', () => {
+  const android = 'Mozilla/5.0 (Linux; Android 13; SM-A135F) Chrome/120 Mobile';
+  assert.equal(isLiteDevice({ userAgent: android, deviceMemory: 4 }), true);
+  assert.equal(isLiteDevice({ userAgent: android }), true, 'unknown memory on Android is treated as low');
+  assert.equal(isLiteDevice({ userAgent: android, deviceMemory: 8 }), false);
+  assert.equal(isLiteDevice({ userAgent: android, deviceMemory: 8 }, true), true, 'in-app browsers have tighter memory');
+  assert.equal(isLiteDevice({ userAgent: 'Mozilla/5.0 (Windows NT 10.0)', deviceMemory: 4 }), false);
+  assert.equal(isLiteDevice({ userAgent: 'Mozilla/5.0 (iPhone)' }, true), false, 'iOS keeps its own limits');
+  assert.equal(isLiteDevice(null), false);
+
+  const mainSrc = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
+  assert.ok(!mainSrc.includes("setPauseFlag('inAppWarning'"), 'in-app notice bar must not pause time');
+  assert.ok(/e\.isPrimary && activePointers\.size > 0\) resetStagePointers\(\)/.test(mainSrc), 'new primary touch must drop stale pointers');
+  assert.ok(/lastStagePointerTs < STALE_DRAG_MS\) return;\s+[^\n]*\s+resetStagePointers\(\);/.test(mainSrc), 'stale drag must release the main loop');
+});
+
+test('v0.3.29: side expansion stops at 10 slots and older wider dorms keep every slot', () => {
+  let s = createInitialState(329);
+  s.cash = 5_000_000;
+  for (let w = 6; w <= 10; w += 1) {
+    const r = expandBuildingWidth(s);
+    assert.equal(r.ok, true);
+    assert.equal(r.buildingWidth, w);
+    s = r.state;
+  }
+  const cashBefore = s.cash;
+  const over = expandBuildingWidth(s);
+  assert.equal(over.ok, false);
+  assert.equal(over.error, 'MAX_WIDTH');
+  assert.equal(over.state.cash, cashBefore, 'a refused expansion costs nothing');
+
+  const legacy = JSON.parse(JSON.stringify(s));
+  legacy.buildingWidth = 14;
+  for (const f of legacy.floors) f.slots = 14;
+  const loaded = normalizeState(legacy);
+  assert.equal(loaded.buildingWidth, 14);
+  assert.ok(loaded.floors.every((f) => f.slots === 14));
+  assert.equal(hasAnyNaN(loaded), false);
+  assert.equal(expandBuildingWidth(loaded).error, 'MAX_WIDTH');
+  const taller = buildFloor(loaded);
+  assert.equal(taller.ok, true, 'a wide dorm can still grow taller');
+  assert.equal(taller.state.floors.at(-1).slots, 14);
+});
+
+test('v0.3.29: residents follow their floor when the dorm grows and reach work before the shift ends', () => {
+  const makeDorm = (floors, width) => {
+    const s = createInitialState(330);
+    s.cash = 5_000_000;
+    s.buildingWidth = width;
+    s.floors = [{ ...s.floors[0], slots: width }];
+    s.rooms = {};
+    s.households = {};
+    s.persons = {};
+    for (let f = 2; f <= floors; f += 1) {
+      s.floors.push({ floor: f, kind: 'residential', slots: width, hasStairs: true, hasElevator: false });
+      for (let i = 0; i < width; i += 1) {
+        const k = `${f}_${i}`;
+        s.persons[`p${k}`] = { id: `p${k}`, name: 'x', age: 30, status: 'active', jobId: 'office_clerk', shift: i % 2 ? 'morning' : 'evening', mood: 80, traits: [], moveInWeek: 0 };
+        s.households[`h${k}`] = { id: `h${k}`, memberIds: [`p${k}`], roomId: `r${k}` };
+        s.rooms[`r${k}`] = { id: `r${k}`, floor: f, slot: i, width: 1, level: 1, householdId: `h${k}`, furniture: {} };
+      }
+    }
+    return s;
+  };
+  const adapter = createDormMotionAdapter();
+  const run = (motion, s, ms, snap) => {
+    for (let t = 0; t < ms; t += 50) motion.step(50, s, { running: true, ...snap });
+  };
+
+  let s = makeDorm(5, 6);
+  const motion = createActorMotion(null, adapter, { prefersReducedMotion: () => false });
+  run(motion, s, 3000, { speed: 1, timeOfDay: 'night' });
+  s = buildFloor(s).state;
+  motion.syncActors(s, 'night');
+  for (const d of adapter.listActors(s, 'night')) {
+    assert.ok(Math.abs(motion.getActorSnapshot(d.id).y - d.homePos.y) < 0.5, `${d.id} must stand on its own floor`);
+  }
+
+  const tall = makeDorm(15, 10);
+  const fast = createActorMotion(null, adapter, { prefersReducedMotion: () => false });
+  run(fast, tall, 7600, { speed: 8, timeOfDay: 'morning' }); // one 8x shift
+  for (const d of adapter.listActors(tall, 'morning').filter((x) => x.isWorking)) {
+    assert.equal(fast.getActorSnapshot(d.id).state, 'off_map', `${d.id} must reach work at 8x`);
+  }
 });

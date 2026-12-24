@@ -3,6 +3,7 @@
   "FURN_SLOTS": ["bed", "cooling", "decor", "security", "work", "comfort", "pet"],
   "BUILDING": {
     "baseSlotsPerFloor": 5,
+    "maxSlotsPerFloor": 10,
     "sideExpandBaseCost": 8500,
     "sideExpandStepCost": 4500,
     "sideExpandFloorScale": 2000,
