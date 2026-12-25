@@ -178,16 +178,18 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   function applyActorDom(id, a) {
     const dom = getActorDom(id);
     if (!dom || !dom.outer) return;
+    const desc = lastDescs.get(id);
+    const isOccluded = Boolean(a.hidden || (desc?.roomOccluded && a.zone === 'room' && a.waypoints.length === 0));
 
-    // Off-map hiding saves layout/paint work when resident is away at work
+    // Off-map & dark/curtained-room hiding saves layout/paint work on mobile
     if (dom.outer.style) {
-      const targetDisplay = a.hidden ? 'none' : '';
+      const targetDisplay = isOccluded ? 'none' : '';
       if (dom.outer.style.display !== targetDisplay) {
         dom.outer.style.display = targetDisplay;
       }
     }
     const workingStr = a.desiredWorking ? '1' : '0';
-    const movingStr = a.waypoints.length > 0 && !a.hidden ? '1' : '0';
+    const movingStr = a.waypoints.length > 0 && !isOccluded ? '1' : '0';
     const opacityStr = a.opacity.toFixed(2);
     if (dom.lastState !== a.state) {
       dom.outer.setAttribute('data-state', a.state);
@@ -206,7 +208,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       dom.lastOpacity = opacityStr;
     }
 
-    if (!a.hidden) {
+    if (!isOccluded) {
       const nextTransform = `translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) scale(${scale})`;
       if (dom.lastTransform !== nextTransform) {
         dom.outer.setAttribute('transform', nextTransform);

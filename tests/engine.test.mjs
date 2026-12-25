@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPokDengDeck,
+  evaluatePokDengHand,
+  comparePokDengHands,
+  getPokDengQuota,
+  startPokDengHand,
+  resolvePokDengAction,
+} from '../src/pokdeng.js';
+import {
   ANIM_PREFS_KEY,
   loadAnimPrefs,
   saveAnimPrefs,
@@ -106,6 +114,7 @@ import {
   buildCommunalAmenity,
   upgradeCommunalAmenity,
   demolishCommunalAmenity,
+  digBasementFloor,
   getCommunalMaxSlots,
   petAlleyMascot,
   ALLEY_PET_QUOTA_PER_WEEK,
@@ -130,6 +139,13 @@ import {
   evaluateMoveRequest,
   executeRoomMove,
   resolveRentDeferChat,
+  startRentChaseDm,
+  resolveChatChannel,
+  pruneChatList,
+  getRoomCurtainState,
+  hasRoomPeekAccess,
+  CHAT_GROUP_LIMIT,
+  CHAT_DM_LIMIT,
   replyJuristicChat,
   isSystemChatNotice,
   canReplyJuristicChat,
@@ -142,6 +158,9 @@ import {
   CHAT_MAX_REPLY_TURNS,
   resolveMajorEvent,
   getMajorEventChoices,
+  deriveDormLuckyNumber,
+  getLotteryBetOptions,
+  placeLotteryBet,
   getStaffCatalog,
   hireStaff,
   fireStaff,
@@ -284,6 +303,7 @@ import {
 import {
   DIM,
   SIDEWALK_OFFSET_Y,
+  floorBaseY,
   floorTopY,
   slotLeftX,
   getWorldBounds,
@@ -300,6 +320,7 @@ import {
   createDormMotionAdapter,
   renderBuildingWorld,
 } from '../src/art.js';
+import { B1_GROUND_GAP, B1_HEIGHT, BASEMENT_FLOOR_STEP } from '../src/theme/dorm-scenes.js';
 import { createActorMotion } from '../src/core/actor-motion.js';
 import { createRedrawController, computeStructureKey, isLiteDevice } from '../src/redraw.js';
 import { applyAnimPrefsToDom, syncActorAnimVisuals } from '../src/anim.js';
@@ -315,7 +336,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.29');
+  assert.equal(GAME_VERSION, '0.3.30');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -400,13 +421,14 @@ test('building rules: stairs required before room, F1 amenities weekly income, r
   assert.equal(res.floor, 4);
 });
 
-test('time controller: 1x=180s, 2x=90s, 4x=45s, 8x=22.5s and Smart Auto-Pause', () => {
+test('time controller: 1x=180s, 2x=90s, 4x=45s (clamps legacy 8x->4x) and Smart Auto-Pause', () => {
   assert.equal(WEEK_DURATION_MS[1], 180000);
   assert.equal(WEEK_DURATION_MS[2], 90000);
   assert.equal(WEEK_DURATION_MS[4], 45000);
-  assert.equal(WEEK_DURATION_MS[8], 22500);
+  assert.equal(WEEK_DURATION_MS[8], undefined);
 
   const tc = createTimeController({ speed: 8 });
+  assert.equal(tc.getSnapshot().speed, 4);
   assert.equal(tc.isRunning(), true);
   tc.advance(200);
   assert.equal(tc.getSnapshot().elapsedMs, 200);
@@ -419,7 +441,7 @@ test('time controller: 1x=180s, 2x=90s, 4x=45s, 8x=22.5s and Smart Auto-Pause', 
     tc.setPauseFlag(reason, false);
   }
   assert.equal(tc.isRunning(), true);
-  assert.equal(tc.getSnapshot().speed, 8);
+  assert.equal(tc.getSnapshot().speed, 4);
   assert.equal(tc.getSnapshot().elapsedMs, 200);
 });
 
@@ -2561,8 +2583,8 @@ test('v0.2.5: UX/UI Overhaul structural contracts (dual-pill time, 2-card HUD, s
   assert.ok(uiSrc.includes("activeKind === 'scrutiny'"), 'ui.js must render unified โดนเพ่งเล็ง modal');
   assert.ok(uiSrc.includes('ฝั่งตำรวจ (สายตรวจ)') && uiSrc.includes('ฝั่งนักข่าว (เพจแฉ)'), 'Scrutiny modal must separate Police and Press sections');
 
-  // Bottom dock 4th button = แชทนิติ with unread badge
-  assert.ok(uiSrc.includes("mkBtn(\n      'openChat',\n      'แชทนิติ'"), 'Dock must include แชทนิติ as 4th thumb button');
+  // Bottom dock includes openChat button with unread badge (Benchmark v3 icon-first dock)
+  assert.ok(uiSrc.includes("'openChat'") && uiSrc.includes('dock-unread-badge'), 'Dock must include openChat button with unread badge');
   assert.ok(cssSrc.includes('.dock-unread-badge'), 'paper.css must style dock unread red badge');
 
   // 3-tab room modal (คนในห้อง / โครงสร้าง / เฟอร์นิเจอร์) + non-wrapping badges + hide zoom on modal
@@ -4644,7 +4666,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.29');
+  assert.equal(GAME_VERSION, '0.3.30');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5219,7 +5241,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.29';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.30';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5361,7 +5383,7 @@ test('v0.3.15: src/guide.js 4-step coach, safe prefs, zero gift-code leaks, zero
 
 test('v0.3.16: 10 new furniture items (18 total) have positive net ROI > 110 & legacy 4-slot saves normalize cleanly', () => {
   const furnList = data.catalog.FURNITURE || [];
-  assert.ok(furnList.length >= 16 && furnList.length <= 18, `expected 16-18 furniture items, got ${furnList.length}`);
+  assert.ok(furnList.length >= 16 && furnList.length <= 24, `expected 16-24 furniture items, got ${furnList.length}`);
   const upkeep = data.catalog.BUILDING.upkeepPerFurniture;
   assert.equal(upkeep, 110);
   for (const f of furnList) {
@@ -5882,7 +5904,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.29'"), 'sw.js must use nlfh-v0.3.29');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.30'"), 'sw.js must use nlfh-v0.3.30');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6494,7 +6516,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.29';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.30';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -8218,4 +8240,581 @@ test('v0.3.29: residents follow their floor when the dorm grows and reach work b
   for (const d of adapter.listActors(tall, 'morning').filter((x) => x.isWorking)) {
     assert.equal(fast.getActorSnapshot(d.id).state, 'off_map', `${d.id} must reach work at 8x`);
   }
+});
+
+test('v0.3.30: blinds have their own window slot, so AC and blinds share a room and old saves keep them', () => {
+  let s = createInitialState(33001);
+  s.cash = 500000;
+  s = buildStairs(s, 2).state;
+  const built = buildRoom(s, 2, 0, 1);
+  s = built.state;
+  const rid = built.roomId;
+  const bare = getRoomRent(s, rid);
+  s = buyFurniture(s, rid, 'cool_blinds').state;
+  s = buyFurniture(s, rid, 'cool_ac').state;
+  assert.equal(s.rooms[rid].furniture.window, 'cool_blinds');
+  assert.equal(s.rooms[rid].furniture.cooling, 'cool_ac');
+  assert.equal(getRoomRent(s, rid), bare + 240 + 520);
+  s = buyFurniture(s, rid, 'cool_fan').state;
+  assert.equal(s.rooms[rid].furniture.window, 'cool_blinds', 'changing the cooler keeps the blinds');
+
+  const old = JSON.parse(JSON.stringify(s));
+  delete old.rooms[rid].furniture.window;
+  old.rooms[rid].furniture.cooling = 'cool_blinds';
+  const migrated = normalizeState(old);
+  assert.equal(migrated.rooms[rid].furniture.window, 'cool_blinds');
+  assert.equal(migrated.rooms[rid].furniture.cooling, null);
+  assert.equal(getRoomRent(migrated, rid), bare + 240, 'rent of an old room with blinds does not change');
+  assert.deepEqual(normalizeState(migrated), migrated);
+});
+
+test('v0.3.30: B2/B3 are dug in order, hold their own slots, cost upkeep and survive saves', () => {
+  let s = createInitialState(33002);
+  s.week = 30;
+  s.cash = 5000000;
+  assert.equal(digBasementFloor(s).error, 'LOCKED');
+  s = buildStairs(s, 2).state;
+  for (let i = 0; i < 5; i += 1) s = buildRoom(s, 2, i, 1).state;
+  s = buildStairs(buildFloor(s).state, 3).state;
+  s = buildRoom(s, 3, 0, 1).state;
+
+  assert.equal('basementDepth' in normalizeState(s).communal, false, 'saves without B2 stay unchanged');
+  const upkeep0 = computeMonthlyUpkeep(s);
+  assert.equal(upkeep0.basementUpkeep, 0);
+  const bounds0 = getWorldBounds(s);
+  assert.equal(buildCommunalAmenity(s, 'B2', 'parking').error, 'LOCKED');
+
+  const poor = { ...s, cash: 100, bribePool: 0 };
+  assert.equal(digBasementFloor(poor).ok, false);
+  const rng = [s.rngState, s.hrRngState];
+  const cash0 = s.cash;
+  s = digBasementFloor(s).state;
+  assert.equal(cash0 - s.cash, 35000);
+  assert.equal(getUnlockStatus(s, 'zone_B2').unlocked, true);
+  assert.equal(getUnlockStatus(s, 'zone_B3').unlocked, false);
+  assert.equal(computeMonthlyUpkeep(s).basementUpkeep, 3000);
+  s = digBasementFloor(s).state;
+  assert.equal(computeMonthlyUpkeep(s).basementUpkeep, 7500);
+  assert.equal(digBasementFloor(s).error, 'MAX_DEPTH');
+  assert.deepEqual([s.rngState, s.hrRngState], rng);
+  assert.ok(getWorldBounds(s).height > bounds0.height + 180);
+
+  for (const z of ['B1', 'B2', 'B3']) {
+    const res = buildCommunalAmenity(s, z, 'parking');
+    assert.equal(res.ok, true, `${z} takes a garage`);
+    assert.equal(res.startSlot, 0);
+    s = res.state;
+  }
+  s = buildCommunalAmenity(s, 'B3', 'karaoke_lounge').state;
+  assert.equal(buildCommunalAmenity(s, 'B3', 'tech_workshop').error, 'INSUFFICIENT_SLOTS');
+  assert.equal(getCommunalZoneSummary(s, 'B1').usedSlots, 3);
+  assert.equal(getCommunalZoneSummary(s, 'B3').usedSlots, 5);
+  s = upgradeCommunalAmenity(s, 'B2', 0).state;
+  assert.deepEqual(['B1', 'B2', 'B3'].map((z) => getCommunalZoneSummary(s, z).items[0].level), [1, 2, 1]);
+  assert.equal(getParkingCapacity(s), 10 + 25 + 10);
+
+  const saved = normalizeState(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(saved.communal, s.communal);
+  assert.equal(importSaveCode(exportSaveCode(s)).state.communal.B1.length, 4);
+
+  const down = demolishCommunalAmenity(s, 'B2', 0);
+  assert.equal(down.ok, true);
+  assert.equal(getCommunalZoneSummary(down.state, 'B2').usedSlots, 0);
+  assert.equal(getCommunalZoneSummary(down.state, 'B1').usedSlots, 3);
+
+  let run = s;
+  for (let w = 0; w < 24; w += 1) {
+    run.pendingEvent = null;
+    run = tickWeek(run).state;
+    assert.ok(Number.isFinite(run.cash));
+  }
+  assert.equal(run.communal.B1.length, 4);
+
+  // Routes to a B3 room zig-zag down the ramp and come back the same way
+  const y1 = floorTopY(s, 1) + DIM.floor + B1_GROUND_GAP + B1_HEIGHT - 10;
+  const y3 = y1 + 2 * BASEMENT_FLOOR_STEP;
+  const home = { x: 200, y: floorBaseY(s, 2), floor: 2, zone: 'room', doorX: 200, slot: 0 };
+  const b3 = { x: 300, y: y3, floor: -1, zone: 'b1' };
+  const down3 = computeStairGlideRoute(s, home, b3, { corridorWarp: true });
+  assert.equal(down3.filter((p) => p.kind === 'b1_ramp').length, 6);
+  assert.equal(down3[down3.length - 1].y, y3);
+  assert.equal(computeStairGlideRoute(s, b3, home, { corridorWarp: true }).filter((p) => p.kind === 'b1_ramp').length, 6);
+});
+
+test('2-channel chat (group/dm): resolves legacy chats, prunes 20/20 keeping active DMs first, and startRentChaseDm has 0 RNG drift', () => {
+  let s = createInitialState(77031);
+  s.cash = 20000;
+  s = buildStairs(s, 2).state;
+  const r = buildRoom(s, 2, 0, 1);
+  s = r.state;
+  const roomId = r.roomId || Object.keys(s.rooms)[0];
+  const app = s.applicants[0];
+  const acc = acceptApplicant(s, app.id, roomId);
+  s = acc.state;
+  const hhId = s.rooms[roomId].householdId;
+  s.households[hhId].rentArrears = 1;
+
+  // Verify channel classification for legacy messages without explicit channel field
+  assert.equal(resolveChatChannel({ kind: 'rent_defer', text: 'ขอผัด' }), 'dm');
+  assert.equal(resolveChatChannel({ kind: 'move_threat', text: 'จะย้ายออก' }), 'dm');
+  assert.equal(resolveChatChannel({ kind: 'quest', text: 'ขอติดคีย์การ์ด' }), 'dm');
+  assert.equal(resolveChatChannel({ kind: 'gossip', text: 'แอบกระซิบ' }), 'dm');
+  assert.equal(resolveChatChannel({ kind: 'complaint', text: 'ข้างห้องเสียงดัง' }), 'group');
+  assert.equal(resolveChatChannel({ kind: 'praise', text: 'หอดีมาก' }), 'group');
+  assert.equal(resolveChatChannel({ kind: 'notice', text: 'ประกาศระบบ' }), 'group');
+
+  // Verify pruneChatList keeps active/pending DMs even when >20 resolved DMs exist
+  const manyChats = [];
+  for (let i = 0; i < 25; i += 1) {
+    manyChats.push({ id: `dm_done_${i}`, week: 10 - (i % 5), kind: 'rent_defer', actionState: 'deferred', threadStatus: 'resolved', text: 'จบแล้ว' });
+    manyChats.push({ id: `grp_done_${i}`, week: 10 - (i % 5), kind: 'praise', threadStatus: 'resolved', text: 'ชมหอ' });
+  }
+  manyChats.push({ id: 'dm_urgent_old', week: 1, kind: 'rent_defer', actionState: 'pending', threadStatus: 'pending', text: 'ยังรอตอบ' });
+  const pruned = pruneChatList(manyChats);
+  const prunedDms = pruned.filter((m) => resolveChatChannel(m) === 'dm');
+  const prunedGroups = pruned.filter((m) => resolveChatChannel(m) === 'group');
+  assert.equal(prunedDms.length, CHAT_DM_LIMIT);
+  assert.equal(prunedGroups.length, CHAT_GROUP_LIMIT);
+  assert.ok(prunedDms.some((m) => m.id === 'dm_urgent_old'), 'pending DM must not be pruned before resolved DMs');
+
+  // Verify startRentChaseDm creates 1-on-1 DM with 0 RNG drift & avoids duplicate
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+  const chase1 = startRentChaseDm(s, roomId);
+  assert.equal(chase1.ok, true);
+  assert.equal(chase1.alreadyOpen, false);
+  assert.equal(chase1.state.rngState, rngBefore);
+  assert.equal(chase1.state.hrRngState, hrBefore);
+  const dmMsg = chase1.state.chats.find((m) => m.id === chase1.chatId);
+  assert.equal(dmMsg.channel, 'dm');
+  assert.equal(dmMsg.kind, 'rent_defer');
+  assert.equal(dmMsg.actionState, 'pending');
+
+  const chase2 = startRentChaseDm(chase1.state, roomId);
+  assert.equal(chase2.ok, true);
+  assert.equal(chase2.alreadyOpen, true);
+  assert.equal(chase2.chatId, chase1.chatId);
+
+  // Verify normalizeState backfills channel on legacy saves cleanly
+  const legacyRaw = JSON.parse(JSON.stringify(chase1.state));
+  for (const c of legacyRaw.chats) delete c.channel;
+  const migrated = normalizeState(legacyRaw);
+  const migratedDm = migrated.chats.find((m) => m.id === chase1.chatId);
+  assert.equal(migratedDm.channel, 'dm');
+  assert.equal(migrated.rngState, rngBefore);
+  assert.equal(migrated.hrRngState, hrBefore);
+});
+
+test('room lights-off / curtain privacy & sec_peephole/sec_cctv peek access (0 RNG drift)', () => {
+  let s = createInitialState(88031);
+  s.cash = 25000;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1);
+  s = r1.state;
+  const roomId = r1.roomId || Object.keys(s.rooms)[0];
+  s = acceptApplicant(s, s.applicants[0].id, roomId).state;
+  const hh = s.households[s.rooms[roomId].householdId];
+  const head = s.persons[hh.memberIds[0]];
+  head.jobId = 'office_worker'; // morning shift -> sleeps at night
+  head.secretTrait = null;
+
+  const rngBefore = s.rngState;
+  const hrBefore = s.hrRngState;
+
+  // Normal sleeping room: open in morning, lights_off at night
+  assert.equal(getRoomCurtainState(s, s.rooms[roomId], 'morning'), 'open');
+  assert.equal(getRoomCurtainState(s, s.rooms[roomId], 'night'), 'lights_off');
+
+  // Shady tenant pulls curtain at night
+  head.secretTrait = 'secret_gambling';
+  assert.equal(getRoomCurtainState(s, s.rooms[roomId], 'night'), 'curtain_shady');
+
+  // Buying sec_peephole grants peek access -> room opens immediately
+  const buyRes = buyFurniture(s, roomId, 'sec_peephole');
+  assert.equal(buyRes.ok, true);
+  s = buyRes.state;
+  const rngAfterBuy = s.rngState;
+  const hrAfterBuy = s.hrRngState;
+  assert.equal(hasRoomPeekAccess(s, s.rooms[roomId]), true);
+  assert.equal(getRoomCurtainState(s, s.rooms[roomId], 'night'), 'open');
+
+  // 0 RNG drift from privacy checks
+  assert.equal(s.rngState, rngAfterBuy);
+  assert.equal(s.hrRngState, hrAfterBuy);
+});
+
+test('lottery_frenzy major event: 2-week arc, 3 Stage-1 choices, draw outcomes, arrears cap, curtain eve & NLFH1 round-trip (0 RNG drift)', () => {
+  let base = createInitialState(88042);
+  base.cash = 30000;
+  base.week = 11;
+  base = buildStairs(base, 2).state;
+  const r1 = buildRoom(base, 2, 0, 1); base = r1.state;
+  const r2 = buildRoom(base, 2, 1, 1); base = r2.state;
+  const r3 = buildRoom(base, 2, 2, 1); base = r3.state;
+  base = acceptApplicant(base, base.applicants[0].id, r1.roomId).state;
+  base = acceptApplicant(base, base.applicants[0].id, r2.roomId).state;
+  base = acceptApplicant(base, base.applicants[0].id, r3.roomId).state;
+
+  // 1. deriveDormLuckyNumber is deterministic 2-digit & 0 RNG drift
+  const rng0 = base.rngState;
+  const hr0 = base.hrRngState;
+  const clue = deriveDormLuckyNumber(base);
+  assert.match(clue.luckyNumber, /^\d{2}$/);
+  assert.ok(clue.luckySourceLabel.length > 0);
+  assert.equal(base.rngState, rng0);
+  assert.equal(base.hrRngState, hr0);
+
+  // 2. Stage 1 choices & 0 RNG drift
+  const s1 = structuredClone(base);
+  s1.majorEvent = {
+    id: 'lottery_frenzy',
+    title: 'วันหวยออกซอย 9 (หอแตก!)',
+    desc: 'โค้งสุดท้าย',
+    stage: 1,
+    maxStages: 2,
+    startedWeek: 11,
+    pendingChoice: true,
+    summary: '',
+    luckyNumber: clue.luckyNumber,
+    luckySourceLabel: clue.luckySourceLabel,
+    bookieBonus: 2400,
+  };
+
+  // Night before draw: superstitious tenant pulls curtain unless sec_peephole installed
+  const hh1 = s1.households[s1.rooms[r1.roomId].householdId];
+  const p1 = s1.persons[hh1.memberIds[0]];
+  p1.secretTrait = null;
+  p1.trait = 'superstitious';
+  p1.jobId = 'night_guard';
+  assert.equal(getRoomCurtainState(s1, s1.rooms[r1.roomId], 'night'), 'curtain_shady');
+
+  const stage1Choices = getMajorEventChoices(s1, 'lottery_frenzy').map((c) => c.id);
+  assert.deepEqual(stage1Choices, ['ban_bets', 'share_number', 'take_bookie_cut']);
+
+  // Resolve Stage 1: take_bookie_cut (+2,400 cash, 0 RNG drift, stays at stage 1 for Week 2 draw)
+  const rBookie = resolveMajorEvent(s1, 'take_bookie_cut');
+  assert.equal(rBookie.ok, true);
+  assert.equal(rBookie.state.cash, s1.cash + 2400);
+  assert.equal(rBookie.state.majorEvent.stage, 1);
+  assert.equal(rBookie.state.majorEvent.pendingChoice, false);
+  assert.equal(rBookie.state.majorEvent.chosen, 'take_bookie_cut');
+  assert.equal(rBookie.state.rngState, rng0);
+  assert.equal(rBookie.state.hrRngState, hr0);
+
+  // 3. Advance week -> Stage 2 draw runs cleanly across seeds (verify big_winner, wiped_out arrears cap <= 1, bookie_fled Stage-2 choices)
+  const seenOutcomes = new Set();
+  for (let seedOffset = 0; seedOffset < 40 && seenOutcomes.size < 3; seedOffset += 1) {
+    const probe = structuredClone(rBookie.state);
+    probe.seed = 88042 + seedOffset;
+    const afterTick = tickWeek(probe).state;
+    const mev2 = afterTick.majorEvent;
+    assert.ok(mev2 && mev2.id === 'lottery_frenzy' && mev2.stage === 2, 'must advance to Stage 2 draw');
+    assert.match(mev2.drawNumber, /^\d{2}$/);
+    seenOutcomes.add(mev2.outcome);
+
+    if (mev2.outcome === 'wiped_out') {
+      const arrearsCount = Object.values(afterTick.households).filter((h) => (h.rentArrears || 0) > 0).length;
+      assert.ok(arrearsCount <= 1, `small dorm arrears cap must be <= 1, got ${arrearsCount}`);
+    } else if (mev2.outcome === 'bookie_fled') {
+      assert.equal(mev2.pendingChoice, true);
+      const s2Choices = getMajorEventChoices(afterTick, 'lottery_frenzy').map((c) => c.id);
+      assert.deepEqual(s2Choices, ['compensate_tenants', 'abandon_bookie']);
+      const compRes = resolveMajorEvent(afterTick, 'compensate_tenants');
+      assert.equal(compRes.ok, true);
+      assert.equal(compRes.state.majorEvent, null, 'resolving Stage 2 clears majorEvent');
+      assert.equal(compRes.state.majorEventCooldown, 8);
+    }
+  }
+  assert.equal(seenOutcomes.has('big_winner'), true, 'must cover big_winner outcome');
+  assert.equal(seenOutcomes.has('wiped_out'), true, 'must cover wiped_out outcome');
+  assert.equal(seenOutcomes.has('bookie_fled'), true, 'must cover bookie_fled outcome');
+
+  // 4. NLFH1 save round-trip preserves lottery_frenzy fields with 0 NaN
+  const code = exportSaveCode(rBookie.state);
+  const loaded = importSaveCode(code);
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.majorEvent.id, 'lottery_frenzy');
+  assert.equal(loaded.state.majorEvent.luckyNumber, clue.luckyNumber);
+  assert.equal(loaded.state.majorEvent.bookieBonus, 2400);
+});
+
+test('lottery_frenzy landlord betting: 3 fixed tiers, ban_bets blocks bookie, 1-bet cap, anti-save-scum, won/lost/scammed settlement & NLFH1 round-trip (0 RNG drift)', () => {
+  let base = createInitialState(88055);
+  base.cash = 10000;
+  base.week = 11;
+  base = buildStairs(base, 2).state;
+  const r1 = buildRoom(base, 2, 0, 1); base = r1.state;
+  base = acceptApplicant(base, base.applicants[0].id, r1.roomId).state;
+
+  const clue = deriveDormLuckyNumber(base);
+  const makeStage1 = (committedRoll, chosen = null) => {
+    const s = structuredClone(base);
+    s.majorEvent = {
+      id: 'lottery_frenzy',
+      title: 'วันหวยออกซอย 9 (หอแตก!)',
+      desc: 'โค้งสุดท้าย',
+      stage: 1,
+      maxStages: 2,
+      startedWeek: 11,
+      pendingChoice: !chosen,
+      chosen,
+      summary: '',
+      luckyNumber: clue.luckyNumber,
+      luckySourceLabel: clue.luckySourceLabel,
+      bookieBonus: 2400,
+      committedRoll,
+      playerBet: null,
+    };
+    return s;
+  };
+
+  // 1. Guards: INSUFFICIENT_CASH, BOOKIE_BANNED, ALREADY_BET, 0 RNG drift
+  const poor = makeStage1(10);
+  poor.cash = 50;
+  assert.equal(placeLotteryBet(poor, 'ticket_100').error, 'INSUFFICIENT_CASH');
+
+  const banned = makeStage1(10, 'ban_bets');
+  const bannedOpts = getLotteryBetOptions(banned);
+  assert.equal(bannedOpts.find((o) => o.id === 'bookie_500').disabledReason, 'BOOKIE_BANNED');
+  assert.equal(placeLotteryBet(banned, 'bookie_500').error, 'BOOKIE_BANNED');
+
+  const rng0 = base.rngState;
+  const hr0 = base.hrRngState;
+  const betWinStart = makeStage1(10, 'share_number'); // roll 10 < 45 -> big_winner
+  const betRes = placeLotteryBet(betWinStart, 'ticket_500');
+  assert.equal(betRes.ok, true);
+  assert.equal(betRes.state.cash, betWinStart.cash - 500);
+  assert.equal(betRes.state.rngState, rng0, 'placeLotteryBet must have 0 rngState drift');
+  assert.equal(betRes.state.hrRngState, hr0, 'placeLotteryBet must have 0 hrRngState drift');
+  assert.equal(placeLotteryBet(betRes.state, 'ticket_100').error, 'ALREADY_BET');
+
+  // 2. Anti-save-scum: drawNumber with bet === drawNumber without bet for same committedRoll
+  const noBetAfter = tickWeek(makeStage1(10, 'share_number')).state;
+  const withBetAfter = tickWeek(betRes.state).state;
+  assert.equal(withBetAfter.majorEvent.drawNumber, noBetAfter.majorEvent.drawNumber);
+  assert.equal(withBetAfter.majorEvent.playerBet.result, 'won');
+  assert.equal(withBetAfter.majorEvent.playerBet.wonAmount, 4500);
+
+  // 3. Lost settlement (roll 85 -> wiped_out)
+  const betLoseStart = placeLotteryBet(makeStage1(85, 'share_number'), 'ticket_100').state;
+  const lostAfter = tickWeek(betLoseStart).state;
+  assert.equal(lostAfter.majorEvent.playerBet.result, 'lost');
+  assert.equal(lostAfter.majorEvent.playerBet.wonAmount, 0);
+
+  // 4. Scammed settlement (bookie_500 + take_bookie_cut + roll 10 < 45 -> bookie_fled)
+  const betScamStart = placeLotteryBet(makeStage1(10, 'take_bookie_cut'), 'bookie_500').state;
+  assert.ok(betScamStart.heat > base.heat);
+  const scamAfter = tickWeek(betScamStart).state;
+  assert.equal(scamAfter.majorEvent.outcome, 'bookie_fled');
+  assert.equal(scamAfter.majorEvent.playerBet.result, 'scammed');
+  assert.equal(scamAfter.majorEvent.playerBet.wonAmount, 0);
+
+  // 5. NLFH1 round-trip preserves playerBet & committedRoll with 0 NaN
+  const code = exportSaveCode(betRes.state);
+  const loaded = importSaveCode(code);
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.majorEvent.committedRoll, 10);
+  assert.equal(loaded.state.majorEvent.playerBet.tierId, 'ticket_500');
+  assert.equal(loaded.state.majorEvent.playerBet.cost, 500);
+});
+
+test('share_circle major event: 3-week arc, 2 installments + forfeit guard, peek-catch freeze, host-gone dissolve, arrears cap & NLFH1 round-trip (0 RNG drift)', () => {
+  let base = createInitialState(88066);
+  base.cash = 10000;
+  base.week = 11;
+  base = buildStairs(base, 2).state;
+  const r1 = buildRoom(base, 2, 0, 1); base = r1.state;
+  const r2 = buildRoom(base, 2, 1, 1); base = r2.state;
+  const r3 = buildRoom(base, 2, 2, 1); base = r3.state;
+  base = acceptApplicant(base, base.applicants[0].id, r1.roomId).state;
+  base = acceptApplicant(base, base.applicants[0].id, r2.roomId).state;
+  base = acceptApplicant(base, base.applicants[0].id, r3.roomId).state;
+
+  const makeShareStage1 = (committedRoll) => {
+    const s = structuredClone(base);
+    s.majorEvent = {
+      id: 'share_circle',
+      title: 'วงแชร์บ้านซอย 9',
+      desc: 'เปิดวงแชร์',
+      stage: 1,
+      maxStages: 3,
+      startedWeek: 11,
+      pendingChoice: true,
+      summary: '',
+      hostRoomId: r1.roomId,
+      shareInstallment: 600,
+      sharePaid: 0,
+      sharePayout: 2400,
+      shareForfeited: false,
+      sharePeekCaught: false,
+      committedRoll,
+    };
+    return s;
+  };
+
+  // 1. ban_circle closes immediately with 0 RNG drift
+  const rng0 = base.rngState;
+  const hr0 = base.hrRngState;
+  const bannedRes = resolveMajorEvent(makeShareStage1(20), 'ban_circle');
+  assert.equal(bannedRes.ok, true);
+  assert.equal(bannedRes.state.majorEvent, null);
+  assert.equal(bannedRes.state.rngState, rng0);
+  assert.equal(bannedRes.state.hrRngState, hr0);
+
+  // 2. Clean payout path (committedRoll = 80 >= 45): Stage 1 join (-600) -> Stage 2 (-600) -> Stage 3 (+2400)
+  const j1 = resolveMajorEvent(makeShareStage1(80), 'join_hand');
+  assert.equal(j1.ok, true);
+  assert.equal(j1.state.majorEvent.sharePaid, 600);
+  assert.equal(j1.state.rngState, rng0);
+  assert.equal(j1.state.hrRngState, hr0);
+
+  const j2 = tickWeek(j1.state).state;
+  assert.equal(j2.majorEvent.stage, 2);
+  assert.equal(j2.majorEvent.sharePaid, 1200);
+  assert.equal(j2.majorEvent.shareForfeited, false);
+  // Host pulls curtain at night during Stage 2
+  assert.equal(getRoomCurtainState(j2, j2.rooms[r1.roomId], 'night'), 'curtain_shady');
+
+  const j3 = tickWeek(j2).state;
+  assert.equal(j3.majorEvent.stage, 3);
+  assert.equal(j3.majorEvent.outcome, 'payout_clean');
+  assert.equal(hasAnyNaN(j3), false);
+
+  // 3. Insufficient cash on Stage 2 forfeits cleanly without negative cash
+  const poorJ1 = resolveMajorEvent(makeShareStage1(80), 'join_hand').state;
+  poorJ1.cash = 100;
+  const poorJ2 = tickWeek(poorJ1).state;
+  assert.equal(poorJ2.majorEvent.shareForfeited, true);
+  assert.ok(poorJ2.cash >= 0 && Number.isFinite(poorJ2.cash));
+
+  // 4. Peek-catch intervention: sec_peephole on hostRoom catches fleeing host (roll=15 < 45) at Stage 2 -> freeze_circle refunds & closes
+  let peekStart = makeShareStage1(15);
+  peekStart = buyFurniture(peekStart, r1.roomId, 'sec_peephole').state;
+  const pJ1 = resolveMajorEvent(peekStart, 'join_hand').state;
+  const pJ2 = tickWeek(pJ1).state;
+  assert.equal(pJ2.majorEvent.stage, 2);
+  assert.equal(pJ2.majorEvent.sharePeekCaught, true);
+  assert.equal(pJ2.majorEvent.pendingChoice, true);
+  const cashBeforeFreeze = pJ2.cash;
+  const freezeRes = resolveMajorEvent(pJ2, 'freeze_circle');
+  assert.equal(freezeRes.ok, true);
+  assert.equal(freezeRes.state.cash, cashBeforeFreeze + 1200);
+  assert.equal(freezeRes.state.majorEvent, null);
+
+  // 5. Host fled path (no peephole, roll=15 < 45): arrears cap <= 1 in small dorm
+  const fJ1 = resolveMajorEvent(makeShareStage1(15), 'allow_circle').state;
+  const fJ2 = tickWeek(fJ1).state;
+  const fJ3 = tickWeek(fJ2).state;
+  assert.equal(fJ3.majorEvent.outcome, 'host_fled');
+  const arrearsCount = Object.values(fJ3.households).filter((h) => (h.rentArrears || 0) > 0).length;
+  assert.ok(arrearsCount <= 1, `small dorm arrears cap must be <= 1, got ${arrearsCount}`);
+
+  // 6. Host vanished mid-circle -> dissolves cleanly as host_gone with 0 NaN
+  const vanishS = resolveMajorEvent(makeShareStage1(80), 'join_hand').state;
+  vanishS.rooms[r1.roomId].householdId = null;
+  const afterVanish = tickWeek(vanishS).state;
+  assert.equal(afterVanish.majorEvent.outcome, 'host_gone');
+  assert.equal(hasAnyNaN(afterVanish), false);
+
+  // 7. NLFH1 round-trip preserves share_circle fields with 0 NaN
+  const code = exportSaveCode(j2);
+  const loaded = importSaveCode(code);
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.majorEvent.id, 'share_circle');
+  assert.equal(loaded.state.majorEvent.hostRoomId, r1.roomId);
+  assert.equal(loaded.state.majorEvent.sharePaid, 1200);
+});
+
+test('pokdeng minigame: 52 unique cards, Thai hand scoring, 3x reserve, 3/wk quota, escrow, police raid & NLFH1 round-trip (0 RNG drift)', () => {
+  // 1. Deck integrity: 52 unique cards
+  const deck = buildPokDengDeck(20261226);
+  assert.equal(deck.length, 52);
+  assert.equal(new Set(deck.map((c) => c.id)).size, 52);
+
+  // 2. Hand scoring & comparisons
+  const pok9x2 = evaluatePokDengHand([
+    { rank: '4', suit: 'hearts' },
+    { rank: '5', suit: 'hearts' },
+  ]);
+  assert.equal(pok9x2.isPok, true);
+  assert.equal(pok9x2.points, 9);
+  assert.equal(pok9x2.mult, 2);
+
+  const pok8 = evaluatePokDengHand([
+    { rank: 'A', suit: 'spades' },
+    { rank: '7', suit: 'clubs' },
+  ]);
+  assert.equal(pok8.isPok, true);
+  assert.equal(pok8.points, 8);
+  assert.equal(comparePokDengHands(pok9x2, pok8), 'win');
+
+  const tong = evaluatePokDengHand([
+    { rank: '9', suit: 'spades' },
+    { rank: '9', suit: 'hearts' },
+    { rank: '9', suit: 'clubs' },
+  ]);
+  assert.equal(tong.special, 'tong');
+  assert.equal(tong.mult, 5);
+  assert.equal(comparePokDengHands(pok8, tong), 'win', 'Pok 8 beats 3-card Tong');
+
+  const yellow = evaluatePokDengHand([
+    { rank: 'J', suit: 'spades' },
+    { rank: 'Q', suit: 'hearts' },
+    { rank: 'K', suit: 'clubs' },
+  ]);
+  assert.equal(yellow.special, 'yellow');
+  assert.equal(yellow.mult, 3);
+  assert.equal(comparePokDengHands(tong, yellow), 'win');
+
+  // 3. Reserve guard, upfront escrow, weekly quota (3/wk), 0 RNG drift, no negative cash / NaN
+  let s = createInitialState(88077);
+  s.cash = 10000;
+  s.week = 12;
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  s = acceptApplicant(s, s.applicants[0].id, r1.roomId).state;
+
+  const poor = structuredClone(s);
+  poor.cash = 250; // < 100 * 3
+  assert.equal(startPokDengHand(poor, 100).error, 'INSUFFICIENT_RESERVE');
+
+  const rng0 = s.rngState;
+  const hr0 = s.hrRngState;
+  for (let handIdx = 0; handIdx < 3; handIdx += 1) {
+    const dealt = startPokDengHand(s, 300);
+    assert.equal(dealt.ok, true);
+    assert.equal(dealt.state.rngState, rng0, 'startPokDengHand must have 0 rngState drift');
+    assert.equal(dealt.state.hrRngState, hr0, 'startPokDengHand must have 0 hrRngState drift');
+    const allDealtIds = [...dealt.session.playerCards, ...dealt.session.dealerCards].map((c) => c.id);
+    assert.equal(new Set(allDealtIds).size, 4, 'no duplicate cards dealt');
+
+    let nextState = dealt.state;
+    if (dealt.session.phase === 'playing') {
+      const actRes = resolvePokDengAction(nextState, dealt.session, handIdx % 2 === 0 ? 'draw' : 'stand');
+      assert.equal(actRes.ok, true);
+      assert.equal(actRes.session.phase, 'settled');
+      nextState = actRes.state;
+    }
+    assert.ok(nextState.cash >= 0 && Number.isFinite(nextState.cash));
+    assert.equal(hasAnyNaN(nextState), false);
+    s = nextState;
+  }
+
+  // 4th hand in same week blocked by quota; resets next week
+  assert.equal(getPokDengQuota(s).remaining, 0);
+  assert.equal(startPokDengHand(s, 100).error, 'QUOTA_EXCEEDED');
+  assert.equal(s.rngState, rng0);
+  assert.equal(s.hrRngState, hr0);
+
+  // 4. NLFH1 save round-trip preserves pokdeng counters with 0 NaN
+  const code = exportSaveCode(s);
+  const loaded = importSaveCode(code);
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.pokdengWeek, 12);
+  assert.equal(loaded.state.pokdengHandsThisWeek, 3);
+  assert.equal(loaded.state.pokdengSeq, 3);
 });

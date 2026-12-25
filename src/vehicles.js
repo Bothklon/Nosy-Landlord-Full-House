@@ -12,6 +12,7 @@
 import { el, thaiLabel } from './core/scene-kit.js';
 import { fnv1a } from './rng.js';
 import {
+  getBasementItemDepth,
   getParkingAmenities,
   getParkingAmenity,
   getParkingBayIds,
@@ -19,7 +20,7 @@ import {
   getCurbParkedList,
   VALID_VEHICLE_TYPES,
 } from './engine.js';
-import { B1_GROUND_GAP, B1_HEIGHT } from './theme/dorm-scenes.js';
+import { B1_GROUND_GAP, B1_HEIGHT, BASEMENT_FLOOR_STEP } from './theme/dorm-scenes.js';
 
 export const VEHICLE_CURB_LANE_OFFSET_Y = 48;
 export const VEHICLE_DRIVE_LANE_OFFSET_Y = 76;
@@ -32,10 +33,32 @@ export const OVERFLOW_BADGE_HIT_H = 68;
 const DRIVE_SPEED_WORLD_PER_SEC = 115;
 export const MAX_CONCURRENT_RAMP_TRIPS = 5;
 
+// Layered Paper-Cut Shadow Box vehicle palettes: { main, shade, trim } (color-block separation, no thick black outlines)
 const BODY_PALETTES = Object.freeze({
-  scooter: ['#D95C66', '#2A727E', '#E3A72F', '#5C8D76', '#D47A42', '#4D6B99'],
-  sedan: ['#D95C66', '#2A727E', '#E3A72F', '#4E7AA8', '#6B8F71', '#C86D51'],
-  pickup: ['#3D5A73', '#2A727E', '#C45B4B', '#7B6854', '#4B7258', '#B8842E'],
+  scooter: [
+    { main: '#D95C66', shade: '#B2414C', trim: '#F4A9AF' },
+    { main: '#2A727E', shade: '#1D525C', trim: '#78B6BE' },
+    { main: '#E3A72F', shade: '#BD8319', trim: '#F9D687' },
+    { main: '#5C8D76', shade: '#416956', trim: '#A3CAB7' },
+    { main: '#D47A42', shade: '#AB5B2B', trim: '#F2B58D' },
+    { main: '#4D6B99', shade: '#354E75', trim: '#9AB3D6' },
+  ],
+  sedan: [
+    { main: '#D95C66', shade: '#B2414C', trim: '#F5ADB3' },
+    { main: '#2A727E', shade: '#1D525C', trim: '#7BB8C0' },
+    { main: '#E3A72F', shade: '#BD8319', trim: '#F9D687' },
+    { main: '#4E7AA8', shade: '#365A80', trim: '#9EC0E0' },
+    { main: '#6B8F71', shade: '#4D6B52', trim: '#AECAB3' },
+    { main: '#C86D51', shade: '#9E4E36', trim: '#EBA893' },
+  ],
+  pickup: [
+    { main: '#3D5A73', shade: '#293F54', trim: '#84A3BD' },
+    { main: '#2A727E', shade: '#1D525C', trim: '#7BB8C0' },
+    { main: '#C45B4B', shade: '#9A4032', trim: '#E89D91' },
+    { main: '#7B6854', shade: '#594A3A', trim: '#B8A590' },
+    { main: '#4B7258', shade: '#34523E', trim: '#92B89E' },
+    { main: '#B8842E', shade: '#8E621C', trim: '#E6BD74' },
+  ],
 });
 
 function clearChildren(node) {
@@ -77,12 +100,13 @@ export function computeCurbSlotCenters(bounds, bX, slotLeftX) {
 }
 
 /**
- * Builds a flat papercut SVG vehicle anchored at (0, 0) = ground contact center.
- * Zero <filter>, zero blur(), zero .innerHTML.
+ * Builds a Layered Paper-Cut Shadow Box SVG vehicle anchored at (0, 0) = ground contact center.
+ * Multi-layer cardstock separation + crisp offset cast shadows + cream paper-edge highlights.
+ * Zero thick black outlines, zero <filter>, zero blur(), zero .innerHTML.
  */
 export function buildVehicleSvg(vehicleType, personId, { facing = 1, pressureLevel = 0, policy = 'warn', className = 'live-vehicle' } = {}) {
   const vt = VALID_VEHICLE_TYPES.includes(vehicleType) ? vehicleType : 'sedan';
-  const bodyCol = pickVehicleColor(vt, personId);
+  const pal = pickVehicleColor(vt, personId);
   const g = el('g', {
     class: `${className} live-vehicle-${vt}`,
     'data-vehicle-type': vt,
@@ -95,125 +119,191 @@ export function buildVehicleSvg(vehicleType, personId, { facing = 1, pressureLev
     transform: facing < 0 ? 'scale(-1 1)' : 'scale(1 1)',
   });
 
+  // Natural semi-realistic proportion scale relative to tenants (61px) & alley pets (19px),
+  // kept inside an inner group so horizontal flip on .vehicle-body never overwrites it,
+  // and width stays strictly < CURB_MIN_SPACING_WORLD (84px).
+  const artScale = vt === 'scooter'
+    ? 'scale(1.22 1.28)'
+    : (vt === 'pickup' ? 'scale(1.14 1.34)' : 'scale(1.18 1.32)');
+  const artG = el('g', { class: 'vehicle-art', transform: artScale });
+  bodyWrap.appendChild(artG);
+
   if (vt === 'scooter') {
-    // Ground contact shadow oval (flat opacity, no blur)
-    bodyWrap.appendChild(el('ellipse', { cx: 0, cy: -1, rx: 16, ry: 2.6, fill: '#14233C', opacity: 0.28 }));
-    // Rear & front wheels
-    bodyWrap.appendChild(el('circle', { cx: -10, cy: -5.5, r: 5, fill: '#14233C' }));
-    bodyWrap.appendChild(el('circle', { cx: 10, cy: -5.5, r: 5, fill: '#14233C' }));
-    bodyWrap.appendChild(el('circle', { cx: -10, cy: -5.5, r: 2.1, fill: '#D7E3F0' }));
-    bodyWrap.appendChild(el('circle', { cx: 10, cy: -5.5, r: 2.1, fill: '#D7E3F0' }));
-    // Scooter deck & rear cowl
-    bodyWrap.appendChild(el('path', {
-      d: 'M-15 -7 L-13 -14 L-3 -14 L0 -9 L8 -9 L10 -18 L13 -18 L12 -7 Z',
-      fill: bodyCol,
-      stroke: '#14233C',
-      'stroke-width': 1.4,
-      'stroke-linejoin': 'round',
+    // 1. Ground contact shadow + offset cardstock shadow silhouette
+    artG.appendChild(el('ellipse', { cx: 0.5, cy: -1, rx: 16.5, ry: 2.6, fill: '#0E1A2E', opacity: 0.34 }));
+    artG.appendChild(el('path', {
+      d: 'M-14 -5.5 L-12 -13.5 L-2 -13.5 L1 -8 L8.5 -8 L10.5 -17.5 L14 -17.5 L13.5 -5.5 Z',
+      fill: '#0E1A2E',
+      opacity: 0.24,
     }));
-    // Seat & handlebar + headlight
-    bodyWrap.appendChild(el('rect', { x: -12.5, y: -16.5, width: 10, height: 3.2, rx: 1.4, fill: '#2B3A4D' }));
-    bodyWrap.appendChild(el('path', { d: 'M8 -18 L14 -19.5', stroke: '#14233C', 'stroke-width': 2.1, 'stroke-linecap': 'round' }));
-    bodyWrap.appendChild(el('rect', { x: 12.5, y: -17.5, width: 3, height: 3.2, rx: 1, fill: '#FFF3B8' }));
+    // 2. Layered paper-cut wheels (deep navy tire + warm cream cardstock rim + hub dot)
+    artG.appendChild(el('circle', { cx: -10, cy: -5.5, r: 5.1, fill: '#182840' }));
+    artG.appendChild(el('circle', { cx: 10, cy: -5.5, r: 5.1, fill: '#182840' }));
+    artG.appendChild(el('circle', { cx: -10, cy: -5.5, r: 2.5, fill: '#F4EBDD' }));
+    artG.appendChild(el('circle', { cx: 10, cy: -5.5, r: 2.5, fill: '#F4EBDD' }));
+    artG.appendChild(el('circle', { cx: -10, cy: -5.5, r: 1, fill: '#2B4160' }));
+    artG.appendChild(el('circle', { cx: 10, cy: -5.5, r: 1, fill: '#2B4160' }));
+    // 3. Lower chassis / footwell skirt (darker cardstock layer)
+    artG.appendChild(el('path', {
+      d: 'M-15.5 -6.5 L-13.5 -11 L12.5 -11 L12.5 -6.5 Z',
+      fill: pal.shade,
+    }));
+    // 4. Main scooter cowl & legshield (color-block cardstock, no thick dark stroke)
+    artG.appendChild(el('path', {
+      d: 'M-15.5 -8.5 L-13.5 -14.5 L-3 -14.5 L0 -9.5 L7.5 -9.5 L9.8 -18.5 L13.2 -18.5 L12.2 -8.5 Z',
+      fill: pal.main,
+    }));
+    // 5. Cream paper-edge highlight along top cowl & front shield
+    artG.appendChild(el('path', {
+      d: 'M-13 -14.2 L-3.5 -14.2 M10.2 -18 L12.8 -18',
+      stroke: '#FFFDF7',
+      'stroke-width': 1.2,
+      'stroke-linecap': 'round',
+      opacity: 0.65,
+    }));
+    // 6. Layered leather seat + handlebar + cream headlight housing
+    artG.appendChild(el('rect', { x: -13, y: -17, width: 10.5, height: 3.4, rx: 1.6, fill: '#3E2E26' }));
+    artG.appendChild(el('rect', { x: -12, y: -16.6, width: 8.5, height: 1.2, rx: 0.6, fill: '#7A5A46' }));
+    artG.appendChild(el('path', { d: 'M8.5 -18.5 L13.5 -20', stroke: '#2B3E59', 'stroke-width': 2, 'stroke-linecap': 'round' }));
+    artG.appendChild(el('circle', { cx: 8.5, cy: -18.5, r: 1.3, fill: '#F4EBDD' }));
+    artG.appendChild(el('rect', { x: 12.2, y: -17.8, width: 3.2, height: 3.6, rx: 1.2, fill: '#FFFDF7' }));
+    artG.appendChild(el('rect', { x: 13.4, y: -17.2, width: 2.2, height: 2.4, rx: 0.8, fill: '#FFE885' }));
+    artG.appendChild(el('rect', { x: -15.8, y: -13.5, width: 2, height: 2.6, rx: 0.8, fill: '#E85D68' }));
   } else if (vt === 'pickup') {
-    // Ground contact shadow
-    bodyWrap.appendChild(el('ellipse', { cx: 0, cy: -1, rx: 34, ry: 3.4, fill: '#14233C', opacity: 0.28 }));
-    // Cargo bed + lower chassis
-    bodyWrap.appendChild(el('rect', {
-      x: -35,
-      y: -19,
-      width: 70,
-      height: 13.5,
-      rx: 3.5,
-      fill: bodyCol,
-      stroke: '#14233C',
-      'stroke-width': 1.4,
+    // 1. Ground contact shadow + offset cardstock backing silhouette
+    artG.appendChild(el('ellipse', { cx: 0.8, cy: -1, rx: 34.5, ry: 3.4, fill: '#0E1A2E', opacity: 0.34 }));
+    artG.appendChild(el('path', {
+      d: 'M-33.5 -17.5 L-1.5 -17.5 L1.5 -28 L19.5 -28 L25.5 -17.5 L36.5 -17.5 L36.5 -4.5 L-33.5 -4.5 Z',
+      fill: '#0E1A2E',
+      opacity: 0.22,
     }));
-    // Bed liner top rail
-    bodyWrap.appendChild(el('rect', { x: -33, y: -20.5, width: 28, height: 2.5, rx: 1, fill: '#263952' }));
-    // Front cab
-    bodyWrap.appendChild(el('path', {
-      d: 'M-3 -19 L0 -29.5 L18 -29.5 L24 -19 Z',
-      fill: bodyCol,
-      stroke: '#14233C',
-      'stroke-width': 1.4,
-      'stroke-linejoin': 'round',
+    // 2. Front cab upper layer + recessed window cutout
+    artG.appendChild(el('path', {
+      d: 'M-3 -19 L0.5 -29.8 L18.5 -29.8 L24.5 -19 Z',
+      fill: pal.main,
     }));
-    // Cab window
-    bodyWrap.appendChild(el('path', {
-      d: 'M1 -20.5 L3 -27 L16.5 -27 L20.5 -20.5 Z',
+    artG.appendChild(el('rect', { x: 1.5, y: -29.6, width: 16.5, height: 1.5, rx: 0.75, fill: '#FFFDF7', opacity: 0.58 }));
+    artG.appendChild(el('path', {
+      d: 'M1 -20.2 L3.2 -27.2 L16.8 -27.2 L20.8 -20.2 Z',
+      fill: '#264C63',
+    }));
+    // Pastel diagonal paper window glint
+    artG.appendChild(el('path', {
+      d: 'M4.2 -26.8 L10.5 -26.8 L7.5 -20.6 L2 -20.6 Z',
       fill: '#BCE6F2',
+      opacity: 0.65,
     }));
-    // Headlight & taillight
-    bodyWrap.appendChild(el('rect', { x: 31.5, y: -16, width: 3.5, height: 4.5, rx: 1, fill: '#FFF3B8' }));
-    bodyWrap.appendChild(el('rect', { x: -35, y: -16, width: 3, height: 4.5, rx: 1, fill: '#E85D68' }));
-    // Wheels
-    bodyWrap.appendChild(el('circle', { cx: -21, cy: -6, r: 6.2, fill: '#14233C' }));
-    bodyWrap.appendChild(el('circle', { cx: 21, cy: -6, r: 6.2, fill: '#14233C' }));
-    bodyWrap.appendChild(el('circle', { cx: -21, cy: -6, r: 2.6, fill: '#D7E3F0' }));
-    bodyWrap.appendChild(el('circle', { cx: 21, cy: -6, r: 2.6, fill: '#D7E3F0' }));
+    // 3. Cargo bed & main lower body (color-block layers)
+    artG.appendChild(el('rect', { x: -35, y: -19.2, width: 70, height: 13.5, rx: 3.5, fill: pal.main }));
+    // Subtle cargo bed rib / crease + top wooden/navy bed rail
+    artG.appendChild(el('rect', { x: -33.5, y: -21, width: 29, height: 2.6, rx: 1, fill: '#263952' }));
+    artG.appendChild(el('rect', { x: -31, y: -18.8, width: 64, height: 1.4, rx: 0.7, fill: '#FFFDF7', opacity: 0.45 }));
+    // Darker lower rocker skirt + vertical cab seam
+    artG.appendChild(el('rect', { x: -35, y: -10.5, width: 70, height: 4.8, rx: 2, fill: pal.shade }));
+    artG.appendChild(el('rect', { x: -3.5, y: -18.5, width: 1.6, height: 12.2, fill: pal.shade, opacity: 0.55 }));
+    // Cream bumper tabs + warm headlight & coral taillight
+    artG.appendChild(el('rect', { x: 32.5, y: -10.2, width: 3.8, height: 3.6, rx: 1.2, fill: '#F4EBDD' }));
+    artG.appendChild(el('rect', { x: -36.2, y: -10.2, width: 3.4, height: 3.6, rx: 1.2, fill: '#F4EBDD' }));
+    artG.appendChild(el('rect', { x: 31.2, y: -16.4, width: 3.8, height: 4.4, rx: 1.2, fill: '#FFFDF7' }));
+    artG.appendChild(el('rect', { x: 32.2, y: -15.8, width: 2.6, height: 3.2, rx: 0.8, fill: '#FFE885' }));
+    artG.appendChild(el('rect', { x: -35.2, y: -16.4, width: 3, height: 4.4, rx: 1, fill: '#E85D68' }));
+    // 4. Recessed wheel-well cutouts + layered paper-cut wheels
+    artG.appendChild(el('circle', { cx: -21, cy: -6.2, r: 7.4, fill: '#122036' }));
+    artG.appendChild(el('circle', { cx: 21, cy: -6.2, r: 7.4, fill: '#122036' }));
+    artG.appendChild(el('circle', { cx: -21, cy: -6, r: 6.2, fill: '#182840' }));
+    artG.appendChild(el('circle', { cx: 21, cy: -6, r: 6.2, fill: '#182840' }));
+    artG.appendChild(el('circle', { cx: -21, cy: -6, r: 2.9, fill: '#F4EBDD' }));
+    artG.appendChild(el('circle', { cx: 21, cy: -6, r: 2.9, fill: '#F4EBDD' }));
+    artG.appendChild(el('circle', { cx: -21, cy: -6, r: 1.1, fill: '#2B4160' }));
+    artG.appendChild(el('circle', { cx: 21, cy: -6, r: 1.1, fill: '#2B4160' }));
   } else {
-    // Sedan
-    bodyWrap.appendChild(el('ellipse', { cx: 0, cy: -1, rx: 31, ry: 3.2, fill: '#14233C', opacity: 0.28 }));
-    // Lower body
-    bodyWrap.appendChild(el('rect', {
-      x: -31,
-      y: -18,
-      width: 62,
-      height: 12.5,
-      rx: 4.5,
-      fill: bodyCol,
-      stroke: '#14233C',
-      'stroke-width': 1.4,
+    // Sedan — Layered Paper-Cut Shadow Box
+    // 1. Ground contact shadow + offset cardstock backing silhouette
+    artG.appendChild(el('ellipse', { cx: 0.8, cy: -1, rx: 31.5, ry: 3.2, fill: '#0E1A2E', opacity: 0.34 }));
+    artG.appendChild(el('path', {
+      d: 'M-29.5 -16.5 L-17.5 -16.5 L-10.5 -26.2 L13.5 -26.2 L21.5 -16.5 L32.5 -16.5 L32.5 -4.5 L-29.5 -4.5 Z',
+      fill: '#0E1A2E',
+      opacity: 0.22,
     }));
-    // Cabin roof
-    bodyWrap.appendChild(el('path', {
-      d: 'M-19 -17.5 L-12 -27.5 L12 -27.5 L20 -17.5 Z',
-      fill: bodyCol,
-      stroke: '#14233C',
-      'stroke-width': 1.4,
-      'stroke-linejoin': 'round',
+    // 2. Cabin roof layer + cream paper-edge highlight + recessed windows
+    artG.appendChild(el('path', {
+      d: 'M-19.5 -17.5 L-12 -27.8 L12 -27.8 L20.5 -17.5 Z',
+      fill: pal.main,
     }));
-    // Windows
-    bodyWrap.appendChild(el('path', {
-      d: 'M-15 -19 L-10 -25.2 L10 -25.2 L15.5 -19 Z',
+    artG.appendChild(el('rect', { x: -11, y: -27.6, width: 22, height: 1.5, rx: 0.75, fill: '#FFFDF7', opacity: 0.6 }));
+    artG.appendChild(el('path', {
+      d: 'M-15.2 -18.8 L-10 -25.4 L10 -25.4 L15.8 -18.8 Z',
+      fill: '#264C63',
+    }));
+    // Diagonal pastel glass reflection + center B-pillar
+    artG.appendChild(el('path', {
+      d: 'M-9 -25 L-2.5 -25 L-6 -19.2 L-13.2 -19.2 Z',
       fill: '#BCE6F2',
+      opacity: 0.62,
     }));
-    bodyWrap.appendChild(el('rect', { x: -1, y: -25.2, width: 2, height: 6.2, fill: bodyCol }));
-    // Headlight & taillight
-    bodyWrap.appendChild(el('rect', { x: 27.5, y: -15, width: 3.5, height: 4, rx: 1, fill: '#FFF3B8' }));
-    bodyWrap.appendChild(el('rect', { x: -31, y: -15, width: 3, height: 4, rx: 1, fill: '#E85D68' }));
-    // Wheels
-    bodyWrap.appendChild(el('circle', { cx: -18, cy: -5.8, r: 5.8, fill: '#14233C' }));
-    bodyWrap.appendChild(el('circle', { cx: 18, cy: -5.8, r: 5.8, fill: '#14233C' }));
-    bodyWrap.appendChild(el('circle', { cx: -18, cy: -5.8, r: 2.5, fill: '#D7E3F0' }));
-    bodyWrap.appendChild(el('circle', { cx: 18, cy: -5.8, r: 2.5, fill: '#D7E3F0' }));
+    artG.appendChild(el('path', {
+      d: 'M2.5 -25 L8.5 -25 L12.5 -19.2 L5.5 -19.2 Z',
+      fill: '#BCE6F2',
+      opacity: 0.45,
+    }));
+    artG.appendChild(el('rect', { x: -1.1, y: -25.6, width: 2.2, height: 7, fill: pal.main }));
+    // 3. Lower body + cream hood/trunk rim + darker lower rocker panel
+    artG.appendChild(el('rect', { x: -31, y: -18.2, width: 62, height: 12.6, rx: 4.5, fill: pal.main }));
+    artG.appendChild(el('rect', { x: -28.5, y: -17.8, width: 57, height: 1.4, rx: 0.7, fill: '#FFFDF7', opacity: 0.48 }));
+    artG.appendChild(el('rect', { x: -31, y: -10.2, width: 62, height: 4.6, rx: 2.2, fill: pal.shade }));
+    // Door crease & side-mirror accent
+    artG.appendChild(el('rect', { x: -1.1, y: -17.5, width: 1.4, height: 11.2, fill: pal.shade, opacity: 0.5 }));
+    artG.appendChild(el('rect', { x: 14.5, y: -19.6, width: 3.4, height: 2.2, rx: 1, fill: pal.shade }));
+    // Cream bumper tabs + warm headlight & coral taillight
+    artG.appendChild(el('rect', { x: 28.5, y: -9.8, width: 3.6, height: 3.4, rx: 1.2, fill: '#F4EBDD' }));
+    artG.appendChild(el('rect', { x: -32.2, y: -9.8, width: 3.4, height: 3.4, rx: 1.2, fill: '#F4EBDD' }));
+    artG.appendChild(el('rect', { x: 27.2, y: -15.4, width: 3.8, height: 4, rx: 1.2, fill: '#FFFDF7' }));
+    artG.appendChild(el('rect', { x: 28.2, y: -14.8, width: 2.6, height: 2.8, rx: 0.8, fill: '#FFE885' }));
+    artG.appendChild(el('rect', { x: -31.2, y: -15.4, width: 3, height: 4, rx: 1, fill: '#E85D68' }));
+    // 4. Recessed wheel-well cutouts + layered paper-cut wheels
+    artG.appendChild(el('circle', { cx: -18, cy: -6, r: 7, fill: '#122036' }));
+    artG.appendChild(el('circle', { cx: 18, cy: -6, r: 7, fill: '#122036' }));
+    artG.appendChild(el('circle', { cx: -18, cy: -5.8, r: 5.8, fill: '#182840' }));
+    artG.appendChild(el('circle', { cx: 18, cy: -5.8, r: 5.8, fill: '#182840' }));
+    artG.appendChild(el('circle', { cx: -18, cy: -5.8, r: 2.7, fill: '#F4EBDD' }));
+    artG.appendChild(el('circle', { cx: 18, cy: -5.8, r: 2.7, fill: '#F4EBDD' }));
+    artG.appendChild(el('circle', { cx: -18, cy: -5.8, r: 1, fill: '#2B4160' }));
+    artG.appendChild(el('circle', { cx: 18, cy: -5.8, r: 1, fill: '#2B4160' }));
   }
 
   g.appendChild(bodyWrap);
 
-  // Pressure / Policy indicator badge on curb-parked vehicles (flat papercut, zero <filter>/blur)
+  // Pressure / Policy indicator badge on curb-parked vehicles (die-cut paper sticker, 12px SVG minimum)
   if (pressureLevel > 0 || policy === 'fine') {
     const isFine = policy === 'fine' || pressureLevel >= 2;
-    const badgeY = vt === 'scooter' ? -27 : -35;
+    const badgeY = vt === 'scooter' ? -33 : -45;
     const badgeG = el('g', {
       class: isFine ? 'curb-status-badge curb-status-fine' : 'curb-status-badge curb-status-warn',
       'data-curb-status': isFine ? 'fine' : 'warn',
       transform: `translate(0 ${badgeY})`,
     });
-    const w = isFine ? 34 : 22;
+    const w = isFine ? 36 : 22;
+    badgeG.appendChild(el('rect', {
+      x: -w / 2 + 1.5,
+      y: -7.5,
+      width: w,
+      height: 16,
+      rx: 4.5,
+      fill: '#0E1A2E',
+      opacity: 0.36,
+    }));
     badgeG.appendChild(el('rect', {
       x: -w / 2,
-      y: -9,
+      y: -9.5,
       width: w,
-      height: 15,
-      rx: 4,
+      height: 16,
+      rx: 4.5,
       fill: isFine ? '#D95C66' : '#F2C14E',
-      stroke: '#14233C',
-      'stroke-width': 1.3,
+      stroke: '#FFFDF7',
+      'stroke-width': 1.5,
     }));
-    badgeG.appendChild(thaiLabel(0, 2.2, isFine ? 'ปรับ' : '!', {
-      size: 11,
+    badgeG.appendChild(thaiLabel(0, 2.5, isFine ? 'ปรับ' : '!', {
+      size: 12,
       fill: isFine ? '#FFFDF7' : '#14233C',
       weight: 800,
     }));
@@ -399,6 +489,7 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
       const lv = Math.max(1, Math.min(3, Math.floor(Number(it.level) || 1)));
       if (lv > maxLevel) maxLevel = lv;
       const cap = lv === 3 ? 50 : (lv === 2 ? 25 : 10);
+      const depthY = (getBasementItemDepth(it) - 1) * BASEMENT_FLOOR_STEP;
       const spec = {
         startSlot,
         slots,
@@ -407,7 +498,8 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
         startIdx: capCursor,
         endIdx: capCursor + cap,
         x: slotLeftX(startSlot) + (slots * DIM.slotW) / 2,
-        y: streetY + B1_GROUND_GAP + 20,
+        y: streetY + B1_GROUND_GAP + 20 + depthY,
+        floorY: b1FloorY + depthY,
         portalEntryX: slotLeftX(startSlot) + 34,
         used: 0,
       };
@@ -434,7 +526,7 @@ export function computeVehicleLayout(state, { DIM, slotLeftX, floorTopY, bounds 
           slotId,
           vehicleType: p.vehicleType,
           x: ownerGarage.portalEntryX,
-          y: b1FloorY,
+          y: ownerGarage.floorY,
           facing: 1,
         });
       }

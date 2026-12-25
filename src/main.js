@@ -3,6 +3,11 @@
  * Connects Engine, TimeController, Save, Redraw, Uniform-Scale Pan/Zoom, Tutorial, and UI.
  */
 
+import {
+  POKDENG_BETS,
+  startPokDengHand,
+  resolvePokDengAction,
+} from './pokdeng.js';
 import { loadDataInBrowser } from './data-store.js';
 import { spawnMascotPetFx } from './pets.js';
 import { createVehicleController } from './vehicles.js';
@@ -21,6 +26,7 @@ import {
   buildCommunalAmenity,
   upgradeCommunalAmenity,
   demolishCommunalAmenity,
+  digBasementFloor,
   petAlleyMascot,
   getUnlockStatus,
   buildRoom,
@@ -40,11 +46,15 @@ import {
   negotiateApplicantDeposit,
   markChatNoticesRead,
   resolveRentDeferChat,
+  startRentChaseDm,
+  resolveChatChannel,
+  isChatRecordNotice,
   replyJuristicChat,
   CHAT_VOUCHER_COST,
   CHAT_INVESTIGATE_COST,
   CHAT_TREAT_COST,
   resolveMajorEvent,
+  placeLotteryBet,
   hireStaff,
   fireStaff,
   manageMapReview,
@@ -340,8 +350,8 @@ if (typeof window !== 'undefined') {
     },
     fastForwardToTod: (targetTod) => {
       const prevSpeed = timeCtrl.getSnapshot().speed;
-      timeCtrl.setSpeed(8);
-      for (let i = 0; i < 120; i += 1) {
+      timeCtrl.setSpeed(4);
+      for (let i = 0; i < 240; i += 1) {
         if (timeCtrl.getSnapshot().timeOfDay === targetTod) break;
         timeCtrl.advance(250);
       }
@@ -1178,8 +1188,37 @@ function handleAction(target) {
       state = res.state;
       persistState(state);
     }
-    uiState.modal = { kind: 'chat', tab: target.dataset.tab || 'feed' };
+    let nextTab = target.dataset.tab || '';
+    if (!nextTab) {
+      const list = Array.isArray(state.chats) ? state.chats : [];
+      const hasUrgentDm = list.some((m) => (
+        m
+        && !isChatRecordNotice(m)
+        && resolveChatChannel(m) === 'dm'
+        && ((m.kind === 'rent_defer' && m.actionState === 'pending')
+          || (m.kind === 'quest' && (m.actionState === 'pending' || m.actionState === 'accepted'))
+          || m.threadStatus === 'pending')
+      ));
+      nextTab = hasUrgentDm ? 'dm' : 'group';
+    }
+    uiState.modal = { kind: 'chat', tab: nextTab };
     renderAll();
+    return;
+  }
+  if (act === 'chaseRentDm') {
+    const roomId = target.dataset.roomId || '';
+    const res = startRentChaseDm(state, roomId);
+    if (!res.ok) {
+      if (res.error === 'ALREADY_DEFERRED') return showToast('ห้องนี้ตกลงผัดจ่ายไว้สัปดาห์หน้าแล้ว');
+      return showToast('ห้องนี้ไม่มียอดค้างค่าเช่า');
+    }
+    if (!res.alreadyOpen) {
+      state = res.state;
+      persistState(state);
+    }
+    uiState.modal = { kind: 'chat', tab: 'dm' };
+    renderAll();
+    showToast(res.alreadyOpen ? 'เปิดแชททวงค่าเช่าที่ค้างอยู่แล้ว' : 'เปิดแชทส่วนตัวทักทวงค่าเช่าแล้ว');
     return;
   }
   if (act === 'openMilestones') {
@@ -1287,6 +1326,60 @@ function handleAction(target) {
     }
     audioSfx.play('coin', { force: true });
     commit(res.state, res.summary || 'จัดการเหตุการณ์ใหญ่เรียบร้อย');
+    return;
+  }
+  if (act === 'placeLotteryBet') {
+    const res = placeLotteryBet(state, target.dataset.betTier);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอสำหรับลงโพยราคานี้');
+      if (res.error === 'BOOKIE_BANNED') return showToast('ประกาศห้ามรับโพยไปแล้ว ฝากเจ้ามือไม่ได้');
+      if (res.error === 'ALREADY_BET') return showToast('ลงโพยงวดนี้ไปแล้ว 1 ครั้ง');
+      return showToast('ปิดรับลงโพยงวดนี้แล้ว');
+    }
+    audioSfx.play('coin', { force: true });
+    commit(res.state, `ลงโพยเลข ${res.bet.number} (-${res.bet.cost.toLocaleString()} บ.) รอลุ้นบ่ายสามครึ่ง!`);
+    return;
+  }
+  if (act === 'openPokDeng') {
+    uiState.modal = { kind: 'pokdeng', bet: POKDENG_BETS[0], session: null };
+    audioSfx.play('click', { force: true });
+    renderAll();
+    return;
+  }
+  if (act === 'pokDengBetSelect') {
+    const b = Number(target.dataset.bet);
+    if (POKDENG_BETS.includes(b) && uiState.modal?.kind === 'pokdeng') {
+      uiState.modal = { ...uiState.modal, bet: b };
+      renderAll();
+    }
+    return;
+  }
+  if (act === 'pokDengDeal') {
+    const b = Number(target.dataset.bet || uiState.modal?.bet || POKDENG_BETS[0]);
+    const res = startPokDengHand(state, b);
+    if (!res.ok) {
+      if (res.error === 'INSUFFICIENT_RESERVE') return showToast(`ต้องมีเงินสำรองอย่างน้อย ${(res.minReserve || b * 3).toLocaleString()} บ. เผื่อโดนเด้ง`);
+      if (res.error === 'QUOTA_EXCEEDED') return showToast('เล่นครบโควตาวงไพ่ 3 ตาในสัปดาห์นี้แล้ว');
+      return showToast('ยังไม่พร้อมเปิดวงป็อกเด้ง');
+    }
+    uiState.modal = { kind: 'pokdeng', bet: b, session: res.session };
+    audioSfx.play(res.session.phase === 'settled' ? 'coin' : 'click', { force: true });
+    commit(res.state, res.session.raided ? 'วงแตก! สายตรวจเคาะประตู!' : undefined);
+    return;
+  }
+  if (act === 'pokDengDraw' || act === 'pokDengStand') {
+    if (uiState.modal?.kind !== 'pokdeng' || !uiState.modal.session) return;
+    const res = resolvePokDengAction(state, uiState.modal.session, act === 'pokDengDraw' ? 'draw' : 'stand');
+    if (!res.ok) return;
+    uiState.modal = { ...uiState.modal, session: res.session };
+    audioSfx.play(res.session.outcome === 'win' ? 'coin' : 'click', { force: true });
+    commit(res.state, res.session.raided ? 'วงแตก! สายตรวจเคาะประตู!' : undefined);
+    return;
+  }
+  if (act === 'pokDengClose') {
+    uiState.modal = null;
+    audioSfx.play('click', { force: true });
+    renderAll();
     return;
   }
   if (act === 'hireStaff') {
@@ -1410,7 +1503,7 @@ function handleAction(target) {
   }
   if (act === 'cycleSpeed') {
     const snap = timeCtrl.getSnapshot();
-    const order = [1, 2, 4, 8];
+    const order = [1, 2, 4];
     const base = snap.speed > 0 ? snap.speed : (snap.lastActiveSpeed || 1);
     const nextSpd = snap.speed === 0
       ? base
@@ -1993,6 +2086,19 @@ function handleAction(target) {
     }
     audioSfx.play('build', { force: true });
     commit(res.state, `ติดตั้ง ${res.amenity?.name || 'ส่วนกลาง'} ชั้น ${zone} เรียบร้อย!`);
+    fitCamera(cameraMode);
+    return;
+  }
+  if (act === 'confirmDigBasement') {
+    const res = digBasementFloor(state);
+    if (!res.ok) {
+      if (res.error === 'LOCKED') return showToast(res.reason || 'ยังไม่ปลดล็อกโซนนี้');
+      if (res.error === 'MAX_DEPTH') return showToast('ขุดลึกสุดแล้ว');
+      return showToast('เงินหอไม่พอขุดชั้นใต้ดิน');
+    }
+    uiState.modal = { kind: 'building', tab: 'communal', zone: res.zone };
+    audioSfx.play('build', { force: true });
+    commit(res.state, `ขุดชั้น ${res.zone} สำเร็จ!`);
     fitCamera(cameraMode);
     return;
   }
@@ -2789,22 +2895,66 @@ sheetEl.addEventListener('change', (ev) => {
   };
   renderAll();
 });
+// Desktop mouse-wheel zoom around cursor (zero conflict with mobile pinch-zoom)
+stageEl.addEventListener('wheel', (ev) => {
+  if (!state || uiState.showTitle) return;
+  ev.preventDefault();
+  const rect = refreshStageRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const cx = ev.clientX - rect.left;
+  const cy = ev.clientY - rect.top;
+  const factor = ev.deltaY < 0 ? 1.12 : (1 / 1.12);
+  cam = zoomAroundPoint(cam, cam.k * factor, cx, cy, rect.width, rect.height, getCachedBounds(state));
+  applyCamera();
+}, { passive: false });
+
 window.addEventListener('keydown', (ev) => {
-  if (uiState.modal?.kind !== 'guideImages') return;
-  if (ev.key === 'ArrowRight') {
-    const cur = Math.floor(Number(uiState.modal.page) || 0);
-    if (cur < GUIDE_PAGES.length - 1) {
-      ev.preventDefault();
-      uiState.modal = { ...uiState.modal, page: cur + 1, zoomed: false };
-      renderAll();
+  const tag = String(ev.target?.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ev.target?.isContentEditable) return;
+
+  if (uiState.modal?.kind === 'guideImages') {
+    if (ev.key === 'ArrowRight') {
+      const cur = Math.floor(Number(uiState.modal.page) || 0);
+      if (cur < GUIDE_PAGES.length - 1) {
+        ev.preventDefault();
+        uiState.modal = { ...uiState.modal, page: cur + 1, zoomed: false };
+        renderAll();
+      }
+      return;
     }
-  } else if (ev.key === 'ArrowLeft') {
-    const cur = Math.floor(Number(uiState.modal.page) || 0);
-    if (cur > 0) {
-      ev.preventDefault();
-      uiState.modal = { ...uiState.modal, page: cur - 1, zoomed: false };
-      renderAll();
+    if (ev.key === 'ArrowLeft') {
+      const cur = Math.floor(Number(uiState.modal.page) || 0);
+      if (cur > 0) {
+        ev.preventDefault();
+        uiState.modal = { ...uiState.modal, page: cur - 1, zoomed: false };
+        renderAll();
+      }
+      return;
     }
+  }
+
+  if (!state || uiState.showTitle) return;
+  if (ev.key === 'Escape' && uiState.modal) {
+    if (uiState.modal.kind === 'pokdeng' && uiState.modal.session?.phase === 'playing') return;
+    ev.preventDefault();
+    uiState.modal = null;
+    renderAll();
+    return;
+  }
+  if (uiState.modal || state.pendingEvent || uiState.monthlyReport) return;
+  if (ev.code === 'Space') {
+    ev.preventDefault();
+    timeCtrl.toggleManualPause();
+    renderAll();
+  } else if (ev.key === '1') {
+    timeCtrl.setSpeed(1);
+    renderAll();
+  } else if (ev.key === '2') {
+    timeCtrl.setSpeed(2);
+    renderAll();
+  } else if (ev.key === '3') {
+    timeCtrl.setSpeed(4);
+    renderAll();
   }
 });
 

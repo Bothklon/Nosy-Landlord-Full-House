@@ -293,6 +293,80 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M12 15.6 V10.4 M9.6 12.6 L12 10.2 L14.4 12.6', fill: 'none', stroke: '#FFFDF7', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
     );
   },
+  applicants: (g) => {
+    g.append(
+      sEl('rect', { x: 4.5, y: 4, width: 15, height: 17, rx: 2.2, fill: '#FFFDF7', stroke: '#14233C', 'stroke-width': 1.5 }),
+      sEl('rect', { x: 8.5, y: 2.4, width: 7, height: 3.2, rx: 1, fill: '#D95C66' }),
+      sEl('circle', { cx: 12, cy: 10.5, r: 2.6, fill: '#2A727E' }),
+      sEl('path', { d: 'M7.5 17.5 C8.2 14.6 15.8 14.6 16.5 17.5 Z', fill: '#2A727E' })
+    );
+  },
+  tenants: (g) => {
+    g.append(
+      sEl('circle', { cx: 9, cy: 8.5, r: 3, fill: '#2A727E', stroke: '#14233C', 'stroke-width': 1.2 }),
+      sEl('path', { d: 'M4 18.5 C4.5 14 13.5 14 14 18.5 Z', fill: '#2A727E', stroke: '#14233C', 'stroke-width': 1.2 }),
+      sEl('circle', { cx: 16, cy: 9.5, r: 2.5, fill: '#F2C14E', stroke: '#14233C', 'stroke-width': 1.2 }),
+      sEl('path', { d: 'M12.5 18.5 C13 15 19.5 15 20 18.5 Z', fill: '#D95C66', stroke: '#14233C', 'stroke-width': 1.2 })
+    );
+  },
+  ticket: (g) => {
+    g.append(
+      sEl('path', {
+        d: 'M3.5 6.5 H20.5 V10 A2 2 0 0 0 20.5 14 V17.5 H3.5 V14 A2 2 0 0 0 3.5 10 Z',
+        fill: '#F2C14E',
+        stroke: '#14233C',
+        'stroke-width': 1.5,
+        'stroke-linejoin': 'round',
+      }),
+      sEl('path', { d: 'M9 7.5 V16.5', stroke: '#9C3540', 'stroke-width': 1.3, 'stroke-dasharray': '2 1.8' }),
+      sEl('polygon', { points: '14.8,9.2 15.7,11.1 17.8,11.4 16.3,12.8 16.7,14.8 14.8,13.8 12.9,14.8 13.3,12.8 11.8,11.4 13.9,11.1', fill: '#D95C66' })
+    );
+  },
+  share_ledger: (g) => {
+    g.append(
+      sEl('rect', { x: 4, y: 3.5, width: 15, height: 17, rx: 2.5, fill: '#FBF5E6', stroke: '#14233C', 'stroke-width': 1.5 }),
+      sEl('path', { d: 'M7.5 8.5 H15.5 M7.5 12.2 H15.5 M7.5 15.9 H12.5', stroke: '#2A727E', 'stroke-width': 1.6, 'stroke-linecap': 'round' }),
+      sEl('circle', { cx: 17.5, cy: 17.5, r: 4, fill: '#F2C14E', stroke: '#14233C', 'stroke-width': 1.4 })
+    );
+  },
+  pokdeng: (g) => {
+    g.append(
+      sEl('rect', { x: 3.5, y: 4, width: 12.5, height: 16.5, rx: 2.2, fill: '#1D3C52', stroke: '#FFFDF8', 'stroke-width': 1.4 }),
+      sEl('rect', { x: 8, y: 3, width: 12.5, height: 17.5, rx: 2.2, fill: '#FFFDF8', stroke: '#14233C', 'stroke-width': 1.5 }),
+      sEl('path', { d: 'M14.25 15.2 C14.25 15.2 10.6 12.6 10.6 10.3 C10.6 9 11.6 8.1 12.8 8.1 C13.5 8.1 14 8.5 14.25 9 C14.5 8.5 15 8.1 15.7 8.1 C16.9 8.1 17.9 9 17.9 10.3 C17.9 12.6 14.25 15.2 14.25 15.2 Z', fill: '#D95C66' })
+    );
+  },
+  suit_spade: (g) => {
+    g.append(
+      sEl('path', { d: 'M12 3 C8 8 4 11 4 14.5 C4 17 6 18.5 8.2 18.5 C9.8 18.5 11 17.6 11.5 16.6 L10.2 21 H13.8 L12.5 16.6 C13 17.6 14.2 18.5 15.8 18.5 C18 18.5 20 17 20 14.5 C20 11 16 8 12 3 Z', fill: '#14233C' })
+    );
+  },
+  suit_heart: (g) => {
+    g.append(
+      sEl('path', { d: 'M12 20.5 C12 20.5 3.5 14.8 3.5 9.2 C3.5 6.2 5.9 4 8.6 4 C10.4 4 11.4 4.9 12 6 C12.6 4.9 13.6 4 15.4 4 C18.1 4 20.5 6.2 20.5 9.2 C20.5 14.8 12 20.5 12 20.5 Z', fill: '#D95C66' })
+    );
+  },
+  suit_diamond: (g) => {
+    g.append(
+      sEl('polygon', { points: '12,3 20,12 12,21 4,12', fill: '#D95C66' })
+    );
+  },
+  suit_club: (g) => {
+    g.append(
+      sEl('circle', { cx: 12, cy: 8.5, r: 3.6, fill: '#14233C' }),
+      sEl('circle', { cx: 8, cy: 13.5, r: 3.6, fill: '#14233C' }),
+      sEl('circle', { cx: 16, cy: 13.5, r: 3.6, fill: '#14233C' }),
+      sEl('path', { d: 'M12 14 L10 21 H14 Z', fill: '#14233C' })
+    );
+  },
+  card_back: (g) => {
+    g.append(
+      sEl('rect', { x: 4, y: 2.5, width: 16, height: 19, rx: 2.5, fill: '#14233C', stroke: '#FFFDF8', 'stroke-width': 1.4 }),
+      sEl('rect', { x: 6.2, y: 4.7, width: 11.6, height: 14.6, rx: 1.5, fill: '#1D3C52', stroke: '#F2C14E', 'stroke-width': 1.1, 'stroke-dasharray': '2 1.5' }),
+      sEl('polygon', { points: '12,8 15.5,12 12,16 8.5,12', fill: '#D95C66' }),
+      sEl('circle', { cx: 12, cy: 12, r: 1.3, fill: '#F2C14E' })
+    );
+  },
 };
 
 export function createUiIcon(name, size = 16, extraClass = '') {
@@ -306,6 +380,236 @@ export function createUiIcon(name, size = 16, extraClass = '') {
   });
   const g = sEl('g');
   const draw = ICON_SHAPES[name] || ICON_SHAPES.star;
+  draw(g);
+  svg.appendChild(g);
+  return svg;
+}
+
+/**
+ * Benchmark v3 Die-Cut Papercraft Furniture & Upgrade Icons (64x52 viewBox, zero blur/filter)
+ * Ready for Visual-First 2-column shop/room grids.
+ */
+const FURNITURE_ART = {
+  bed_basic: (g) => {
+    g.append(
+      sEl('rect', { x: 11, y: 24, width: 44, height: 18, rx: 4, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 8, y: 14, width: 8, height: 28, rx: 3, fill: '#8B5A2B', stroke: '#FFFDF8', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 12, y: 22, width: 42, height: 18, rx: 4, fill: '#D95C66', stroke: '#FFFDF8', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 16, y: 17, width: 14, height: 9, rx: 3, fill: '#FFFDF8', stroke: '#CBB796', 'stroke-width': 1.2 }),
+      sEl('rect', { x: 12, y: 34, width: 42, height: 6, rx: 2, fill: '#9C3540' })
+    );
+  },
+  bed_bunk: (g) => {
+    g.append(
+      sEl('rect', { x: 13, y: 11, width: 40, height: 34, rx: 4, fill: '#14233C', opacity: 0.15 }),
+      sEl('rect', { x: 10, y: 8, width: 5, height: 38, rx: 2, fill: '#8B5A2B' }),
+      sEl('rect', { x: 49, y: 8, width: 5, height: 38, rx: 2, fill: '#8B5A2B' }),
+      sEl('rect', { x: 12, y: 14, width: 40, height: 10, rx: 3, fill: '#2A727E', stroke: '#FFFDF8', 'stroke-width': 1.5 }),
+      sEl('rect', { x: 15, y: 11, width: 11, height: 6, rx: 2, fill: '#FFFDF8' }),
+      sEl('rect', { x: 12, y: 30, width: 40, height: 11, rx: 3, fill: '#D95C66', stroke: '#FFFDF8', 'stroke-width': 1.5 }),
+      sEl('rect', { x: 15, y: 27, width: 11, height: 6, rx: 2, fill: '#FFFDF8' }),
+      sEl('path', { d: 'M42 12 V44 M46 12 V44 M42 18 H46 M42 25 H46 M42 32 H46 M42 39 H46', stroke: '#F2C14E', 'stroke-width': 1.8 })
+    );
+  },
+  cool_fan: (g) => {
+    g.append(
+      sEl('ellipse', { cx: 34, cy: 44, rx: 14, ry: 4, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 29, y: 29, width: 6, height: 13, rx: 2, fill: '#2A727E' }),
+      sEl('rect', { x: 20, y: 40, width: 24, height: 5, rx: 2.5, fill: '#14233C', stroke: '#FFFDF8', 'stroke-width': 1.4 }),
+      sEl('circle', { cx: 32, cy: 20, r: 14, fill: '#CFE5E8', stroke: '#14233C', 'stroke-width': 2 }),
+      sEl('circle', { cx: 32, cy: 20, r: 4, fill: '#D95C66' }),
+      sEl('path', { d: 'M32 10 C36 10 38 14 34 17 M42 20 C42 24 38 26 35 22 M32 30 C28 30 26 26 30 23 M22 20 C22 16 26 14 29 18', fill: 'none', stroke: '#2A727E', 'stroke-width': 2.5, 'stroke-linecap': 'round' })
+    );
+  },
+  cool_ac: (g) => {
+    g.append(
+      sEl('rect', { x: 10, y: 15, width: 48, height: 22, rx: 6, fill: '#14233C', opacity: 0.18 }),
+      sEl('rect', { x: 7, y: 12, width: 48, height: 22, rx: 6, fill: '#FFFDF8', stroke: '#14233C', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 13, y: 25, width: 36, height: 4, rx: 2, fill: '#2A727E' }),
+      sEl('circle', { cx: 47, cy: 19, r: 2.3, fill: '#22704C' }),
+      sEl('path', { d: 'M18 39 Q22 44 26 39 M28 39 Q32 44 36 39 M38 39 Q42 44 46 39', stroke: '#5C93A1', 'stroke-width': 2.2, fill: 'none', 'stroke-linecap': 'round' })
+    );
+  },
+  cool_blinds: (g) => {
+    g.append(
+      sEl('rect', { x: 13, y: 11, width: 42, height: 34, rx: 4, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 10, y: 8, width: 42, height: 34, rx: 4, fill: '#85B6C1', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('rect', { x: 8, y: 6, width: 46, height: 5, rx: 2, fill: '#9C6B3B' }),
+      sEl('rect', { x: 10, y: 14, width: 42, height: 4, rx: 1, fill: '#D9A86C' }),
+      sEl('rect', { x: 10, y: 21, width: 42, height: 4, rx: 1, fill: '#E7BE84' }),
+      sEl('rect', { x: 10, y: 28, width: 42, height: 4, rx: 1, fill: '#D9A86C' }),
+      sEl('circle', { cx: 47, cy: 38, r: 2.5, fill: '#9C6B3B' })
+    );
+  },
+  decor_plant: (g) => {
+    g.append(
+      sEl('ellipse', { cx: 34, cy: 44, rx: 12, ry: 3.5, fill: '#14233C', opacity: 0.16 }),
+      sEl('polygon', { points: '23,28 41,28 38,44 26,44', fill: '#D95C66', stroke: '#FFFDF8', 'stroke-width': 1.6 }),
+      sEl('path', { d: 'M32 28 C22 24 18 14 26 10 C30 14 31 20 32 28 Z', fill: '#2A727E', stroke: '#FFFDF8', 'stroke-width': 1.2 }),
+      sEl('path', { d: 'M32 28 C42 24 46 14 38 10 C34 14 33 20 32 28 Z', fill: '#3E8E7E', stroke: '#FFFDF8', 'stroke-width': 1.2 }),
+      sEl('path', { d: 'M32 28 C28 18 30 8 32 6 C34 8 36 18 32 28 Z', fill: '#72B59A' })
+    );
+  },
+  decor_amulet: (g) => {
+    g.append(
+      sEl('rect', { x: 21, y: 10, width: 24, height: 34, rx: 6, fill: '#14233C', opacity: 0.18 }),
+      sEl('rect', { x: 18, y: 7, width: 24, height: 34, rx: 6, fill: '#F2C14E', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('polygon', { points: '30,13 37,24 30,35 23,24', fill: '#D95C66', stroke: '#9B343E', 'stroke-width': 1.4 }),
+      sEl('circle', { cx: 30, cy: 24, r: 3.5, fill: '#FCEEC3' })
+    );
+  },
+  decor_aquarium: (g) => {
+    g.append(
+      sEl('rect', { x: 12, y: 15, width: 44, height: 28, rx: 4, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 9, y: 12, width: 44, height: 28, rx: 4, fill: '#64C4D4', stroke: '#14233C', 'stroke-width': 2 }),
+      sEl('rect', { x: 9, y: 34, width: 44, height: 6, rx: 2, fill: '#E8C091' }),
+      sEl('ellipse', { cx: 28, cy: 24, rx: 6, ry: 3.8, fill: '#D95C66' }),
+      sEl('polygon', { points: '22,24 17,20 17,28', fill: '#D95C66' }),
+      sEl('circle', { cx: 38, cy: 19, r: 2, fill: '#FFFDF8' }),
+      sEl('circle', { cx: 42, cy: 23, r: 1.5, fill: '#FFFDF8' })
+    );
+  },
+  sec_deadbolt: (g) => {
+    g.append(
+      sEl('rect', { x: 20, y: 21, width: 28, height: 22, rx: 5, fill: '#14233C', opacity: 0.18 }),
+      sEl('path', { d: 'M24 21 V14 C24 9 38 9 38 14 V21', fill: 'none', stroke: '#14233C', 'stroke-width': 4, 'stroke-linecap': 'round' }),
+      sEl('rect', { x: 17, y: 19, width: 28, height: 22, rx: 5, fill: '#F2C14E', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('circle', { cx: 31, cy: 28, r: 3.2, fill: '#14233C' }),
+      sEl('rect', { x: 29.6, y: 29, width: 2.8, height: 6, rx: 1, fill: '#14233C' })
+    );
+  },
+  sec_cctv: (g) => {
+    g.append(
+      sEl('rect', { x: 12, y: 12, width: 6, height: 20, rx: 2, fill: '#14233C' }),
+      sEl('path', { d: 'M18 18 L44 12 L48 25 L22 30 Z', fill: '#FFFDF8', stroke: '#14233C', 'stroke-width': 2 }),
+      sEl('circle', { cx: 45, cy: 19, r: 4.5, fill: '#2A727E', stroke: '#14233C', 'stroke-width': 1.5 }),
+      sEl('circle', { cx: 36, cy: 17, r: 2, fill: '#D95C66' })
+    );
+  },
+  sec_peephole: (g) => {
+    g.append(
+      // Offset cast shadow
+      sEl('circle', { cx: 26, cy: 27, r: 14, fill: '#14233C', opacity: 0.16 }),
+      // Brass door peephole ring + glass lens
+      sEl('circle', { cx: 24, cy: 25, r: 13.5, fill: '#F2C14E', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('circle', { cx: 24, cy: 25, r: 8, fill: '#1D3C52', stroke: '#B6841A', 'stroke-width': 1.5 }),
+      sEl('circle', { cx: 24, cy: 25, r: 4.5, fill: '#64C4D4' }),
+      sEl('circle', { cx: 21.8, cy: 22.8, r: 1.8, fill: '#FFFDF8' }),
+      // Spare key silhouette with crimson paper tag
+      sEl('rect', { x: 42, y: 14, width: 12, height: 15, rx: 3, fill: '#D95C66', stroke: '#FFFDF8', 'stroke-width': 1.6 }),
+      sEl('circle', { cx: 48, cy: 19, r: 2, fill: '#FFFDF8' }),
+      sEl('rect', { x: 46, y: 28, width: 4, height: 15, rx: 1.4, fill: '#F2C14E', stroke: '#14233C', 'stroke-width': 1.2 }),
+      sEl('rect', { x: 50, y: 34, width: 4, height: 2.5, rx: 0.8, fill: '#F2C14E' }),
+      sEl('rect', { x: 50, y: 39, width: 3.5, height: 2.5, rx: 0.8, fill: '#F2C14E' })
+    );
+  },
+  work_desk: (g) => {
+    g.append(
+      sEl('rect', { x: 11, y: 24, width: 46, height: 18, rx: 3, fill: '#14233C', opacity: 0.14 }),
+      sEl('rect', { x: 12, y: 26, width: 5, height: 18, rx: 1.5, fill: '#82472C' }),
+      sEl('rect', { x: 47, y: 26, width: 5, height: 18, rx: 1.5, fill: '#82472C' }),
+      sEl('rect', { x: 8, y: 22, width: 48, height: 7, rx: 2.5, fill: '#B86E4B', stroke: '#FFFDF8', 'stroke-width': 1.5 }),
+      sEl('rect', { x: 22, y: 10, width: 20, height: 12, rx: 2, fill: '#14233C', stroke: '#FFFDF8', 'stroke-width': 1.4 }),
+      sEl('rect', { x: 24, y: 12, width: 16, height: 8, rx: 1, fill: '#85B6C1' })
+    );
+  },
+  work_bookshelf: (g) => {
+    g.append(
+      sEl('rect', { x: 16, y: 9, width: 34, height: 38, rx: 3, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 13, y: 6, width: 34, height: 38, rx: 3, fill: '#B86E4B', stroke: '#FFFDF8', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 17, y: 11, width: 6, height: 11, rx: 1, fill: '#D95C66' }),
+      sEl('rect', { x: 24, y: 13, width: 5, height: 9, rx: 1, fill: '#F2C14E' }),
+      sEl('rect', { x: 30, y: 10, width: 6, height: 12, rx: 1, fill: '#2A727E' }),
+      sEl('rect', { x: 16, y: 22, width: 28, height: 3, fill: '#82472C' }),
+      sEl('rect', { x: 18, y: 28, width: 7, height: 11, rx: 1, fill: '#2A727E' }),
+      sEl('rect', { x: 27, y: 30, width: 6, height: 9, rx: 1, fill: '#FFFDF8' }),
+      sEl('rect', { x: 34, y: 27, width: 6, height: 12, rx: 1, fill: '#D95C66' })
+    );
+  },
+  work_minifridge: (g) => {
+    g.append(
+      sEl('rect', { x: 19, y: 11, width: 28, height: 35, rx: 5, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 16, y: 8, width: 28, height: 35, rx: 5, fill: '#CFE5E8', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('line', { x1: 17, y1: 21, x2: 43, y2: 21, stroke: '#14233C', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 37, y: 13, width: 3, height: 5, rx: 1.5, fill: '#14233C' }),
+      sEl('rect', { x: 37, y: 25, width: 3, height: 8, rx: 1.5, fill: '#14233C' })
+    );
+  },
+  comf_rug: (g) => {
+    g.append(
+      sEl('ellipse', { cx: 34, cy: 30, rx: 24, ry: 12, fill: '#14233C', opacity: 0.15 }),
+      sEl('ellipse', { cx: 32, cy: 27, rx: 24, ry: 12, fill: '#D95C66', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('ellipse', { cx: 32, cy: 27, rx: 16, ry: 7.5, fill: '#F2C14E' }),
+      sEl('ellipse', { cx: 32, cy: 27, rx: 8, ry: 3.5, fill: '#FBF4E4' })
+    );
+  },
+  comf_lamp: (g) => {
+    g.append(
+      sEl('ellipse', { cx: 34, cy: 44, rx: 11, ry: 3.5, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 30, y: 22, width: 4, height: 20, rx: 1.5, fill: '#82472C' }),
+      sEl('rect', { x: 22, y: 40, width: 20, height: 5, rx: 2.5, fill: '#14233C' }),
+      sEl('polygon', { points: '22,10 42,10 47,25 17,25', fill: '#F2C14E', stroke: '#FFFDF8', 'stroke-width': 1.8 })
+    );
+  },
+  comf_sofa: (g) => {
+    g.append(
+      sEl('rect', { x: 10, y: 21, width: 48, height: 22, rx: 6, fill: '#14233C', opacity: 0.16 }),
+      sEl('rect', { x: 10, y: 14, width: 44, height: 18, rx: 6, fill: '#2A727E', stroke: '#FFFDF8', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 7, y: 22, width: 50, height: 18, rx: 6, fill: '#3B8A96', stroke: '#FFFDF8', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 14, y: 24, width: 16, height: 10, rx: 3, fill: '#F2C14E' }),
+      sEl('rect', { x: 34, y: 24, width: 16, height: 10, rx: 3, fill: '#D95C66' })
+    );
+  },
+  comf_tv_soundbar: (g) => {
+    g.append(
+      sEl('rect', { x: 11, y: 11, width: 46, height: 26, rx: 4, fill: '#14233C', opacity: 0.18 }),
+      sEl('rect', { x: 8, y: 8, width: 46, height: 26, rx: 4, fill: '#14233C', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('rect', { x: 12, y: 12, width: 38, height: 18, rx: 2, fill: '#5C93A1' }),
+      sEl('rect', { x: 14, y: 38, width: 34, height: 6, rx: 3, fill: '#2A727E', stroke: '#FFFDF8', 'stroke-width': 1.4 })
+    );
+  },
+  pet_condo: (g) => {
+    g.append(
+      sEl('rect', { x: 14, y: 38, width: 36, height: 7, rx: 3, fill: '#B86E4B', stroke: '#FFFDF8', 'stroke-width': 1.5 }),
+      sEl('rect', { x: 20, y: 18, width: 6, height: 22, rx: 2, fill: '#D9A86C' }),
+      sEl('rect', { x: 36, y: 24, width: 6, height: 16, rx: 2, fill: '#D9A86C' }),
+      sEl('rect', { x: 13, y: 12, width: 22, height: 10, rx: 4, fill: '#F2C14E', stroke: '#FFFDF8', 'stroke-width': 1.6 }),
+      sEl('rect', { x: 30, y: 22, width: 18, height: 14, rx: 4, fill: '#D95C66', stroke: '#FFFDF8', 'stroke-width': 1.6 }),
+      sEl('circle', { cx: 39, cy: 29, r: 4, fill: '#14233C' })
+    );
+  },
+  thick_wall: (g) => {
+    g.append(
+      sEl('rect', { x: 12, y: 12, width: 40, height: 30, rx: 3, fill: '#D95C66', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('path', { d: 'M12 22 H52 M12 32 H52 M25 12 V22 M39 22 V32 M25 32 V42', stroke: '#FFFDF8', 'stroke-width': 1.8 })
+    );
+  },
+  seal_door: (g) => {
+    g.append(
+      sEl('rect', { x: 18, y: 8, width: 28, height: 38, rx: 4, fill: '#2A727E', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('rect', { x: 22, y: 12, width: 20, height: 14, rx: 2, fill: '#CFE5E8' }),
+      sEl('circle', { cx: 40, cy: 30, r: 2.5, fill: '#F2C14E' })
+    );
+  },
+  sound_floor: (g) => {
+    g.append(
+      sEl('polygon', { points: '8,30 32,18 56,30 32,42', fill: '#B86E4B', stroke: '#FFFDF8', 'stroke-width': 2 }),
+      sEl('polygon', { points: '16,30 32,22 48,30 32,38', fill: '#F2C14E' })
+    );
+  },
+};
+
+export function createFurnitureIcon(itemId, size = 48, extraClass = '') {
+  const svg = sEl('svg', {
+    viewBox: '0 0 64 52',
+    width: size,
+    height: Math.round(size * 0.8125),
+    class: extraClass ? `ui-furn-icon ${extraClass}` : 'ui-furn-icon',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  const g = sEl('g');
+  const draw = FURNITURE_ART[itemId] || FURNITURE_ART.decor_plant;
   draw(g);
   svg.appendChild(g);
   return svg;

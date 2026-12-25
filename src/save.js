@@ -7,6 +7,8 @@
 
 import {
   FURN_SLOTS,
+  getBasementDepth,
+  getBasementItemDepth,
   SAVE_VERSION,
   GAME_VERSION,
   COMMUNAL_MAX_SLOTS,
@@ -20,6 +22,8 @@ import {
   sanitizeDormName,
   normalizeGiftCode,
   isSystemChatNotice,
+  resolveChatChannel,
+  pruneChatList,
   VALID_VEHICLE_TYPES,
   VALID_CURB_POLICIES,
   DEFAULT_PARKING_FEE,
@@ -120,9 +124,40 @@ export function normalizeState(raw) {
         pendingChoice: Boolean(raw.majorEvent.pendingChoice),
         chosen: typeof raw.majorEvent.chosen === 'string' ? raw.majorEvent.chosen : null,
         summary: String(raw.majorEvent.summary || ''),
+        luckyNumber: typeof raw.majorEvent.luckyNumber === 'string' ? raw.majorEvent.luckyNumber.slice(0, 6) : null,
+        luckySourceLabel: typeof raw.majorEvent.luckySourceLabel === 'string' ? raw.majorEvent.luckySourceLabel.slice(0, 80) : null,
+        drawNumber: typeof raw.majorEvent.drawNumber === 'string' ? raw.majorEvent.drawNumber.slice(0, 6) : null,
+        outcome: typeof raw.majorEvent.outcome === 'string' ? raw.majorEvent.outcome.slice(0, 32) : null,
+        winnerRoomId: typeof raw.majorEvent.winnerRoomId === 'string' ? raw.majorEvent.winnerRoomId.slice(0, 32) : null,
+        bookieBonus: Math.max(0, Math.round(safeNum(raw.majorEvent.bookieBonus, 0))),
+        committedRoll: Number.isInteger(raw.majorEvent.committedRoll) && raw.majorEvent.committedRoll >= 0 && raw.majorEvent.committedRoll < 100
+          ? raw.majorEvent.committedRoll
+          : null,
+        hostRoomId: typeof raw.majorEvent.hostRoomId === 'string' ? raw.majorEvent.hostRoomId.slice(0, 32) : null,
+        shareInstallment: Math.max(0, Math.round(safeNum(raw.majorEvent.shareInstallment, 0))),
+        sharePaid: Math.max(0, Math.round(safeNum(raw.majorEvent.sharePaid, 0))),
+        sharePayout: Math.max(0, Math.round(safeNum(raw.majorEvent.sharePayout, 0))),
+        shareForfeited: Boolean(raw.majorEvent.shareForfeited),
+        sharePeekCaught: Boolean(raw.majorEvent.sharePeekCaught),
+        playerBet: raw.majorEvent.playerBet && typeof raw.majorEvent.playerBet === 'object' && typeof raw.majorEvent.playerBet.tierId === 'string'
+          ? {
+            tierId: String(raw.majorEvent.playerBet.tierId).slice(0, 24),
+            mode: raw.majorEvent.playerBet.mode === 'underground' ? 'underground' : 'official',
+            number: typeof raw.majorEvent.playerBet.number === 'string' ? raw.majorEvent.playerBet.number.slice(0, 6) : '00',
+            cost: Math.max(0, Math.round(safeNum(raw.majorEvent.playerBet.cost, 0))),
+            payout: Math.max(0, Math.round(safeNum(raw.majorEvent.playerBet.payout, 0))),
+            result: ['pending', 'won', 'lost', 'scammed'].includes(raw.majorEvent.playerBet.result)
+              ? raw.majorEvent.playerBet.result
+              : 'pending',
+            wonAmount: Math.max(0, Math.round(safeNum(raw.majorEvent.playerBet.wonAmount, 0))),
+          }
+          : null,
       }
       : null,
     majorEventCooldown: Math.max(0, Math.floor(safeNum(raw.majorEventCooldown, 0))),
+    pokdengWeek: Math.max(0, Math.floor(safeNum(raw.pokdengWeek, 0))),
+    pokdengHandsThisWeek: clamp(Math.floor(safeNum(raw.pokdengHandsThisWeek, 0)), 0, 3),
+    pokdengSeq: Math.max(0, Math.floor(safeNum(raw.pokdengSeq, 0))),
     viralWeeks: Math.max(0, Math.floor(safeNum(raw.viralWeeks, 0))),
     rentDiscountWeeks: Math.max(0, Math.floor(safeNum(raw.rentDiscountWeeks, 0))),
     staff: {
@@ -350,10 +385,12 @@ export function normalizeState(raw) {
   const sanitizeCommunalList = (rawList) => {
     if (!Array.isArray(rawList)) return [];
     const cleaned = [];
-    let used = 0;
+    const usedByDepth = {};
     for (const item of rawList) {
       if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id) continue;
       const slots = clamp(Math.floor(safeNum(item.slots, 1)), 1, communalSlotCap);
+      const depth = getBasementItemDepth(item);
+      const used = usedByDepth[depth] || 0;
       if (used + slots > communalSlotCap) continue;
       const startSlot = clamp(Math.floor(safeNum(item.startSlot, used)), 0, communalSlotCap - slots);
       cleaned.push({
@@ -361,15 +398,19 @@ export function normalizeState(raw) {
         startSlot,
         slots,
         level: clamp(Math.floor(safeNum(item.level, 1)), 1, 3),
+        ...(depth > 1 ? { depth } : {}),
       });
-      used += slots;
+      usedByDepth[depth] = used + slots;
     }
-    return cleaned.sort((a, b) => a.startSlot - b.startSlot);
+    return cleaned.sort((a, b) => (getBasementItemDepth(a) - getBasementItemDepth(b)) || (a.startSlot - b.startSlot));
   };
   out.communal = {
     B1: sanitizeCommunalList(raw.communal?.B1),
     R: sanitizeCommunalList(raw.communal?.R),
   };
+  // Dug basement floors (B2/B3): written only when dug; never shallower than an installed item
+  const basementDepth = out.communal.B1.reduce((m, it) => Math.max(m, getBasementItemDepth(it)), getBasementDepth(raw));
+  if (basementDepth > 1) out.communal.basementDepth = basementDepth;
 
   // Rooms (enforcing FURN_SLOTS Single Source of Truth)
   out.rooms = {};
@@ -380,6 +421,11 @@ export function normalizeState(raw) {
       for (const slot of FURN_SLOTS) {
         const val = r.furniture?.[slot];
         furn[slot] = typeof val === 'string' && val ? val : null;
+      }
+      // Blinds moved from the cooling slot to their own window slot so AC and blinds fit together
+      if (furn.cooling === 'cool_blinds') {
+        furn.window = furn.window || 'cool_blinds';
+        furn.cooling = null;
       }
       const level = clamp(Math.floor(safeNum(r.level, 1)), 1, 3);
       out.rooms[rid] = {
@@ -610,7 +656,7 @@ export function normalizeState(raw) {
     ? Array.from(new Set(raw.commemorativeBadges.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())))
     : [];
   const rawChats = Array.isArray(raw.chats) ? raw.chats : (Array.isArray(raw.chatNotices) ? raw.chatNotices : []);
-  out.chats = rawChats.slice(0, 30).map((m) => {
+  out.chats = pruneChatList(rawChats.map((m) => {
     const kind = String(m?.kind || 'info');
     const validStatuses = ['pending', 'resolved', 'tense'];
     const senderName = typeof m?.senderName === 'string' ? m.senderName : '';
@@ -620,7 +666,7 @@ export function normalizeState(raw) {
     const isSysNotice = isSystemChatNotice({ kind, senderName, roomId, sourceRoomId, meta: rawMeta });
     const defaultStatus = !isSysNotice && ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(kind) ? 'pending' : null;
     const rawReplies = Array.isArray(m?.replies) ? m.replies : [];
-    return {
+    const normalized = {
       id: String(m?.id || `msg_${out.seq += 1}`),
       week: Math.max(1, Math.floor(safeNum(m?.week, out.week))),
       kind,
@@ -649,7 +695,11 @@ export function normalizeState(raw) {
       })),
       meta: isSysNotice ? { ...(rawMeta || {}), systemNotice: true } : rawMeta,
     };
-  });
+    return {
+      ...normalized,
+      channel: resolveChatChannel({ ...normalized, channel: m?.channel }),
+    };
+  }));
   out.chatNotices = out.chats;
   out.milestones = {
     claimed: Array.isArray(raw.milestones?.claimed)

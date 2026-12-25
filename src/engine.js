@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.29';
+export const GAME_VERSION = '0.3.30';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -124,7 +124,7 @@ export function applyPageRiskDelta(state, delta) {
 }
 
 /** Single Source of Truth for furniture slot keys shared with save.js and catalog.json */
-export const FURN_SLOTS = Object.freeze(['bed', 'cooling', 'decor', 'security', 'work', 'comfort', 'pet']);
+export const FURN_SLOTS = Object.freeze(['bed', 'cooling', 'window', 'decor', 'security', 'work', 'comfort', 'pet']);
 export const ROOM_UPGRADE_KEYS = Object.freeze(['thick_wall', 'seal_door', 'sound_floor']);
 
 /** 3-Season Calendar (1 in-game year = 48 weeks = 12 months, 16 weeks per season) */
@@ -752,7 +752,7 @@ export function getCurbParkedList(state) {
       const actedThisWeek = Number(state?.parking?.curbActionWeekByPerson?.[p.id]) === curWeek;
       let reason = 'จอดชั่วคราวหน้าหอ';
       if (!park) reason = 'ยังไม่มีลานจอดรถ B1';
-      else if (!compatSlot) reason = 'ช่องจอด B1 เต็ม';
+      else if (!compatSlot) reason = 'ช่องจอดใต้หอเต็ม';
       else if (fee > budgetCap) reason = 'ค่าจอดเกินงบ';
       out.push({
         personId: p.id,
@@ -1097,6 +1097,9 @@ function pushLog(state, text, kind = 'info') {
 }
 
 export const CHAT_READONLY_NOTICE_KINDS = Object.freeze(['notice', 'interview', 'note', 'fine']);
+export const CHAT_GROUP_LIMIT = 20;
+export const CHAT_DM_LIMIT = 20;
+export const CHAT_RECORD_LIMIT = 20;
 
 export function isSystemChatNotice(msg) {
   if (!msg || typeof msg !== 'object') return true;
@@ -1114,6 +1117,82 @@ export function isSystemChatNotice(msg) {
     return true;
   }
   return false;
+}
+
+export function isChatRecordNotice(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  const kind = String(msg.kind || 'info');
+  return (
+    kind === 'note'
+    || kind === 'fine'
+    || kind === 'interview'
+    || kind === 'notice'
+    || (kind === 'info' && isSystemChatNotice(msg))
+  );
+}
+
+/**
+ * Single Source of Truth for 2-channel Juristic Chat routing ('group' | 'dm').
+ * - 'dm': 1-on-1 rent deferral/chase, move threats, personal quests, secret whispers/deals, rent defaults.
+ * - 'group': common-area drama, cross-room gossip/complaints, praise, system notices/fines.
+ */
+export function resolveChatChannel(msg) {
+  if (!msg || typeof msg !== 'object') return 'group';
+  if (isSystemChatNotice(msg)) return 'group';
+  if (msg.channel === 'dm' || msg.meta?.channel === 'dm') return 'dm';
+  if (msg.channel === 'group' || msg.meta?.channel === 'group') return 'group';
+  const kind = String(msg.kind || 'info');
+  if (['rent_defer', 'move_threat', 'quest', 'gossip'].includes(kind)) return 'dm';
+  const meta = msg.meta && typeof msg.meta === 'object' ? msg.meta : {};
+  const text = String(msg.text || '');
+  if (kind === 'info' && (meta.subKind === 'rent_default' || text.includes('ค้างไว้ก่อน') || text.includes('เบี้ยว'))) {
+    return 'dm';
+  }
+  return 'group';
+}
+
+function isChatEntryPending(msg) {
+  if (!msg || typeof msg !== 'object') return false;
+  if (msg.kind === 'rent_defer') return msg.actionState === 'pending';
+  if (msg.kind === 'quest') return msg.actionState === 'pending' || msg.actionState === 'accepted';
+  if (isSystemChatNotice(msg)) return false;
+  return msg.threadStatus !== 'resolved' && getChatActionProfile(msg) !== 'none';
+}
+
+/**
+ * Prunes chat list with separate quotas for Group (20), DM (20), and Records (20)
+ * to keep saves compact (<60KB) while never dropping pending/active DM or group threads before resolved ones.
+ */
+export function pruneChatList(list) {
+  const src = Array.isArray(list) ? list : [];
+  if (src.length === 0) return [];
+  const keepIndices = new Set();
+  const buckets = { group: [], dm: [], record: [] };
+  for (let i = 0; i < src.length; i += 1) {
+    const m = src[i];
+    if (!m || typeof m !== 'object') continue;
+    if (isChatRecordNotice(m)) {
+      buckets.record.push(i);
+    } else if (resolveChatChannel(m) === 'dm') {
+      buckets.dm.push(i);
+    } else {
+      buckets.group.push(i);
+    }
+  }
+  const selectBucket = (indices, limit) => {
+    const pending = [];
+    const settled = [];
+    for (const idx of indices) {
+      if (isChatEntryPending(src[idx])) pending.push(idx);
+      else settled.push(idx);
+    }
+    const chosen = [...pending.slice(0, limit), ...settled.slice(0, Math.max(0, limit - Math.min(pending.length, limit)))];
+    for (const idx of chosen) keepIndices.add(idx);
+  };
+  selectBucket(buckets.dm, CHAT_DM_LIMIT);
+  selectBucket(buckets.group, CHAT_GROUP_LIMIT);
+  for (const idx of buckets.record.slice(0, CHAT_RECORD_LIMIT)) keepIndices.add(idx);
+  return src.filter((_, i) => keepIndices.has(i));
 }
 
 export function hasPinnedReviewThisWeek(state) {
@@ -1388,6 +1467,61 @@ export function getChatActionSpecs(state, msg) {
   return [mkMediate(), mkWarn(), mkVoucher(), mkInvestigate()];
 }
 
+export const ROOM_PEEK_ITEM_IDS = Object.freeze(['sec_cctv', 'sec_peephole']);
+
+export function hasRoomPeekAccess(state, room) {
+  if (!room || typeof room !== 'object') return false;
+  if (ROOM_PEEK_ITEM_IDS.includes(room.furniture?.security)) return true;
+  if (safeNum(room.inspectedWeek, 0) > 0 && safeNum(room.inspectedWeek, 0) === safeNum(state?.week, 1)) return true;
+  return false;
+}
+
+/**
+ * Deterministic room privacy / lights-off state ('open' | 'lights_off' | 'curtain_shady').
+ * - Rooms with sec_cctv or sec_peephole (or inspected this week) stay 'open' (peeking vision).
+ * - At night, shady rooms pull curtains ('curtain_shady') and sleeping normal rooms turn lights off ('lights_off'),
+ *   allowing the renderer to skip updating actors & pets inside darkened rooms (Zero Rebake, 0 RNG drift).
+ */
+export function getRoomCurtainState(state, room, timeOfDay = 'morning') {
+  if (!state || !room || !room.householdId) return 'open';
+  if (hasRoomPeekAccess(state, room)) return 'open';
+  const hh = state.households?.[room.householdId];
+  if (!hh || !Array.isArray(hh.memberIds) || hh.memberIds.length === 0) return 'open';
+  const members = hh.memberIds
+    .map((pid) => state.persons?.[pid])
+    .filter((p) => p && p.status === 'active');
+  if (members.length === 0) return 'open';
+  const hasShady = members.some((p) => Boolean(p.secretTrait));
+
+  if (timeOfDay === 'night') {
+    if (hasShady) return 'curtain_shady';
+    const isLotteryEve = state.majorEvent?.id === 'lottery_frenzy' && safeNum(state.majorEvent?.stage, 1) === 1;
+    if (isLotteryEve) {
+      const hasLotteryRitual = members.some((p) => p.trait === 'superstitious')
+        || room.furniture?.decor === 'decor_amulet';
+      if (hasLotteryRitual) return 'curtain_shady';
+    }
+    const isShareHostMid = state.majorEvent?.id === 'share_circle'
+      && safeNum(state.majorEvent?.stage, 1) === 2
+      && state.majorEvent?.hostRoomId === room.id;
+    if (isShareHostMid) {
+      return 'curtain_shady';
+    }
+    const jobs = getGameData()?.catalog?.JOBS || [];
+    const anyNightWorker = members.some((p) => {
+      if (!p.jobId) return false;
+      const job = jobs.find((j) => j.id === p.jobId);
+      return job?.shift === 'night';
+    });
+    return anyNightWorker ? 'open' : 'lights_off';
+  }
+
+  if (hasShady && room.furniture?.window) {
+    return 'curtain_shady';
+  }
+  return 'open';
+}
+
 export function getOverdueRentRooms(state) {
   const rooms = state?.rooms && typeof state.rooms === 'object' ? Object.values(state.rooms) : [];
   const out = [];
@@ -1432,7 +1566,7 @@ function pushChat(state, opts) {
   const defaultStatus = !isSysNotice && ['complaint', 'gossip', 'move_threat', 'reveal', 'crisis', 'zone_drama', 'legacy_drama'].includes(kind)
     ? 'pending'
     : null;
-  const entry = {
+  const entryBase = {
     id: nextId(state, 'msg'),
     week: state.week,
     kind,
@@ -1450,8 +1584,12 @@ function pushChat(state, opts) {
     replies: Array.isArray(opts?.replies) ? opts.replies.slice(-8) : [],
     meta: opts?.meta ? { ...opts.meta } : null,
   };
+  const entry = {
+    ...entryBase,
+    channel: resolveChatChannel({ ...entryBase, channel: opts?.channel }),
+  };
   const current = Array.isArray(state.chats) ? state.chats : (Array.isArray(state.chatNotices) ? state.chatNotices : []);
-  state.chats = [entry, ...current].slice(0, 30);
+  state.chats = pruneChatList([entry, ...current]);
   state.chatNotices = state.chats;
   return entry;
 }
@@ -1711,6 +1849,16 @@ export function getUnlockStatus(state, targetId) {
       : locked('ต้องมีห้องพัก 5 ห้องขึ้นไป และครบปี 3');
   }
 
+  // B2 / B3: open once dug (B1 first, then one floor at a time)
+  if (id === 'zone_B2' || id === 'zone_B3') {
+    const depth = Number(id.slice(-1));
+    if (getBasementDepth(state) >= depth) return ok();
+    if (!getUnlockStatus(state, 'zone_B1').unlocked) return getUnlockStatus(state, 'zone_B1');
+    return locked(getBasementDepth(state) === depth - 1
+      ? `ยังไม่ได้ขุดชั้น B${depth}`
+      : `ต้องขุดชั้น B${depth - 1} ก่อน`);
+  }
+
   // B1 Underground Amenities (5 slots)
   if (id === 'zone_B1' || id === 'parking') {
     return (roomCount >= 4 && week >= 8)
@@ -1768,8 +1916,64 @@ export function getUnlockStatus(state, targetId) {
   return ok();
 }
 
+/**
+ * Basement floors B2/B3 share the communal.B1 list: items carry `depth` 2|3 (absent = B1), so every
+ * effect that reads communal.B1 keeps working and saves without B2/B3 stay byte-identical.
+ */
+export const MAX_BASEMENT_DEPTH = 3;
+
+export function getBasementDepth(state) {
+  return clamp(Math.floor(safeNum(state?.communal?.basementDepth, 1)), 1, MAX_BASEMENT_DEPTH);
+}
+
+export function getBasementItemDepth(item) {
+  return clamp(Math.floor(safeNum(item?.depth, 1)), 1, MAX_BASEMENT_DEPTH);
+}
+
+function parseCommunalZone(zone) {
+  if (zone === 'B1' || zone === 'B2' || zone === 'B3') return { z: 'B1', depth: Number(zone.slice(1)) };
+  if (zone === 'R' || zone === 'F1') return { z: zone, depth: 1 };
+  return null;
+}
+
+function sortCommunalItems(list) {
+  return list.sort((a, b) => (getBasementItemDepth(a) - getBasementItemDepth(b)) || (a.startSlot - b.startSlot));
+}
+
+function findCommunalItemIndex(list, depth, startSlot) {
+  return list.findIndex((it) => it && it.startSlot === startSlot && getBasementItemDepth(it) === depth);
+}
+
+export function getBasementFloorUpkeep(state, depth) {
+  const perSlot = safeNum(activeData.catalog.BUILDING?.basementUpkeepPerSlot?.[String(depth)], depth === 3 ? 900 : 600);
+  return Math.round(perSlot * getCommunalMaxSlots(state, 'B1'));
+}
+
+/** Cost and monthly upkeep of digging B2 or B3. */
+export function getBasementDigInfo(state, depth) {
+  const cost = Math.round(safeNum(activeData.catalog.BUILDING?.basementDigCosts?.[String(depth)], depth === 3 ? 80000 : 35000));
+  const dug = getBasementDepth(state) >= depth;
+  const canDig = !dug && getBasementDepth(state) === depth - 1 && getUnlockStatus(state, 'zone_B1').unlocked;
+  return { depth, cost, monthlyUpkeep: getBasementFloorUpkeep(state, depth), dug, canDig };
+}
+
+export function digBasementFloor(state) {
+  const depth = getBasementDepth(state) + 1;
+  if (depth > MAX_BASEMENT_DEPTH) return { ok: false, error: 'MAX_DEPTH', state };
+  const unlock = getUnlockStatus(state, 'zone_B1');
+  if (!unlock.unlocked) return { ok: false, error: 'LOCKED', reason: unlock.reason, state };
+  const { cost } = getBasementDigInfo(state, depth);
+  const next = cloneState(state);
+  const pay = spendCash(next, cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+  if (!next.communal || typeof next.communal !== 'object') next.communal = { B1: [], R: [] };
+  next.communal.basementDepth = depth;
+  pushLog(next, `ขุดชั้นใต้ดิน B${depth} สำเร็จ (-${cost.toLocaleString()} บาท)`, 'build');
+  return { ok: true, state: next, depth, zone: `B${depth}`, cost };
+}
+
 export function getCommunalCatalog(zone) {
-  if (zone === 'B1') return activeData.catalog.B1_AMENITIES || [];
+  if (zone === 'B1' || zone === 'B2' || zone === 'B3') return activeData.catalog.B1_AMENITIES || [];
   if (zone === 'R') return activeData.catalog.R_AMENITIES || [];
   if (zone === 'F1') return activeData.catalog.F1_AMENITIES || [];
   return [];
@@ -1780,7 +1984,7 @@ export function getCommunalItemMeta(zone, amenityId) {
 }
 
 export function getCommunalMaxSlots(state, zone) {
-  const z = zone === 'B1' || zone === 'R' ? zone : 'F1';
+  const z = parseCommunalZone(zone)?.z || 'F1';
   if (z === 'F1') return COMMUNAL_MAX_SLOTS;
   return Math.max(COMMUNAL_MAX_SLOTS, getBuildingWidth(state));
 }
@@ -1823,8 +2027,8 @@ export function getCommunalUpgradeCost(zone, amenityId, curLevel = 1) {
 }
 
 export function getCommunalZoneSummary(state, zone) {
-  const z = zone === 'B1' || zone === 'R' ? zone : 'F1';
-  const zoneUnlock = getUnlockStatus(state, `zone_${z}`);
+  const { z, depth } = parseCommunalZone(zone) || { z: 'F1', depth: 1 };
+  const zoneUnlock = getUnlockStatus(state, `zone_${z === 'B1' ? `B${depth}` : z}`);
   if (z === 'F1') {
     const f1 = getFloorObj(state, 1);
     const maxSlots = COMMUNAL_MAX_SLOTS;
@@ -1853,7 +2057,7 @@ export function getCommunalZoneSummary(state, zone) {
   }
   const maxSlots = getCommunalMaxSlots(state, z);
   const rawList = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
-  const items = rawList.filter((it) => it && typeof it.id === 'string').map((it) => ({
+  const items = rawList.filter((it) => it && typeof it.id === 'string' && getBasementItemDepth(it) === depth).map((it) => ({
     id: it.id,
     startSlot: Math.max(0, Math.floor(safeNum(it.startSlot, 0))),
     slots: clamp(Math.floor(safeNum(it.slots, 1)), 1, maxSlots),
@@ -1861,7 +2065,7 @@ export function getCommunalZoneSummary(state, zone) {
   }));
   const usedSlots = items.reduce((sum, it) => sum + it.slots, 0);
   return {
-    zone: z,
+    zone: z === 'B1' ? `B${depth}` : z,
     maxSlots,
     usedSlots,
     freeSlots: Math.max(0, maxSlots - usedSlots),
@@ -1872,12 +2076,17 @@ export function getCommunalZoneSummary(state, zone) {
 }
 
 export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot = null) {
-  const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
-  if (!z) return { ok: false, error: 'INVALID_ZONE', state };
+  const parsed = parseCommunalZone(zone);
+  if (!parsed) return { ok: false, error: 'INVALID_ZONE', state };
+  const { z, depth } = parsed;
 
   const unlock = getUnlockStatus(state, amenityId);
   if (!unlock.unlocked) {
     return { ok: false, error: 'LOCKED', reason: unlock.reason, state };
+  }
+
+  if (depth > getBasementDepth(state)) {
+    return { ok: false, error: 'LOCKED', reason: getUnlockStatus(state, `zone_${zone}`).reason, state };
   }
 
   const item = getCommunalItemMeta(z, amenityId);
@@ -1908,7 +2117,7 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
     return buildF1Amenity(state, targetSlot, amenityId);
   }
 
-  const summary = getCommunalZoneSummary(state, z);
+  const summary = getCommunalZoneSummary(state, zone);
   if (summary.usedSlots + needSlots > maxSlots) {
     return { ok: false, error: 'INSUFFICIENT_SLOTS', state };
   }
@@ -1950,25 +2159,27 @@ export function buildCommunalAmenity(state, zone, amenityId, preferredStartSlot 
     startSlot,
     slots: needSlots,
     level: 1,
+    ...(depth > 1 ? { depth } : {}),
   });
-  next.communal[z].sort((a, b) => a.startSlot - b.startSlot);
+  sortCommunalItems(next.communal[z]);
   if (z === 'B1' && item.id === 'parking') {
     autoAssignEligibleParking(next);
   }
-  pushLog(next, `ติดตั้ง ${item.name} ที่ชั้น ${z} (ใช้ ${needSlots} ช่อง)`, 'build');
+  pushLog(next, `ติดตั้ง ${item.name} ที่ชั้น ${zone} (ใช้ ${needSlots} ช่อง)`, 'build');
   return { ok: true, state: next, amenity: item, startSlot, slots: needSlots };
 }
 
 export function upgradeCommunalAmenity(state, zone, startSlot) {
-  const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
-  if (!z) return { ok: false, error: 'INVALID_ZONE', state };
+  const parsed = parseCommunalZone(zone);
+  if (!parsed) return { ok: false, error: 'INVALID_ZONE', state };
+  const { z, depth } = parsed;
   const slotNum = Number(startSlot);
   if (!Number.isFinite(slotNum) || slotNum < 0) return { ok: false, error: 'INVALID_SLOT', state };
   const cleanSlot = Math.floor(slotNum);
   if (z === 'F1') return upgradeF1Amenity(state, cleanSlot);
 
   const list = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
-  const idx = list.findIndex((it) => it && it.startSlot === cleanSlot);
+  const idx = findCommunalItemIndex(list, depth, cleanSlot);
   if (idx === -1) return { ok: false, error: 'AMENITY_NOT_FOUND', state };
 
   const curItem = list[idx];
@@ -1989,13 +2200,14 @@ export function upgradeCommunalAmenity(state, zone, startSlot) {
     autoAssignEligibleParking(next);
   }
   const meta = getCommunalItemMeta(z, curItem.id);
-  pushLog(next, `อัปเกรด ${meta?.name || curItem.id} ชั้น ${z} เป็น Lv.${nextLv} (-${cost.toLocaleString()} บาท)`, 'build');
+  pushLog(next, `อัปเกรด ${meta?.name || curItem.id} ชั้น ${zone} เป็น Lv.${nextLv} (-${cost.toLocaleString()} บาท)`, 'build');
   return { ok: true, state: next, amenity: meta, level: nextLv, cost };
 }
 
 export function demolishCommunalAmenity(state, zone, startSlot) {
-  const z = zone === 'B1' || zone === 'R' ? zone : (zone === 'F1' ? 'F1' : null);
-  if (!z) return { ok: false, error: 'INVALID_ZONE', state };
+  const parsed = parseCommunalZone(zone);
+  if (!parsed) return { ok: false, error: 'INVALID_ZONE', state };
+  const { z, depth } = parsed;
   const slotNum = Number(startSlot);
   if (!Number.isFinite(slotNum) || slotNum < 0) {
     return { ok: false, error: 'INVALID_SLOT', state };
@@ -2004,7 +2216,7 @@ export function demolishCommunalAmenity(state, zone, startSlot) {
   if (z === 'F1') return demolishF1Amenity(state, cleanSlot);
 
   const list = Array.isArray(state?.communal?.[z]) ? state.communal[z] : [];
-  const idx = list.findIndex((it) => it && it.startSlot === cleanSlot);
+  const idx = findCommunalItemIndex(list, depth, cleanSlot);
   if (idx === -1) return { ok: false, error: 'AMENITY_NOT_FOUND', state };
 
   const next = cloneState(state);
@@ -2020,7 +2232,7 @@ export function demolishCommunalAmenity(state, zone, startSlot) {
   if (z === 'B1' && removed.id === 'parking') {
     pruneParkingAssignments(next);
   }
-  pushLog(next, `รื้อ ${meta?.name || removed.id} ชั้น ${z} (คืนเงิน ${refund.toLocaleString()} บาท)`, 'build');
+  pushLog(next, `รื้อ ${meta?.name || removed.id} ชั้น ${zone} (คืนเงิน ${refund.toLocaleString()} บาท)`, 'build');
   return { ok: true, state: next, refund, removedId: removed.id };
 }
 
@@ -4767,6 +4979,63 @@ export function resolveRentDeferChat(state, chatId, action) {
   return { ok: false, error: 'UNKNOWN_RENT_ACTION', state };
 }
 
+/**
+ * Proactive 1-on-1 rent chase in DM for any room with rentArrears > 0.
+ * Zero RNG drift; reuses existing pending rent_defer thread if already open.
+ */
+export function startRentChaseDm(state, roomId) {
+  const room = state?.rooms?.[roomId];
+  if (!room || !room.householdId) {
+    return { ok: false, error: 'ROOM_NOT_FOUND', state };
+  }
+  const hh = state.households?.[room.householdId];
+  if (!hh) {
+    return { ok: false, error: 'HOUSEHOLD_NOT_FOUND', state };
+  }
+  const arrears = Math.max(0, Math.floor(safeNum(hh.rentArrears, 0)));
+  if (arrears <= 0) {
+    return { ok: false, error: 'NO_ARREARS', state };
+  }
+  const existing = (Array.isArray(state.chats) ? state.chats : []).find(
+    (m) => m && m.kind === 'rent_defer' && m.actionState === 'pending' && (m.roomId === roomId || m.meta?.householdId === hh.id)
+  );
+  if (existing) {
+    return { ok: true, state, chatId: existing.id, alreadyOpen: true };
+  }
+  if (hh.pendingRentDefer) {
+    return { ok: false, error: 'ALREADY_DEFERRED', state };
+  }
+
+  const next = cloneState(state);
+  const head = (Array.isArray(hh.memberIds) ? hh.memberIds : [])
+    .map((pid) => next.persons?.[pid])
+    .find((p) => p && p.status === 'active');
+  const senderName = head?.name || 'ลูกบ้าน';
+  const amount = Math.max(0, Math.round(getRoomRent(next, roomId)));
+  const text = arrears >= 2
+    ? `นิติทักทวงค่าเช่าค้าง ${arrears} เดือน (${amount.toLocaleString()} บ.) · ${senderName}: "ขอโทษจริงๆ พี่ ช่วงนี้หมุนเงินไม่ทัน ขอคุยทางออกหน่อยได้ไหม"`
+    : `นิติทักทวงค่าเช่าค้าง ${arrears} เดือน (${amount.toLocaleString()} บ.) · ${senderName}: "พอดีเงินเดือนยังไม่ออกเลย ขอผัดไปอีกนิดหรือให้พี่นิติตัดสินใจเลย"`;
+
+  const entry = pushChat(next, {
+    kind: 'rent_defer',
+    channel: 'dm',
+    senderName,
+    roomId,
+    text,
+    actionState: 'pending',
+    threadStatus: 'pending',
+    meta: {
+      householdId: hh.id,
+      personId: head?.id || null,
+      amount,
+      arrears,
+      initiatedByJuristic: true,
+      channel: 'dm',
+    },
+  });
+  return { ok: true, state: next, chatId: entry.id, alreadyOpen: false };
+}
+
 export const CHAT_VOUCHER_COST = 300;
 export const CHAT_INVESTIGATE_COST = 150;
 export const CHAT_TREAT_COST = 150;
@@ -5611,7 +5880,700 @@ const DEFAULT_MAJOR_EVENTS = [
     desc: 'ตึกใหม่ปากซอยติดป้ายลดค่าเช่าล่อตาลูกบ้าน เริ่มมีคนแอบถามเรื่องย้ายออกในแชทกลุ่มแล้ว',
     maxStages: 2,
   },
+  {
+    id: 'lottery_frenzy',
+    title: 'วันหวยออกซอย 9 (หอแตก!)',
+    desc: 'โค้งสุดท้ายก่อนบ่ายสามครึ่ง ลูกบ้านแห่ตีเลขเด็ดจากของจริงในหอ แชทกลุ่มคึกคักแถมมีเจ้ามือแอบส่งซองหลังไมค์',
+    maxStages: 2,
+  },
+  {
+    id: 'share_circle',
+    title: 'วงแชร์บ้านซอย 9',
+    desc: 'ลูกบ้านตั้งวงแชร์ 3 สัปดาห์ในแชทกลุ่ม ต้นวงหวานเจี๊ยบแต่ต้องจับตาดูว่าท้าวแชร์จะจ่ายครบหรือหอบเงินหนีตอนตีสาม!',
+    maxStages: 3,
+  },
 ];
+
+const SHARE_CIRCLE_INSTALLMENT = 600;
+const SHARE_CIRCLE_PAYOUT = 2400;
+
+function isShareHostRoomActive(state, hostRoomId) {
+  if (!hostRoomId) return false;
+  const rm = state?.rooms?.[hostRoomId];
+  if (!rm || !rm.householdId) return false;
+  const hh = state?.households?.[rm.householdId];
+  if (!hh || !Array.isArray(hh.memberIds)) return false;
+  return hh.memberIds.some((pid) => state?.persons?.[pid]?.status === 'active');
+}
+
+function initShareCircleStage1(next, majorObj) {
+  const occupied = Object.values(next.rooms || {})
+    .filter((r) => r && r.householdId && isShareHostRoomActive(next, r.id))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const h = chatStableHash(`${next.seed}:${next.week}:share_init`);
+  const hostRoom = occupied.length > 0 ? occupied[h % occupied.length] : null;
+  majorObj.hostRoomId = hostRoom?.id || null;
+  majorObj.shareInstallment = SHARE_CIRCLE_INSTALLMENT;
+  majorObj.sharePaid = 0;
+  majorObj.sharePayout = SHARE_CIRCLE_PAYOUT;
+  majorObj.shareForfeited = false;
+  majorObj.sharePeekCaught = false;
+  majorObj.outcome = null;
+  // Pre-commit collapse risk at Stage 1 (anti-save-scum, 0 RNG drift)
+  majorObj.committedRoll = chatStableHash(`${next.seed}:${next.week}:share_commit`) % 100;
+  majorObj.desc = hostRoom
+    ? `ห้อง ${hostRoom.id} เปิดวงแชร์บ้านซอย 9 (3 สัปดาห์ · ส่งงวดละ ${SHARE_CIRCLE_INSTALLMENT.toLocaleString()} บ. รวม 2 งวด ลุ้นเปีย ${SHARE_CIRCLE_PAYOUT.toLocaleString()} บ.) ต้นวงหวานเจี๊ยบแต่ต้องระวังท้าวชิ่ง!`
+    : 'ลูกบ้านตั้งวงแชร์บ้านซอย 9 ในแชทกลุ่ม ต้นวงหวานเจี๊ยบแต่ต้องจับตาดูว่าท้าวแชร์จะจ่ายครบหรือไม่';
+
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: hostRoom ? `ท้าวแชร์ (ห้อง ${hostRoom.id})` : 'ท้าวแชร์ประจำตึก',
+    roomId: hostRoom?.id || null,
+    text: 'เปิดวงแชร์บ้านซอย 9 จ้า ส่งตรงรับไว ไม่มีล่มแน่นอน ใครสนลงชื่อเลย!',
+    threadStatus: null,
+    meta: { shareCircle: true, stage: 1, hostRoomId: hostRoom?.id || null },
+  });
+}
+
+function dissolveShareCircleHostGone(next) {
+  const ev = next.majorEvent;
+  const hostLabel = ev?.hostRoomId ? `ห้อง ${ev.hostRoomId}` : 'ท้าวแชร์';
+  const paid = Math.max(0, Math.round(safeNum(ev?.sharePaid, 0)));
+  const refund = Math.round(paid * 0.5);
+  if (refund > 0) {
+    next.cash = Math.round(safeNum(next.cash, 0) + refund);
+  }
+  const summary = `${hostLabel} ย้ายออก/ไม่อยู่ในหอแล้ว วงแชร์บ้านซอย 9 ยุบวงทันที${refund > 0 ? ` (ตามเงินคืนได้ ${refund.toLocaleString()} บ.)` : ''}`;
+  next.majorEvent = {
+    ...ev,
+    stage: safeNum(ev?.maxStages, 3),
+    pendingChoice: false,
+    outcome: 'host_gone',
+    desc: summary,
+    summary,
+  };
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: 'นิติบุคคลซอย 9',
+    text: `แจ้งยุบวงแชร์บ้านซอย 9 เนื่องจาก ${hostLabel} ไม่อยู่ในหอแล้ว ปิดบัญชีไม่ให้ค้างคา`,
+    threadStatus: null,
+    meta: { shareCircle: true, outcome: 'host_gone' },
+  });
+  pushLog(next, `วงแชร์บ้านซอย 9: ${summary}`, 'event');
+}
+
+function advanceShareCircleStage2(next) {
+  const ev = next.majorEvent;
+  if (!ev || ev.id !== 'share_circle') return;
+  if (!isShareHostRoomActive(next, ev.hostRoomId)) {
+    dissolveShareCircleHostGone(next);
+    return;
+  }
+
+  let sharePaid = Math.max(0, Math.round(safeNum(ev.sharePaid, 0)));
+  let shareForfeited = Boolean(ev.shareForfeited);
+  let installmentNote = '';
+  if (ev.chosen === 'join_hand' && !shareForfeited) {
+    const inst = Math.max(100, Math.round(safeNum(ev.shareInstallment, SHARE_CIRCLE_INSTALLMENT)));
+    if (safeNum(next.cash, 0) >= inst) {
+      next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - inst));
+      sharePaid += inst;
+      installmentNote = ` (หักงวดที่ 2 อีก ${inst.toLocaleString()} บ. รวมส่งแล้ว ${sharePaid.toLocaleString()} บ.)`;
+    } else {
+      shareForfeited = true;
+      installmentNote = ' (เงินสดไม่พอส่งงวดที่ 2 นิติหลุดวงและเสียมือแรก)';
+    }
+  }
+
+  const hostRoom = next.rooms?.[ev.hostRoomId] || null;
+  const roll = Number.isInteger(ev.committedRoll) && ev.committedRoll >= 0 && ev.committedRoll < 100
+    ? ev.committedRoll
+    : (chatStableHash(`${next.seed}:${next.week}:share_commit:${ev.startedWeek || 0}`) % 100);
+  const hostPlanningFlee = roll < 45;
+  const peekCaught = Boolean(hostRoom && hasRoomPeekAccess(next, hostRoom) && hostPlanningFlee);
+
+  if (peekCaught) {
+    next.majorEvent = {
+      ...ev,
+      stage: 2,
+      pendingChoice: true,
+      sharePaid,
+      shareForfeited,
+      sharePeekCaught: true,
+      desc: `ตาแมว/กล้องจับพิรุธได้! ห้อง ${ev.hostRoomId} รูดม่านแอบเก็บกระเป๋าเตรียมชิ่งตอนตีสาม${installmentNote} นิติจะบุกอายัดวงเลยไหม?`,
+      summary: '',
+    };
+    pushChat(next, {
+      channel: 'dm',
+      kind: 'reveal',
+      senderName: 'แจ้งเตือนตาแมว/กล้องหอ',
+      roomId: ev.hostRoomId,
+      text: `จับภาพห้อง ${ev.hostRoomId} กำลังเก็บกระเป๋าเงียบๆ คาดว่าท้าวแชร์เตรียมชิ่ง! เปิดการ์ดวงแชร์เพื่อสั่งอายัดวงได้ทันที`,
+      threadStatus: null,
+      meta: { shareCircle: true, stage: 2, peekCaught: true },
+    });
+    pushLog(next, `วงแชร์บ้านซอย 9: ตาแมว/กล้องจับพิรุธห้อง ${ev.hostRoomId} เตรียมชิ่ง!`, 'event');
+    return;
+  }
+
+  next.majorEvent = {
+    ...ev,
+    stage: 2,
+    pendingChoice: false,
+    sharePaid,
+    shareForfeited,
+    sharePeekCaught: false,
+    desc: `กลางวงแชร์เริ่มตึง ห้อง ${ev.hostRoomId} รูดม่านปิดไฟเงียบผิดปกติ${installmentNote} รอลุ้นปิดวงสัปดาห์หน้า!`,
+    summary: `เข้าสู่สัปดาห์ 2/3 ของวงแชร์${installmentNote}`,
+  };
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: 'ลูกบ้านในวงแชร์',
+    roomId: ev.hostRoomId,
+    text: `ช่วงนี้ห้อง ${ev.hostRoomId} รูดม่านเงียบผิดปกติเลยนะ หวังว่าสัปดาห์หน้าปิดวงจะจ่ายครบทุกคนนะ...`,
+    threadStatus: null,
+    meta: { shareCircle: true, stage: 2 },
+  });
+  pushLog(next, `วงแชร์บ้านซอย 9 (สัปดาห์ 2/3): กลางวงเริ่มตึง${installmentNote}`, 'event');
+}
+
+function resolveShareCircleStage3(next) {
+  const ev = next.majorEvent;
+  if (!ev || ev.id !== 'share_circle') return;
+  if (!isShareHostRoomActive(next, ev.hostRoomId)) {
+    dissolveShareCircleHostGone(next);
+    return;
+  }
+
+  const roll = Number.isInteger(ev.committedRoll) && ev.committedRoll >= 0 && ev.committedRoll < 100
+    ? ev.committedRoll
+    : (chatStableHash(`${next.seed}:${next.week}:share_commit:${ev.startedWeek || 0}`) % 100);
+  const hostFled = roll < 45;
+  const activePersons = Object.values(next.persons || {}).filter((p) => p && p.status === 'active');
+  const sharePaid = Math.max(0, Math.round(safeNum(ev.sharePaid, 0)));
+  const shareForfeited = Boolean(ev.shareForfeited);
+  const payout = Math.max(0, Math.round(safeNum(ev.sharePayout, SHARE_CIRCLE_PAYOUT)));
+
+  if (!hostFled) {
+    let landlordNote = '';
+    if (ev.chosen === 'join_hand' && !shareForfeited && sharePaid > 0) {
+      next.cash = Math.round(safeNum(next.cash, 0) + payout);
+      landlordNote = ` · นิติรับเงินเปีย +${payout.toLocaleString()} บ.`;
+    }
+    for (const p of activePersons) {
+      p.mood = clamp(safeNum(p.mood, 50) + 6, 0, 100);
+    }
+    next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.1, next);
+    const summary = `ปิดวงแชร์บ้านซอย 9 จบสวย! ห้อง ${ev.hostRoomId} จ่ายครบทุกมือ อารมณ์ทั้งหอ +6${landlordNote}`;
+    next.majorEvent = {
+      ...ev,
+      stage: 3,
+      pendingChoice: false,
+      outcome: 'payout_clean',
+      desc: summary,
+      summary,
+    };
+    pushChat(next, {
+      channel: 'group',
+      kind: 'praise',
+      senderName: `ท้าวแชร์ (ห้อง ${ev.hostRoomId})`,
+      roomId: ev.hostRoomId,
+      text: `ปิดวงแชร์บ้านซอย 9 ครบทุกมือจ้า! โอนครบทุกคนแล้ว ไว้เจอกันวงหน้า${landlordNote ? ' ขอบคุณนิติที่ร่วมวงด้วยนะ!' : '!'}`,
+      threadStatus: null,
+      meta: { shareCircle: true, stage: 3, outcome: 'payout_clean' },
+    });
+    pushLog(next, `วงแชร์บ้านซอย 9: ${summary}`, 'event');
+    return;
+  }
+
+  // Host fled at 3 AM! (capped arrears guardrail to protect small dorms)
+  for (const p of activePersons) {
+    p.mood = clamp(safeNum(p.mood, 50) - 5, 0, 100);
+  }
+  applyPageRiskDelta(next, 6);
+  next.heat = clamp(safeNum(next.heat, 0) + 3, 0, 100);
+
+  const occupied = Object.values(next.rooms || {})
+    .filter((r) => r && r.id !== ev.hostRoomId && r.householdId && next.households?.[r.householdId])
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const maxArrears = occupied.length <= 6
+    ? 1
+    : Math.min(2, Math.max(1, Math.floor(occupied.length * 0.15)));
+  const eligible = occupied.filter((r) => safeNum(next.households?.[r.householdId]?.rentArrears, 0) < 1);
+  const affected = [];
+  const hPick = chatStableHash(`${next.seed}:${next.week}:share_fled_pick`);
+  for (let i = 0; i < Math.min(maxArrears, eligible.length); i += 1) {
+    const idx = (hPick + i * 5) % eligible.length;
+    const rm = eligible.splice(idx, 1)[0];
+    if (!rm) break;
+    next.households[rm.householdId].rentArrears = 1;
+    affected.push(rm);
+  }
+
+  const landlordLostNote = (ev.chosen === 'join_hand' && sharePaid > 0)
+    ? ` · นิติโดนชิ่งไปด้วย (-${sharePaid.toLocaleString()} บ.)`
+    : '';
+  const summary = `วงแชร์ล่ม! ท้าวแชร์ห้อง ${ev.hostRoomId} หอบเงินหนีตอนตีสาม (เพจแฉ +6%, อารมณ์ -5${affected.length > 0 ? `, ช็อตค่าเช่า ${affected.length} ห้อง` : ''}${landlordLostNote})`;
+  next.majorEvent = {
+    ...ev,
+    stage: 3,
+    pendingChoice: false,
+    outcome: 'host_fled',
+    desc: summary,
+    summary,
+  };
+  pushChat(next, {
+    channel: 'group',
+    kind: 'crisis',
+    senderName: affected[0] ? `ห้อง ${affected[0].id}` : 'ลูกบ้านในวงแชร์',
+    roomId: affected[0]?.id || null,
+    text: `นิติ!! ไปเคาะห้อง ${ev.hostRoomId} เงียบกริบเลย โทรไปปิดเครื่องแล้ว วงแชร์ล่มแล้วใช่ไหม!!`,
+    threadStatus: null,
+    meta: { shareCircle: true, stage: 3, outcome: 'host_fled' },
+  });
+  pushChat(next, {
+    channel: 'dm',
+    kind: 'note',
+    senderName: `ท้าวแชร์ (ห้อง ${ev.hostRoomId})`,
+    roomId: ev.hostRoomId,
+    text: 'ขอโทษทุกคนจริงๆ นะ ช่วงนี้หมุนไม่ทัน เดี๋ยวมีเมื่อไหร่จะทยอยคืนให้ครบทุกคนเลย... (ออกจากกลุ่มแล้ว)',
+    threadStatus: null,
+    meta: { shareCircle: true, stage: 3, outcome: 'host_fled' },
+  });
+  pushLog(next, `วงแชร์บ้านซอย 9: ${summary}`, 'crisis');
+}
+
+const LOTTERY_BOOKIE_BONUS = 2400;
+
+export const LOTTERY_BET_TIERS = Object.freeze([
+  {
+    id: 'ticket_100',
+    mode: 'official',
+    cost: 100,
+    payout: 2000,
+    heatDelta: 0,
+    pageRiskDelta: 0,
+    title: 'สลากหน้าซอย 1 ใบ',
+  },
+  {
+    id: 'ticket_500',
+    mode: 'official',
+    cost: 500,
+    payout: 4500,
+    heatDelta: 0,
+    pageRiskDelta: 0,
+    title: 'สลากชุดเล็ก',
+  },
+  {
+    id: 'bookie_500',
+    mode: 'underground',
+    cost: 500,
+    payout: 5000,
+    heatDelta: 3,
+    pageRiskDelta: 2,
+    title: 'ฝากโพยเจ้ามือในหอ',
+  },
+]);
+
+export function getLotteryBetOptions(state) {
+  const mev = state?.majorEvent;
+  if (!mev || mev.id !== 'lottery_frenzy') return [];
+  const stage = safeNum(mev.stage, 1);
+  const lucky = typeof mev.luckyNumber === 'string' && mev.luckyNumber
+    ? mev.luckyNumber
+    : deriveDormLuckyNumber(state).luckyNumber;
+  const alreadyBet = Boolean(mev.playerBet && mev.playerBet.tierId);
+  const bookieBanned = mev.chosen === 'ban_bets';
+  const cash = safeNum(state?.cash, 0);
+
+  return LOTTERY_BET_TIERS.map((t) => {
+    let disabledReason = null;
+    if (stage !== 1) disabledReason = 'LOTTERY_BET_CLOSED';
+    else if (alreadyBet) disabledReason = 'ALREADY_BET';
+    else if (t.mode === 'underground' && bookieBanned) disabledReason = 'BOOKIE_BANNED';
+    else if (cash < t.cost) disabledReason = 'INSUFFICIENT_CASH';
+    const tagText = t.mode === 'underground'
+      ? `เสี่ยงชิ่ง · เพ่งเล็ง +${t.heatDelta}%, เพจแฉ +${t.pageRiskDelta}%`
+      : 'ปลอดภัย';
+    return {
+      ...t,
+      number: lucky,
+      disabled: Boolean(disabledReason),
+      disabledReason,
+      label: `${t.title} เลข ${lucky} (${t.cost.toLocaleString()} บ. · ลุ้น ${t.payout.toLocaleString()} บ. · ${tagText})`,
+    };
+  });
+}
+
+/**
+ * Landlord joins the lottery round (1 bet/round, fixed tiers, 0 RNG drift, pre-committed draw anti-save-scum).
+ */
+export function placeLotteryBet(state, tierId) {
+  const mev = state?.majorEvent;
+  if (!mev || mev.id !== 'lottery_frenzy' || safeNum(mev.stage, 1) !== 1) {
+    return { ok: false, error: 'LOTTERY_BET_CLOSED', state };
+  }
+  if (mev.playerBet && mev.playerBet.tierId) {
+    return { ok: false, error: 'ALREADY_BET', state };
+  }
+  const tier = LOTTERY_BET_TIERS.find((t) => t.id === tierId);
+  if (!tier) {
+    return { ok: false, error: 'UNKNOWN_BET_TIER', state };
+  }
+  if (tier.mode === 'underground' && mev.chosen === 'ban_bets') {
+    return { ok: false, error: 'BOOKIE_BANNED', state };
+  }
+  if (safeNum(state.cash, 0) < tier.cost) {
+    return { ok: false, error: 'INSUFFICIENT_CASH', state };
+  }
+
+  const next = cloneState(state);
+  next.cash = Math.max(0, Math.round(safeNum(next.cash, 0) - tier.cost));
+  const lucky = typeof next.majorEvent.luckyNumber === 'string' && next.majorEvent.luckyNumber
+    ? next.majorEvent.luckyNumber
+    : deriveDormLuckyNumber(next).luckyNumber;
+
+  if (tier.mode === 'underground') {
+    next.heat = clamp(safeNum(next.heat, 0) + tier.heatDelta, 0, 100);
+    applyPageRiskDelta(next, tier.pageRiskDelta);
+    if (!next.stats || typeof next.stats !== 'object') next.stats = {};
+    next.stats.shadyActionsCount = safeNum(next.stats.shadyActionsCount, 0) + 1;
+  }
+
+  const bet = {
+    tierId: tier.id,
+    mode: tier.mode,
+    number: lucky,
+    cost: tier.cost,
+    payout: tier.payout,
+    result: 'pending',
+    wonAmount: 0,
+  };
+  next.majorEvent = {
+    ...next.majorEvent,
+    luckyNumber: lucky,
+    playerBet: bet,
+  };
+
+  const occupied = Object.values(next.rooms || {})
+    .filter((r) => r && r.householdId)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const teaserRoom = occupied.length > 0
+    ? occupied[chatStableHash(`${next.seed}:${next.week}:bet_tease`) % occupied.length]
+    : null;
+  const teaseText = tier.mode === 'underground'
+    ? `วงในเห็นนิติแอบฝากโพยเจ้ามือเลข ${lucky} ด้วย งวดนี้หอแตกแน่!`
+    : `เฮ้ย! เห็นนิติแอบไปดึงใบสลากหน้าซอยแล้ว เลข ${lucky} แน่เลย ขอตามด้วยคน!`;
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: teaserRoom ? `ห้อง ${teaserRoom.id}` : 'สายข่าวประจำตึก',
+    roomId: teaserRoom?.id || null,
+    text: teaseText,
+    threadStatus: null,
+    meta: { lotteryEvent: true, stage: 1, landlordBet: true, luckyNumber: lucky },
+  });
+  pushLog(next, `นิติลงโพยวันหวยออก: ${tier.title} เลข ${lucky} (-${tier.cost.toLocaleString()} บาท)`, 'event');
+  return { ok: true, state: next, bet };
+}
+
+export function deriveDormLuckyNumber(state) {
+  const occupied = Object.values(state?.rooms || {})
+    .filter((r) => r && r.householdId)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const h = chatStableHash(`${safeNum(state?.seed, 1)}:${safeNum(state?.week, 1)}:lottery_lucky`);
+  if (occupied.length > 0) {
+    const pickRoom = occupied[h % occupied.length];
+    const digits = String(pickRoom.id || '').replace(/\D+/g, '');
+    const numVal = digits.length >= 2
+      ? Number(digits.slice(-2))
+      : ((safeNum(pickRoom.floor, 2) * 10 + (h % 10)) % 100);
+    const luckyNumber = String(Math.abs(numVal) % 100).padStart(2, '0');
+    return {
+      luckyNumber,
+      luckySourceLabel: `เลขห้อง ${pickRoom.id} ที่กำลังเป็นกระแสในหอ`,
+      sourceRoomId: pickRoom.id,
+    };
+  }
+  const vehicleCount = Object.keys(state?.parkingAssignments || {}).length;
+  if (vehicleCount > 0) {
+    const luckyNumber = String((vehicleCount * 11 + (h % 9)) % 100).padStart(2, '0');
+    return {
+      luckyNumber,
+      luckySourceLabel: `เลขรถจอดในโรงรถชั้น B1 (${vehicleCount} คัน)`,
+      sourceRoomId: null,
+    };
+  }
+  const fallbackNum = String(((safeNum(state?.week, 1) * 7 + (h % 13)) % 100)).padStart(2, '0');
+  return {
+    luckyNumber: fallbackNum,
+    luckySourceLabel: 'เลขตึกซอย 9 ประจำงวดนี้',
+    sourceRoomId: null,
+  };
+}
+
+function initLotteryFrenzyStage1(next, majorObj) {
+  const clue = deriveDormLuckyNumber(next);
+  majorObj.luckyNumber = clue.luckyNumber;
+  majorObj.luckySourceLabel = clue.luckySourceLabel;
+  majorObj.drawNumber = null;
+  majorObj.outcome = null;
+  majorObj.winnerRoomId = null;
+  majorObj.bookieBonus = LOTTERY_BOOKIE_BONUS;
+  // Pre-commit deterministic roll at Stage 1 (independent of playerBet) to prevent save-scum
+  majorObj.committedRoll = chatStableHash(`${next.seed}:${next.week}:lottery_commit`) % 100;
+  majorObj.playerBet = null;
+  majorObj.desc = `โค้งสุดท้ายก่อนบ่ายสามครึ่ง ลูกบ้านแห่ตีเลขเด็ด ${clue.luckyNumber} จาก${clue.luckySourceLabel} แถมเจ้ามือประจำซอยแอบส่งซองหลังไมค์`;
+
+  const occupied = Object.values(next.rooms || {})
+    .filter((r) => r && r.householdId)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const hChat = chatStableHash(`${next.seed}:${next.week}:lottery_s1_chat`);
+  const chatterRoom = occupied.length > 0 ? occupied[hChat % occupied.length] : null;
+  const chatterHh = chatterRoom ? next.households?.[chatterRoom.householdId] : null;
+  const chatterPerson = chatterHh?.memberIds?.map((pid) => next.persons?.[pid]).find((p) => p && p.status === 'active') || null;
+  const senderLabel = chatterPerson ? `${chatterPerson.name} (ห้อง ${chatterRoom.id})` : 'สายลุ้นประจำตึก';
+
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: senderLabel,
+    roomId: chatterRoom?.id || null,
+    text: `งวดนี้เลข ${clue.luckyNumber} มาแรงมาก! ตีมาจาก${clue.luckySourceLabel} นิติจะร่วมวงใบ้เลขหรือสั่งห้ามรับโพยดี?`,
+    threadStatus: null,
+    meta: { lotteryEvent: true, stage: 1, luckyNumber: clue.luckyNumber },
+  });
+  pushChat(next, {
+    channel: 'dm',
+    kind: 'note',
+    senderName: 'เจ้ามือประจำซอย',
+    text: `นิติ... งวดนี้ลูกบ้านฝากโพยกันแน่นมาก ขอเปิดห้องรับเงียบๆ สักวัน มีค่าน้ำชาฝากไว้ ${LOTTERY_BOOKIE_BONUS.toLocaleString()} บาท (กดเลือกในป้ายเหตุการณ์ใหญ่ได้เลย)`,
+    threadStatus: null,
+    meta: { lotteryEvent: true, stage: 1, shady: true },
+  });
+}
+
+function settleLandlordLotteryBet(next, drawNumber, outcome) {
+  const ev = next.majorEvent;
+  const bet = ev?.playerBet;
+  if (!bet || !bet.tierId || bet.result !== 'pending') return '';
+
+  const occupied = Object.values(next.rooms || {})
+    .filter((r) => r && r.householdId)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const hTease = chatStableHash(`${next.seed}:${next.week}:bet_settle`);
+  const teaserRoom = occupied.length > 0 ? occupied[hTease % occupied.length] : null;
+  const senderName = teaserRoom ? `ห้อง ${teaserRoom.id}` : 'ลูกบ้านสายแซว';
+
+  let nextBet;
+  let note = '';
+  let chatText = '';
+  if (bet.mode === 'underground' && outcome === 'bookie_fled') {
+    nextBet = { ...bet, result: 'scammed', wonAmount: 0 };
+    note = `โพยนิติ (${bet.cost.toLocaleString()} บ.) โดนเจ้ามือชิ่งไปด้วย!`;
+    chatText = 'นิติก็โดนเจ้ามือชิ่งไปด้วยเหรอ! งั้นเดือนนี้เรากินมาม่าเป็นเพื่อนกันนะ';
+  } else if (bet.number === drawNumber) {
+    const wonAmount = Math.max(0, Math.round(safeNum(bet.payout, 0)));
+    next.cash = Math.round(safeNum(next.cash, 0) + wonAmount);
+    nextBet = { ...bet, result: 'won', wonAmount };
+    note = `โพยนิติถูกเลข ${drawNumber}! รับเงินรางวัล +${wonAmount.toLocaleString()} บาท`;
+    chatText = `ได้ยินเสียงกรี๊ดมาจากเคาน์เตอร์นิติ! ถูกเลข ${drawNumber} รับไป ${wonAmount.toLocaleString()} บาท เลี้ยงหมูกระทะทั้งหอเลยไหม!`;
+  } else {
+    nextBet = { ...bet, result: 'lost', wonAmount: 0 };
+    note = `โพยนิติเลข ${bet.number} โดนกินเรียบ (-${bet.cost.toLocaleString()} บ.)`;
+    chatText = 'เฉียดแต้มเดียวเหมือนกันเลยนิติ วางมาม่าไว้หน้าเคาน์เตอร์ให้ซองนึงนะ';
+  }
+
+  next.majorEvent = {
+    ...next.majorEvent,
+    playerBet: nextBet,
+    summary: next.majorEvent.summary ? `${next.majorEvent.summary} · ${note}` : note,
+  };
+  pushChat(next, {
+    channel: 'group',
+    kind: nextBet.result === 'won' ? 'praise' : 'note',
+    senderName,
+    roomId: teaserRoom?.id || null,
+    text: chatText,
+    threadStatus: null,
+    meta: { lotteryEvent: true, stage: 2, landlordBetResult: nextBet.result, drawNumber },
+  });
+  pushLog(next, `ผลโพยนิติ: ${note}`, 'event');
+  return note;
+}
+
+function resolveLotteryDrawStage(next) {
+  const ev = next.majorEvent;
+  if (!ev || ev.id !== 'lottery_frenzy') return;
+  const chosen = ev.chosen || 'ban_bets';
+  const lucky = typeof ev.luckyNumber === 'string' && ev.luckyNumber ? ev.luckyNumber : deriveDormLuckyNumber(next).luckyNumber;
+  const hDraw = chatStableHash(`${next.seed}:${next.week}:lottery_draw:${ev.startedWeek || 0}:${chosen}`);
+  const roll = Number.isInteger(ev.committedRoll) && ev.committedRoll >= 0 && ev.committedRoll < 100
+    ? ev.committedRoll
+    : (hDraw % 100);
+
+  let outcome = 'wiped_out';
+  if (chosen === 'take_bookie_cut') {
+    if (roll < 45) outcome = 'bookie_fled';
+    else if (roll < 80) outcome = 'wiped_out';
+    else outcome = 'big_winner';
+  } else if (chosen === 'share_number') {
+    outcome = roll < 45 ? 'big_winner' : 'wiped_out';
+  } else {
+    outcome = roll < 35 ? 'big_winner' : 'wiped_out';
+  }
+
+  const luckyInt = Number.parseInt(lucky, 10) || 0;
+  const nearMiss = (luckyInt + (roll % 2 === 0 ? 1 : 99)) % 100;
+  const drawNumber = outcome === 'big_winner'
+    ? String(luckyInt % 100).padStart(2, '0')
+    : String(nearMiss).padStart(2, '0');
+
+  const occupied = Object.values(next.rooms || {})
+    .filter((r) => r && r.householdId && next.households?.[r.householdId])
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const activePersons = Object.values(next.persons || {}).filter((p) => p && p.status === 'active');
+
+  if (outcome === 'big_winner' && occupied.length > 0) {
+    const winRoom = occupied[hDraw % occupied.length];
+    const winHh = next.households[winRoom.householdId];
+    const winLead = winHh.memberIds?.map((pid) => next.persons?.[pid]).find((p) => p && p.status === 'active') || null;
+    winHh.rentArrears = 0;
+    const baseRent = Math.max(1200, Math.round(safeNum(winRoom.rent, 2400)));
+    const advanceBonus = Math.min(4500, baseRent);
+    next.cash = Math.round(safeNum(next.cash, 0) + advanceBonus);
+
+    const moodAll = chosen === 'share_number' ? 10 : 6;
+    for (const p of activePersons) {
+      const pHh = next.households?.[p.householdId];
+      const pRoom = pHh ? next.rooms?.[pHh.roomId] : null;
+      const bonus = pRoom && pRoom.floor === winRoom.floor ? moodAll + 4 : moodAll;
+      p.mood = clamp(safeNum(p.mood, 50) + bonus, 0, 100);
+    }
+    const ratingDelta = chosen === 'share_number' ? 0.15 : 0.1;
+    next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + ratingDelta, next);
+
+    const summary = `บ่ายสามครึ่งออก ${drawNumber}! ห้อง ${winRoom.id} ถูกเต็มๆ โอนค่าเช่าล่วงหน้า +${advanceBonus.toLocaleString()} บาท อารมณ์ทั้งหอพุ่ง`;
+    next.majorEvent = {
+      ...ev,
+      stage: 2,
+      pendingChoice: false,
+      drawNumber,
+      outcome: 'big_winner',
+      winnerRoomId: winRoom.id,
+      desc: `ผลสลากออก ${drawNumber} ตรงเป๊ะ! ห้อง ${winRoom.id} ถูกรางวัลใหญ่ชวนเลี้ยงหมูกระทะทั้งชั้น`,
+      summary,
+    };
+    pushChat(next, {
+      channel: 'group',
+      kind: 'praise',
+      senderName: `ห้อง ${winRoom.id}`,
+      roomId: winRoom.id,
+      text: `ออก ${drawNumber} เต็มๆ จ้า! เย็นนี้ห้อง ${winRoom.id} เหมาหมูกระทะเลี้ยงทั้งชั้น${chosen === 'share_number' ? ' เลขนิติแม่นจัด!' : '!'}`,
+      threadStatus: null,
+      meta: { lotteryEvent: true, stage: 2, outcome: 'big_winner', drawNumber },
+    });
+    pushChat(next, {
+      channel: 'dm',
+      kind: 'praise',
+      senderName: winLead ? `${winLead.name} (ห้อง ${winRoom.id})` : `ลูกบ้านห้อง ${winRoom.id}`,
+      roomId: winRoom.id,
+      text: `นิติ อย่าเพิ่งบอกยอดใครในกลุ่มนะ! งวดนี้เข้าเต็มๆ โอนค่าเช่าล่วงหน้าให้แล้ว ${advanceBonus.toLocaleString()} บาท ช่วยเก็บเงียบๆ ด้วย`,
+      threadStatus: null,
+      meta: { lotteryEvent: true, stage: 2, outcome: 'big_winner', drawNumber },
+    });
+    pushLog(next, `วันหวยออกซอย 9: ${summary}`, 'event');
+    settleLandlordLotteryBet(next, drawNumber, 'big_winner');
+    return;
+  }
+
+  if (outcome === 'bookie_fled') {
+    next.heat = clamp(safeNum(next.heat, 0) + 4, 0, 100);
+    applyPageRiskDelta(next, 6);
+    for (const p of activePersons) {
+      p.mood = clamp(safeNum(p.mood, 50) - 4, 0, 100);
+    }
+    next.majorEvent = {
+      ...ev,
+      stage: 2,
+      pendingChoice: true,
+      drawNumber,
+      outcome: 'bookie_fled',
+      winnerRoomId: null,
+      desc: `บ่ายสามครึ่งออก ${drawNumber} แต่เจ้ามือหอบโพยหนีหายไปแล้ว! ลูกบ้านโวยลั่นโถงขู่ลงเพจแฉ นิติต้องรีบตัดสินใจ`,
+      summary: '',
+    };
+    pushChat(next, {
+      channel: 'group',
+      kind: 'crisis',
+      senderName: 'ลูกบ้านรวมตัวหน้าโถง',
+      text: `ออก ${drawNumber} แต่เจ้ามือหอบโพยหนีไปแล้ว! นิติปล่อยให้มารับโพยในหอได้ยังไง เตรียมลงเพจแฉเลย!`,
+      threadStatus: null,
+      meta: { lotteryEvent: true, stage: 2, outcome: 'bookie_fled', drawNumber },
+    });
+    pushLog(next, `วันหวยออกซอย 9: เจ้ามือหอบโพยหนีหลังออก ${drawNumber}! เปิดแชทนิติเพื่อรับมือด่วน`, 'crisis');
+    settleLandlordLotteryBet(next, drawNumber, 'bookie_fled');
+    return;
+  }
+
+  // Default: wiped_out (capped arrears guardrail to protect small dorms from bankruptcy)
+  const moodDrop = chosen === 'share_number' ? -7 : -5;
+  for (const p of activePersons) {
+    p.mood = clamp(safeNum(p.mood, 50) + moodDrop, 0, 100);
+  }
+  const maxArrearsRooms = occupied.length <= 6
+    ? 1
+    : Math.min(3, Math.max(1, Math.floor(occupied.length * 0.15)));
+  const eligibleForArrears = occupied.filter((r) => safeNum(next.households?.[r.householdId]?.rentArrears, 0) < 1);
+  const affectedRooms = [];
+  for (let i = 0; i < Math.min(maxArrearsRooms, eligibleForArrears.length); i += 1) {
+    const idx = (hDraw + i * 7) % eligibleForArrears.length;
+    const rm = eligibleForArrears.splice(idx, 1)[0];
+    if (!rm) break;
+    next.households[rm.householdId].rentArrears = 1;
+    affectedRooms.push(rm);
+  }
+
+  const summary = `บ่ายสามครึ่งออก ${drawNumber} เฉียดแต้มเดียว! โดนกินเรียบทั้งหอ (อารมณ์ ${moodDrop}${affectedRooms.length > 0 ? `, ช็อตค่าเช่า ${affectedRooms.length} ห้อง` : ''})`;
+  next.majorEvent = {
+    ...ev,
+    stage: 2,
+    pendingChoice: false,
+    drawNumber,
+    outcome: 'wiped_out',
+    winnerRoomId: null,
+    desc: `ผลสลากออก ${drawNumber} เฉียด ${lucky} ไปแต้มเดียว! ทั้งหอเงียบกริบเตรียมต้มมาม่า`,
+    summary,
+  };
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: affectedRooms[0] ? `ห้อง ${affectedRooms[0].id}` : 'ลูกบ้านสายลุ้น',
+    roomId: affectedRooms[0]?.id || null,
+    text: `ออก ${drawNumber}... เฉียด ${lucky} แต้มเดียว มาม่าทั้งเดือนอีกแล้วจ้า${chosen === 'share_number' ? ' ใครเห็นนิติบ้าง กระเป๋าเบาหวิวเลย!' : ''}`,
+    threadStatus: null,
+    meta: { lotteryEvent: true, stage: 2, outcome: 'wiped_out', drawNumber },
+  });
+  if (affectedRooms[0]) {
+    const rm0 = affectedRooms[0];
+    const hh0 = next.households[rm0.householdId];
+    const lead0 = hh0?.memberIds?.map((pid) => next.persons?.[pid]).find((p) => p && p.status === 'active') || null;
+    pushChat(next, {
+      channel: 'dm',
+      kind: 'rent_defer',
+      senderName: lead0 ? `${lead0.name} (ห้อง ${rm0.id})` : `ลูกบ้านห้อง ${rm0.id}`,
+      roomId: rm0.id,
+      text: `นิติ โดนกินเรียบเลยบ่ายนี้... ค่าเช่าเดือนนี้ขอผัดไปก่อนนะ อย่าเพิ่งล็อกห้องล่ะ`,
+      threadStatus: null,
+      meta: { lotteryEvent: true, stage: 2, outcome: 'wiped_out', drawNumber },
+    });
+  }
+  pushLog(next, `วันหวยออกซอย 9: ${summary}`, 'event');
+  settleLandlordLotteryBet(next, drawNumber, 'wiped_out');
+}
 
 function clampMapRating(val, state = null) {
   const minRating = state?.buildingTheme === 'tycoon_mansion' ? 4.0 : 1.0;
@@ -5707,6 +6669,38 @@ export function getMajorEventChoices(state, eventId) {
       { id: 'discount', label: 'ลดค่าเช่าสู้ 15% นาน 4 สัปดาห์ (ฟรี)', cost: 0, cls: 'btn-sage' },
       { id: 'promo', label: 'จัดโปรส่วนกลางฟรี (2,000 บาท · คงค่าเช่า, อารมณ์ +4)', cost: 2000, cls: 'btn-primary' },
       { id: 'spy', label: 'ส่งสายข่าวสืบจุดอ่อน (1,200 บาท · ลุ้นเรตติ้ง +0.3 หรือเพจแฉ +4%)', cost: 1200, cls: 'btn-ghost' },
+    ];
+  }
+  if (eventId === 'lottery_frenzy') {
+    const mev = state?.majorEvent;
+    if (mev && mev.id === 'lottery_frenzy' && safeNum(mev.stage, 1) >= 2 && mev.outcome === 'bookie_fled') {
+      return [
+        { id: 'compensate_tenants', label: 'ควักเงินปลอบใจทั้งชั้น (1,500 บาท · เพจแฉ -6%, อารมณ์ +5)', cost: 1500, cls: 'btn-sage' },
+        { id: 'abandon_bookie', label: 'ตัดหางปล่อยวัดไม่รับรู้ (ฟรี · เพจแฉ +6%, อารมณ์ -5)', cost: 0, cls: 'btn-ghost' },
+      ];
+    }
+    const lucky = typeof mev?.luckyNumber === 'string' && mev.luckyNumber ? mev.luckyNumber : deriveDormLuckyNumber(state).luckyNumber;
+    const bonus = Math.max(0, Math.round(safeNum(mev?.bookieBonus, LOTTERY_BOOKIE_BONUS)));
+    return [
+      { id: 'ban_bets', label: 'ประกาศห้ามรับโพยเด็ดขาด (ฟรี · เพจแฉ -2%, เพ่งเล็ง -2%, อารมณ์ -2)', cost: 0, cls: 'btn-sage' },
+      { id: 'share_number', label: `ร่วมวงใบ้เลขนิติ ${lucky} (ฟรี · อารมณ์ +6 · ลุ้นหวยออกสัปดาห์หน้า)`, cost: 0, cls: 'btn-primary' },
+      { id: 'take_bookie_cut', label: `รับซองเจ้ามือปล่อยผ่าน (+${bonus.toLocaleString()} บาท · เพ่งเล็ง +5%, เพจแฉ +4% · เสี่ยงชิ่ง)`, cost: 0, cls: 'btn-ghost' },
+    ];
+  }
+  if (eventId === 'share_circle') {
+    const mev = state?.majorEvent;
+    if (mev && mev.id === 'share_circle' && safeNum(mev.stage, 1) === 2 && mev.sharePeekCaught) {
+      return [
+        { id: 'freeze_circle', label: 'บุกเคาะห้องอายัดวงก่อนท้าวชิ่ง (ฟรี · คืนเงินที่ลง, เพจแฉ -3%, อารมณ์ +4)', cost: 0, cls: 'btn-sage' },
+        { id: 'let_run', label: 'รอดูท่าทีต่อถึงวันปิดวง (ฟรี · ลุ้นปิดวงสัปดาห์หน้า)', cost: 0, cls: 'btn-ghost' },
+      ];
+    }
+    const inst = Math.max(100, Math.round(safeNum(mev?.shareInstallment, SHARE_CIRCLE_INSTALLMENT)));
+    const pay = Math.max(200, Math.round(safeNum(mev?.sharePayout, SHARE_CIRCLE_PAYOUT)));
+    return [
+      { id: 'ban_circle', label: 'สั่งห้ามตั้งวงแชร์ในหอ (ฟรี · ปิดวงทันที, เพจแฉ -2%, เพ่งเล็ง -2%, อารมณ์ -2)', cost: 0, cls: 'btn-sage' },
+      { id: 'allow_circle', label: 'ปล่อยลูกบ้านเล่นกันเอง (ฟรี · อารมณ์ +3 · จับตาดูท้าวแชร์)', cost: 0, cls: 'btn-primary' },
+      { id: 'join_hand', label: `นิติลงร่วมวง 1 มือ (งวดแรก ${inst.toLocaleString()} บ. · รวม 2 งวด ลุ้นเปีย ${pay.toLocaleString()} บ.)`, cost: inst, cls: 'btn-ghost' },
     ];
   }
   return [];
@@ -5810,6 +6804,59 @@ export function resolveMajorEvent(state, choiceId) {
         applyPageRiskDelta(next, 4);
         summary = 'สายข่าวโดนจับได้ หอคู่แข่งเอาไปโพสต์แฉกลับ (เพจแฉ +4%)';
       }
+    }
+  } else if (ev.id === 'lottery_frenzy') {
+    if (choiceId === 'ban_bets') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) - 2, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) - 2, 0, 100);
+      summary = 'ติดป้ายห้ามรับโพยเด็ดขาด หอปลอดภัยไร้ดราม่า แต่สายลุ้นแอบบ่นนิดหน่อย (เพจแฉ -2%, เพ่งเล็ง -2%, อารมณ์ -2)';
+    } else if (choiceId === 'share_number') {
+      const lucky = ev.luckyNumber || deriveDormLuckyNumber(next).luckyNumber;
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 6, 0, 100);
+      summary = `นิติร่วมวงใบ้เลข ${lucky} แชทกลุ่มคึกคักทั้งหอ (อารมณ์ +6) รอลุ้นบ่ายสามครึ่งสัปดาห์หน้า!`;
+    } else if (choiceId === 'take_bookie_cut') {
+      const bonus = Math.max(0, Math.round(safeNum(ev.bookieBonus, LOTTERY_BOOKIE_BONUS)));
+      next.cash = Math.round(safeNum(next.cash, 0) + bonus);
+      next.bribePool = Math.round(safeNum(next.bribePool, 0) + bonus);
+      next.monthlyBribeIncome = Math.round(safeNum(next.monthlyBribeIncome, 0) + bonus);
+      next.heat = clamp(safeNum(next.heat, 0) + 5, 0, 100);
+      applyPageRiskDelta(next, 4);
+      next.stats.shadyActionsCount = safeNum(next.stats.shadyActionsCount, 0) + 1;
+      summary = `รับซองค่าน้ำชาเจ้ามือ +${bonus.toLocaleString()} บาท ปล่อยผ่านเงียบๆ (เพ่งเล็ง +5%, เพจแฉ +4%) รอลุ้นสัปดาห์หน้าว่าจะรอดไหม`;
+    } else if (choiceId === 'compensate_tenants') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 6, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 5, 0, 100);
+      summary = 'ควักเงินปลอบใจลูกบ้าน 1,500 บาท เคลียร์กระแสก่อนหลุดเพจแฉได้ทัน (เพจแฉ -6%, อารมณ์ +5)';
+    } else if (choiceId === 'abandon_bookie') {
+      applyPageRiskDelta(next, 6);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) - 5, 0, 100);
+      summary = 'ตัดหางปล่อยวัดไม่รับรู้ ลูกบ้านเดือดหนักพากันไปเม้นต์แฉ (เพจแฉ +6%, อารมณ์ -5)';
+    }
+  } else if (ev.id === 'share_circle') {
+    if (choiceId === 'ban_circle') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) - 2, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) - 2, 0, 100);
+      summary = 'สั่งห้ามตั้งวงแชร์ในหอเด็ดขาด ตัดไฟแต่ต้นลมไม่มีวงล่ม (เพจแฉ -2%, เพ่งเล็ง -2%, อารมณ์ -2)';
+      next.majorEvent = { ...next.majorEvent, stage: safeNum(next.majorEvent.maxStages, 3), outcome: 'banned' };
+    } else if (choiceId === 'allow_circle') {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 3, 0, 100);
+      summary = 'ปล่อยลูกบ้านตั้งวงแชร์กันเอง (อารมณ์ +3) ติดตามดูความเคลื่อนไหวในสัปดาห์หน้า';
+    } else if (choiceId === 'join_hand') {
+      const paidNow = Math.max(0, Math.round(safeNum(next.majorEvent.sharePaid, 0))) + cost;
+      next.majorEvent = { ...next.majorEvent, sharePaid: paidNow };
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 3, 0, 100);
+      summary = `นิติลงร่วมวงแชร์ 1 มือ ส่งงวดแรกแล้ว ${cost.toLocaleString()} บาท (รอลุ้นงวด 2 และวันปิดวง)`;
+    } else if (choiceId === 'freeze_circle') {
+      const refund = Math.max(0, Math.round(safeNum(next.majorEvent.sharePaid, 0)));
+      if (refund > 0) next.cash = Math.round(safeNum(next.cash, 0) + refund);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 3, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 4, 0, 100);
+      summary = `บุกเคาะห้อง ${ev.hostRoomId} อายัดวงแชร์ได้ทันก่อนท้าวชิ่ง!${refund > 0 ? ` คืนเงินนิติ ${refund.toLocaleString()} บ.` : ''} (เพจแฉ -3%, อารมณ์ +4)`;
+      next.majorEvent = { ...next.majorEvent, stage: safeNum(next.majorEvent.maxStages, 3), outcome: 'frozen_saved' };
+    } else if (choiceId === 'let_run') {
+      summary = 'นิติเลือกรอดูท่าทีต่อจนถึงวันปิดวงสัปดาห์หน้า';
     }
   }
 
@@ -6937,6 +7984,8 @@ export function computeMonthlyUpkeep(state) {
     floorProgressiveUpkeep += Math.max(0, f.floor - 2) * progStep;
   }
   const floorUpkeep = floorBaseUpkeep + floorProgressiveUpkeep;
+  let basementUpkeep = 0;
+  for (let depth = 2; depth <= getBasementDepth(state); depth += 1) basementUpkeep += getBasementFloorUpkeep(state, depth);
   const rooms = Object.values(state.rooms || {});
   const roomCount = rooms.length;
   let furnCount = 0;
@@ -6983,13 +8032,14 @@ export function computeMonthlyUpkeep(state) {
     : (state.buildingTheme === 'cyber_soi9' ? 0.80 : 1.0);
   const relicUpkeepPct = clamp(safeNum(getEquippedRelicBonuses(state).upkeepPct, 0) - clamp(solarUpkeepDiscount, 0, 0.35), -0.55, 0.5);
   const adjFloorUpkeep = Math.max(0, Math.round(floorUpkeep * themeUpkeepMult));
-  const rawTotal = adjFloorUpkeep + roomUpkeep + repairCost + seasonSurcharge;
+  const rawTotal = adjFloorUpkeep + basementUpkeep + roomUpkeep + repairCost + seasonSurcharge;
   const mutatorSurcharge = state.mutator === 'permanent_flood' ? Math.round(rawTotal * 0.2) : 0;
   const total = Math.max(0, Math.round((rawTotal + mutatorSurcharge) * (1 + relicUpkeepPct)));
   return {
     floorBaseUpkeep: Math.round(floorBaseUpkeep * themeUpkeepMult),
     floorProgressiveUpkeep: Math.round(floorProgressiveUpkeep * themeUpkeepMult),
     floorUpkeep: adjFloorUpkeep,
+    basementUpkeep,
     roomBaseUpkeep,
     furnUpkeep,
     hiddenRoommateUpkeep,
@@ -7494,7 +8544,7 @@ export function tickWeek(state) {
 
     if (room) {
       // Seasonal room effects: summer heat without cooling, cool mood boost, room.legacy aura, floor elevator comfort
-      if (season.id === 'summer' && !room.furniture?.cooling) moodDelta -= 1.5;
+      if (season.id === 'summer' && !room.furniture?.cooling && !room.furniture?.window) moodDelta -= 1.5;
       if (season.id === 'cool') moodDelta += 1.5;
       if (room.legacy === 'blessed') moodDelta += 1;
       if (room.legacy === 'haunted') moodDelta -= 2;
@@ -7538,7 +8588,7 @@ export function tickWeek(state) {
         next.pageRisk = clamp(next.pageRisk - safeNum(tm.amuletPageReduce, 0.4), 0, 100);
       }
       // Wire tidy.needsBasicFurn
-      if (tm.needsBasicFurn && room && !room.furniture?.bed && !room.furniture?.cooling) {
+      if (tm.needsBasicFurn && room && !room.furniture?.bed && !room.furniture?.cooling && !room.furniture?.window) {
         moodDelta -= 1;
       }
       // Wire wearPerWeek (messy / home_cook)
@@ -7553,8 +8603,9 @@ export function tickWeek(state) {
       const sm = getSecretTraitMeta(p.secretTrait);
       const flObj = getFloorObj(next, room.floor);
       const cctvNeighborBoost = safeNum(chem.roomModifiers?.[room.id]?.clueBoost, 0);
+      const peepholeBoost = room.furniture?.security === 'sec_peephole' ? 0.12 : 0;
       const keycardBoost = flObj?.hasKeycard ? 0.2 : 0;
-      const clueChance = clamp(0.45 + (gossipFloors.has(room.floor) ? 0.18 : 0) + cctvNeighborBoost + keycardBoost + f1ShadyScanBoost, 0, 0.98);
+      const clueChance = clamp(0.45 + (gossipFloors.has(room.floor) ? 0.18 : 0) + cctvNeighborBoost + peepholeBoost + keycardBoost + f1ShadyScanBoost, 0, 0.98);
       if (sm?.kind === 'shady') {
         if (hh?.shadyDealActive) {
           if (!countedBribeHh.has(hh.id)) {
@@ -8113,11 +9164,16 @@ export function tickWeek(state) {
     }
   }
 
-  // v0.2.9: Major Multi-Week Events (4 types, 2 weeks/event, cooldown 8 weeks)
+  // v0.2.9+: Major Multi-Week Events (6 types incl. lottery_frenzy & share_circle, cooldown 8 weeks)
   if (next.majorEvent) {
     const curStage = safeNum(next.majorEvent.stage, 1);
     const maxStages = Math.max(1, safeNum(next.majorEvent.maxStages, 2));
-    if (curStage >= maxStages || !next.majorEvent.pendingChoice) {
+    if (next.majorEvent.id === 'lottery_frenzy' && curStage < maxStages) {
+      resolveLotteryDrawStage(next);
+    } else if (next.majorEvent.id === 'share_circle' && curStage < maxStages) {
+      if (curStage === 1) advanceShareCircleStage2(next);
+      else resolveShareCircleStage3(next);
+    } else if (curStage >= maxStages || !next.majorEvent.pendingChoice) {
       next.majorEvent = null;
       next.majorEventCooldown = Math.max(8, Math.floor(safeNum(next.majorEventCooldown, 0)));
     } else {
@@ -8134,7 +9190,9 @@ export function tickWeek(state) {
     const weightedPool = [];
     for (const def of majorDefs) {
       if (def.id === 'rooftop_festival' && next.week < 96 && !hasR) continue;
+      if (def.id === 'lottery_frenzy' && (next.week % 2) === 0) continue; // start on odd weeks (1/3) so draw lands on draw weeks (2/4)
       weightedPool.push(def);
+      if (def.id === 'lottery_frenzy' && (next.week % 2) === 1) weightedPool.push(def);
       if (def.id === 'flood_soi9' && (season.isRainy || hasB1)) weightedPool.push(def);
       if (def.id === 'flood_soi9' && next.mutator === 'permanent_flood') {
         weightedPool.push(def, def);
@@ -8159,6 +9217,11 @@ export function tickWeek(state) {
         pendingChoice: true,
         summary: '',
       };
+      if (pickedMajor.id === 'lottery_frenzy') {
+        initLotteryFrenzyStage1(next, next.majorEvent);
+      } else if (pickedMajor.id === 'share_circle') {
+        initShareCircleStage1(next, next.majorEvent);
+      }
       if (!next.stats || typeof next.stats !== 'object') next.stats = {};
       next.stats.majorEventsTriggered = safeNum(next.stats.majorEventsTriggered, 0) + 1;
       pushLog(next, `เหตุการณ์ใหญ่ประจำสัปดาห์: ${pickedMajor.title} (เปิดแชทนิติเพื่อเลือกแนวทางรับมือ)`, 'event');

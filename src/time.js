@@ -1,16 +1,21 @@
 /**
  * Auto-Flow Time Controller + Smart Auto-Pause (Pure JS)
- * 1 week = 180s at 1x, 90s at 2x, 45s at 4x, 22.5s at 8x.
+ * 1 week = 180s at 1x, 90s at 2x, 45s at 4x (capped at 4x to prevent mobile render lag).
  */
 
 export const WEEK_DURATION_MS = Object.freeze({
   1: 180000,
   2: 90000,
   4: 45000,
-  8: 22500,
 });
 
-export const VALID_SPEEDS = Object.freeze([0, 1, 2, 4, 8]);
+export const VALID_SPEEDS = Object.freeze([0, 1, 2, 4]);
+
+function normalizeSpeedValue(speed) {
+  const n = Number(speed);
+  if (n > 4) return 4;
+  return VALID_SPEEDS.includes(n) ? n : null;
+}
 
 export const PAUSE_REASONS = Object.freeze([
   'modalOpen',
@@ -25,7 +30,8 @@ export const PAUSE_REASONS = Object.freeze([
 ]);
 
 export function createTimeController({ speed = 1, elapsedMs = 0 } = {}) {
-  let currentSpeed = VALID_SPEEDS.includes(speed) ? speed : 1;
+  const initSpeed = normalizeSpeedValue(speed);
+  let currentSpeed = initSpeed !== null ? initSpeed : 1;
   let lastActiveSpeed = currentSpeed > 0 ? currentSpeed : 1;
   let elapsed = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0);
 
@@ -39,12 +45,13 @@ export function createTimeController({ speed = 1, elapsedMs = 0 } = {}) {
   }
 
   function setSpeed(nextSpeed) {
-    if (!VALID_SPEEDS.includes(nextSpeed)) return currentSpeed;
+    const resolved = normalizeSpeedValue(nextSpeed);
+    if (resolved === null) return currentSpeed;
     const prevDuration = getDurationMs();
     const ratio = prevDuration > 0 ? Math.min(0.9999, elapsed / prevDuration) : 0;
-    currentSpeed = nextSpeed;
-    if (nextSpeed > 0) {
-      lastActiveSpeed = nextSpeed;
+    currentSpeed = resolved;
+    if (resolved > 0) {
+      lastActiveSpeed = resolved;
       elapsed = ratio * getDurationMs();
     }
     return currentSpeed;

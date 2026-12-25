@@ -200,6 +200,34 @@ export function applyShadowboxTod(rootEl, timeOfDay = 'morning') {
 export function buildBackdropLayer(bounds, streetY, visRng) {
   const bg = el('g', { class: 'layer-bg', 'pointer-events': 'none' });
 
+  // Benchmark v3 Shadow-Box Layered Paper Sky Waves & Concentric Paper Sun (zero blur/filter)
+  const sbSky = el('g', { class: 'sb-backdrop-waves' });
+  const waveYFar = streetY - 470;
+  const waveYMid = streetY - 340;
+  const hillY = streetY - 72;
+
+  // Concentric Layered Cut-Paper Sun (day/evening only)
+  const sunX = Math.max(260, Math.min(bounds.width - 60, Math.round(bounds.width * 0.78)));
+  const sunY = streetY - 560;
+  const daySun = el('g', { class: 'sky-day sb-paper-sun' });
+  daySun.appendChild(el('circle', { cx: sunX + 6, cy: sunY + 6, r: 46, fill: P.navyDeep, opacity: 0.14 }));
+  daySun.appendChild(circle(sunX, sunY, 44, '#FCEEC3', P.paperWhite, 2));
+  daySun.appendChild(el('circle', { cx: sunX + 3, cy: sunY + 3, r: 31, fill: P.navyDeep, opacity: 0.11 }));
+  daySun.appendChild(circle(sunX, sunY, 30, P.mustard, null, 0));
+  sbSky.appendChild(daySun);
+
+  // Layer 3: Far cut-paper cloud wave with diagonal cast shadow
+  const waveFarD = `M-900,${waveYFar} Q-540,${waveYFar - 46} -180,${waveYFar - 8} T540,${waveYFar - 28} T1260,${waveYFar - 6} T1980,${waveYFar - 22} L1980,${streetY + 40} L-900,${streetY + 40} Z`;
+  sbSky.appendChild(el('path', { d: waveFarD, fill: P.navyDeep, opacity: 0.14, transform: 'translate(0 7)' }));
+  sbSky.appendChild(el('path', { class: 'sb-wave-far', d: waveFarD }));
+
+  // Layer 2: Mid cut-paper cloud wave with diagonal cast shadow
+  const waveMidD = `M-900,${waveYMid} Q-480,${waveYMid - 38} -80,${waveYMid - 6} T720,${waveYMid - 30} T1520,${waveYMid - 10} T1980,${waveYMid - 18} L1980,${streetY + 40} L-900,${streetY + 40} Z`;
+  sbSky.appendChild(el('path', { d: waveMidD, fill: P.navyDeep, opacity: 0.15, transform: 'translate(0 7)' }));
+  sbSky.appendChild(el('path', { class: 'sb-wave-mid', d: waveMidD }));
+
+  bg.appendChild(sbSky);
+
   // .far skyline spanning left, behind, and right of the building
   const far = el('g', { class: 'far' });
   const xs = [-620, -480, -350, -230, -110, 20, 150, 290, 420, 560, 700, 840, 980, 1120, 1260];
@@ -231,15 +259,20 @@ export function buildBackdropLayer(bounds, streetY, visRng) {
   }
   bg.appendChild(far);
 
-  // Day/evening drifting cut-paper clouds (lineless with soft shadow)
+  // Midground layered cut-paper hills right behind the building & street
+  const hillsD = `M-900,${hillY} Q-500,${hillY - 36} -100,${hillY - 12} T700,${hillY - 26} T1500,${hillY - 10} T1980,${hillY - 20} L1980,${streetY + 24} L-900,${streetY + 24} Z`;
+  bg.appendChild(el('path', { d: hillsD, fill: P.navyDeep, opacity: 0.22, transform: 'translate(0 6)' }));
+  bg.appendChild(el('path', { class: 'sb-hills', d: hillsD }));
+
+  // Day/evening drifting cut-paper clouds (lineless with crisp diagonal cast shadow)
   const daySky = el('g', { class: 'sky-day' });
   const cloudSpecs = [
-    { offsetY: 260, dur: 48, delay: -10, op: 0.92, s: 1.0 },
-    { offsetY: 360, dur: 58, delay: -22, op: 0.88, s: 1.15 },
-    { offsetY: 210, dur: 52, delay: -34, op: 0.9, s: 0.95 },
-    { offsetY: 465, dur: 54, delay: -12, op: 0.86, s: 1.25 },
-    { offsetY: 545, dur: 66, delay: -28, op: 0.78, s: 1.1 },
-    { offsetY: 610, dur: 74, delay: -16, op: 0.72, s: 1.0 },
+    { offsetY: 260, dur: 48, delay: -10, op: 0.96, s: 1.0 },
+    { offsetY: 360, dur: 58, delay: -22, op: 0.94, s: 1.15 },
+    { offsetY: 210, dur: 52, delay: -34, op: 0.94, s: 0.95 },
+    { offsetY: 465, dur: 54, delay: -12, op: 0.92, s: 1.25 },
+    { offsetY: 545, dur: 66, delay: -28, op: 0.86, s: 1.1 },
+    { offsetY: 610, dur: 74, delay: -16, op: 0.82, s: 1.0 },
   ];
   const span = bounds.width + 520;
   cloudSpecs.forEach((cs) => {
@@ -250,7 +283,7 @@ export function buildBackdropLayer(bounds, streetY, visRng) {
       style: `--go:${span}px;--t:${cs.dur}s;--d:${cs.delay}s`,
     });
     const puff = el('g', { transform: `scale(${cs.s})` });
-    puff.appendChild(f('M2.5 3.5q5-18 24-14 11-20 32-7 20-2 18 21z', P.shadowSoft, { opacity: 0.12 }));
+    puff.appendChild(f('M4 5q5-18 24-14 11-20 32-7 20-2 18 21z', P.shadowSoft, { opacity: 0.17 }));
     puff.appendChild(f('M0 0q5-18 24-14 11-20 32-7 20-2 18 21z', P.paperWhite, { opacity: cs.op }));
     drift.appendChild(puff);
     wrap.appendChild(drift);
@@ -653,10 +686,52 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
   }
   fx.appendChild(buntG);
 
+  // 4b. Sidewalk Paper-Cut Lottery Stall (Zero Rebake — visible only during lottery_frenzy!)
+  const isLotteryNow = state?.majorEvent?.id === 'lottery_frenzy';
+  const stallX = bX - 78;
+  const stallY = streetY + 18;
+  const lotteryStall = el('g', {
+    id: 'fx-lottery-stall',
+    transform: `translate(${stallX} ${stallY})`,
+    display: isLotteryNow ? 'inline' : 'none',
+    'pointer-events': 'none',
+  });
+  // Shadow + folding wooden legs
+  lotteryStall.appendChild(el('ellipse', { cx: 18, cy: 2, rx: 19, ry: 4, fill: P.shadowSoft, opacity: 0.24 }));
+  lotteryStall.appendChild(l('M6 0L12 -22M30 0L24 -22', P.woodDark, 2.4));
+  // Tilted display board + stacked pastel lottery tickets (yellow, coral-pink, mint-cyan)
+  lotteryStall.appendChild(paperShape(RR(2, -38, 32, 22, 3), P.woodWarm, { shadow: 2, rim: true, rimColor: P.woodLight }));
+  const ticketPalette = [P.mustard, '#F7B7C0', '#9ADCE6', '#F7B7C0', P.mustard, '#9ADCE6'];
+  for (let ti = 0; ti < 6; ti += 1) {
+    const col = ti % 3;
+    const row = Math.floor(ti / 3);
+    lotteryStall.appendChild(el('rect', {
+      x: 5 + col * 9.5,
+      y: -35 + row * 9,
+      width: 7.5,
+      height: 7,
+      rx: 1,
+      fill: ticketPalette[ti],
+      stroke: P.paperWhite,
+      'stroke-width': 0.9,
+    }));
+  }
+  // Mini red-cream paper header tag
+  lotteryStall.appendChild(paperShape(RR(4, -48, 28, 10, 2.5), P.coral, { shadow: 1, rim: true, rimColor: P.paperWhite }));
+  lotteryStall.appendChild(thaiLabel(18, -40.5, 'สลาก', { size: 12, fill: P.paperWhite, weight: 900 }));
+  fx.appendChild(lotteryStall);
+
   // 5. Live SVG Juice & Room Highlight container (never invalidates Baked Canvas @2x)
   fx.appendChild(el('g', { id: 'fx-juice-layer', 'pointer-events': 'none' }));
 
   return fx;
+}
+
+/** Toggles #fx-lottery-stall visibility on Live FX without rebuilding or rebaking #world */
+export function syncLotteryStallFx(worldEl, isLotteryActive) {
+  if (!worldEl || typeof worldEl.querySelector !== 'function') return;
+  const stall = worldEl.querySelector('#fx-lottery-stall');
+  if (stall) stall.setAttribute('display', isLotteryActive ? 'inline' : 'none');
 }
 
 /**
@@ -1074,22 +1149,32 @@ export function buildShadowboxFacadeL5(bX, bTop, buildingW, buildingH, floors, r
     }));
   }
 
-  // Floor Badges F1..Fn mounted on the LEFT pillar (clear of stairwalker's head!)
+  // Benchmark v3 Die-Cut Bookmark Floor Flags F1..Fn mounted on the LEFT pillar (clear of stairwalker's head!)
   for (const fl of floors || []) {
     const fy = floorTopY({ floors }, fl.floor);
-    const badgeX = bX - 18;
-    const badgeY = fy + 4;
+    const badgeX = bX - 24;
+    const badgeY = fy + 6;
+    const isF1 = fl.floor === 1;
+    const flagFill = isF1 ? tp.roofLip : tp.badgeBg;
+    const flagD = `M${badgeX} ${badgeY}h29v22h-29l5-11z`;
     const badgeG = el('g', { class: 'floor-badge-l5', 'data-floor-badge-l5': `F${fl.floor}` });
-    badgeG.appendChild(paperShape(RR(badgeX, badgeY, 24, 18, 3), tp.badgeBg, {
-      shadow: 2,
-      rim: true,
-      rimColor: tp.badgeRim,
-      rimOpacity: 0.75,
+    badgeG.appendChild(el('path', {
+      d: flagD,
+      fill: P.navyDeep,
+      opacity: 0.3,
+      transform: 'translate(2.5 3.5)',
     }));
-    badgeG.appendChild(thaiLabel(badgeX + 12, badgeY + 13.5, `F${fl.floor}`, {
+    badgeG.appendChild(el('path', {
+      d: flagD,
+      fill: flagFill,
+      stroke: P.paperWhite,
+      'stroke-width': 1.8,
+      'stroke-linejoin': 'round',
+    }));
+    badgeG.appendChild(thaiLabel(badgeX + 16.5, badgeY + 15.5, `F${fl.floor}`, {
       size: 12,
       fill: P.paperWhite,
-      weight: 800,
+      weight: 900,
     }));
     g.appendChild(badgeG);
   }
@@ -1509,6 +1594,11 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
   const archD = `M0 0h${rw}v${rh}h-${rw}z M12 14Q${rw / 2} 4 ${rw - 12} 14V${rh - 18}H12Z`;
   g.appendChild(paperShape(archD, tone.arch, { shadow: 2, fillRule: 'evenodd', rim: true, rimOpacity: 0.45 }));
 
+  // 2b. Crisp Shadow Box recessed inner cavity depth (stacked cardstock top & left cast shadow, zero blur/filter)
+  g.appendChild(el('rect', { x: 0, y: 0, width: rw, height: 5.5, fill: '#14233C', opacity: 0.14 }));
+  g.appendChild(el('rect', { x: 0, y: 5.5, width: 4.5, height: rh - 5.5, fill: '#14233C', opacity: 0.11 }));
+  g.appendChild(el('rect', { x: 0, y: rh - 2, width: rw, height: 2, fill: '#FFFDF8', opacity: 0.35 }));
+
   // 3. Wainscoting & Perspective Diamond Tile Floor
   g.appendChild(el('rect', { x: 0, y: 64, width: rw, height: 14, fill: tone.wainscot, opacity: 0.65 }));
   g.appendChild(el('path', { d: `M0 78h${rw}l4 18h-${rw + 8}z`, fill: 'url(#pat-diamond-floor)' }));
@@ -1698,7 +1788,7 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
   // 8f. cool_ac: Inverter AC upper right (x: rw-50..rw-8, y: 22..33)
   if (furn.cooling === 'cool_ac') {
     const ac = el('g', { class: 'furn-item', 'data-furn': 'cool_ac' });
-    const acX = rw - 50;
+    const acX = rw - (furn.window ? 46 : 50);
     ac.appendChild(paperShape(RR(acX, 22, 42, 10.5, 2.5), P.paperWhite, {
       shadow: 2,
       thickness: 1.5,
@@ -1722,7 +1812,7 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
   }
 
   // 8h. cool_blinds: warm wooden slats over window(s)
-  if (furn.cooling === 'cool_blinds') {
+  if (furn.window === 'cool_blinds') {
     const bl = el('g', { class: 'furn-item', 'data-furn': 'cool_blinds' });
     for (const wx of winXs) {
       bl.appendChild(paperShape(RR(wx - 1, 27, 40, 4, 1), P.woodDark, { shadow: 1 }));
@@ -1833,26 +1923,25 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     g.appendChild(pc);
   }
 
+  // Low Japanese table (placed in L2L3 so #room-privacy-layer cleanly covers it at night / behind curtains)
+  const tableW = roomObj.width >= 2 ? 68 : 46;
+  const tx = roomObj.width >= 2 ? Math.round(rw / 2 - tableW / 2) : 70;
+  const ty = rh - 12;
+  const tblG = el('g', { class: 'l5-room-table' });
+  tblG.appendChild(paperShape(R(tx + 4, ty + 4, 3.8, 7), P.woodDark, { shadow: 1, rim: false }));
+  tblG.appendChild(paperShape(R(tx + tableW - 7.8, ty + 4, 3.8, 7), P.woodDark, { shadow: 1, rim: false }));
+  tblG.appendChild(paperShape(RR(tx, ty, tableW, 5, 1.5), P.woodWarm, { shadow: 2, thickness: 1.2 }));
+  g.appendChild(tblG);
+
   appendCavityShading(g, 0, 0, rw, rh);
   parent.appendChild(g);
 }
 
 /**
  * L5 Foreground Overlay for Occupied Room:
- * - Low Japanese table rim in front of actors' feet (height <= 12px so child faces stay clear)
  * - Crisp Deep Navy room header pill "Lv.x · y คน" at top-left
  */
 export function drawOccupiedRoomOverlayL5(parent, roomObj, rx, ry, rw, rh, memberCount) {
-  // Low Japanese table front rim (clear of bed on left & door on right)
-  const tableW = roomObj.width >= 2 ? 68 : 46;
-  const tx = roomObj.width >= 2 ? rx + Math.round(rw / 2 - tableW / 2) : rx + 70;
-  const ty = ry + rh - 12;
-  const tblG = el('g', { class: 'l5-room-table' });
-  tblG.appendChild(paperShape(R(tx + 4, ty + 4, 3.8, 7), P.woodDark, { shadow: 1, rim: false }));
-  tblG.appendChild(paperShape(R(tx + tableW - 7.8, ty + 4, 3.8, 7), P.woodDark, { shadow: 1, rim: false }));
-  tblG.appendChild(paperShape(RR(tx, ty, tableW, 5, 1.5), P.woodWarm, { shadow: 2, thickness: 1.2 }));
-  parent.appendChild(tblG);
-
   // Room header badge at top-left (x: rx+5..rx+63, y: ry+3..ry+19 — >=11px clear of right .night-clue-badge)
   const pillW = 58;
   parent.appendChild(paperShape(RR(rx + 5, ry + 3, pillW, 16, 3), P.navyDeep, {
@@ -2199,43 +2288,51 @@ export function drawEmptyF1Slot(parent, ax, fy, slotW, floorH, slotIdx) {
  */
 export const B1_GROUND_GAP = 108;
 export const B1_HEIGHT = 92;
+/** Vertical distance between basement floors (B1 -> B2 -> B3), including the slab between them. */
+export const BASEMENT_FLOOR_STEP = B1_HEIGHT + 10;
 
-export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, buildingW, b1Items, slotLeftX, DIM) {
-  const b1Y = streetY + B1_GROUND_GAP;
+export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, buildingW, b1Items, slotLeftX, DIM, depth = 1) {
+  const zone = `B${depth}`;
+  const b1Y = streetY + B1_GROUND_GAP + (depth - 1) * BASEMENT_FLOOR_STEP;
   const b1H = B1_HEIGHT;
   const gBack = el('g', {
     class: 'layer-b1-back',
-    'data-communal-zone': 'B1',
+    'data-communal-zone': zone,
     'data-street-y': String(streetY),
     'data-b1-y': String(b1Y),
   });
   const gFront = el('g', { class: 'layer-b1-front' });
 
-  // Ground-cut strata divider aligned cleanly with F1 building edges (bX .. bX + buildingW)
-  const cutY = streetY + 92;
-  const cutH = Math.max(12, B1_GROUND_GAP - 92);
-  gBack.appendChild(el('rect', {
-    class: 'b1-ground-curb',
-    x: bX,
-    y: cutY,
-    width: buildingW,
-    height: 4,
-    fill: '#758CA6',
-  }));
-  gBack.appendChild(el('rect', {
-    class: 'b1-earth-cut',
-    x: bX,
-    y: cutY + 4,
-    width: buildingW,
-    height: cutH - 4,
-    fill: '#3B2F27',
-  }));
-  // Subtle papercut strata diagonal ticks & soil highlight along the earth cut
-  let strataD = '';
-  for (let sx = bX + 8; sx < bX + buildingW - 12; sx += 26) {
-    strataD += `M${sx} ${cutY + cutH - 1}l8 -${Math.max(6, cutH - 6)}`;
+  if (depth === 1) {
+    // Ground-cut strata divider aligned cleanly with F1 building edges (bX .. bX + buildingW)
+    const cutY = streetY + 92;
+    const cutH = Math.max(12, B1_GROUND_GAP - 92);
+    gBack.appendChild(el('rect', {
+      class: 'b1-ground-curb',
+      x: bX,
+      y: cutY,
+      width: buildingW,
+      height: 4,
+      fill: '#758CA6',
+    }));
+    gBack.appendChild(el('rect', {
+      class: 'b1-earth-cut',
+      x: bX,
+      y: cutY + 4,
+      width: buildingW,
+      height: cutH - 4,
+      fill: '#3B2F27',
+    }));
+    // Subtle papercut strata diagonal ticks & soil highlight along the earth cut
+    let strataD = '';
+    for (let sx = bX + 8; sx < bX + buildingW - 12; sx += 26) {
+      strataD += `M${sx} ${cutY + cutH - 1}l8 -${Math.max(6, cutH - 6)}`;
+    }
+    gBack.appendChild(l(strataD, '#5E4B3E', 1.4));
+  } else {
+    // Earth slab between two basement floors
+    gBack.appendChild(el('rect', { x: bX, y: b1Y - 10, width: buildingW, height: 10, fill: '#3B2F27' }));
   }
-  gBack.appendChild(l(strataD, '#5E4B3E', 1.4));
   gBack.appendChild(el('rect', {
     x: bX,
     y: b1Y - 3,
@@ -2254,7 +2351,7 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
 
   // B1 Left Pillar Badge (clear of elevator shaft & F1 edge)
   gFront.appendChild(paperShape(RR(bX - 24, b1Y + 10, 28, 20, 4), P.tealDark, { shadow: 2, rim: true, rimColor: P.mustard }));
-  gFront.appendChild(thaiLabel(bX - 10, b1Y + 24, 'B1', { size: 12, fill: P.paperWhite, weight: 800 }));
+  gFront.appendChild(thaiLabel(bX - 10, b1Y + 24, zone, { size: 12, fill: P.paperWhite, weight: 800 }));
 
   const occupied = new Set();
   const maxB1Slots = Math.max(5, Math.round((buildingW - DIM.core) / DIM.slotW));
@@ -2372,8 +2469,10 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
           itemG.appendChild(el('rect', { x: carX + carW - 13, y: carY + 13, width: 8, height: 3, fill: '#14233C' }));
         }
       } else if (lv === 2) {
-        // Lv.2 (25 cars): Boom barrier + yellow-black safety pillar + deeper 3-bay silhouettes
-        itemG.appendChild(el('rect', { x: intX - 4, y: ih - 36, width: 8, height: 22, rx: 1.5, fill: '#F2C14E', stroke: '#14233C', 'stroke-width': 1 }));
+        // Lv.2 (25 cars): Boom barrier + layered paper-cut safety pillar + deeper 3-bay silhouettes
+        itemG.appendChild(el('rect', { x: intX - 3, y: ih - 35, width: 8, height: 22, rx: 1.5, fill: '#0E1A2E', opacity: 0.35 }));
+        itemG.appendChild(el('rect', { x: intX - 4, y: ih - 36, width: 8, height: 22, rx: 1.5, fill: '#F2C14E' }));
+        itemG.appendChild(el('rect', { x: intX + 1.5, y: ih - 36, width: 2.5, height: 22, rx: 1, fill: '#C99525' }));
         itemG.appendChild(el('path', {
           d: `M${intX + 2} ${ih - 33} L${intX + 34} ${ih - 46}`,
           stroke: '#D95C66',
@@ -2441,13 +2540,13 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       const signText = lv >= 3
         ? 'ลิฟต์จอดรถใต้หอ'
         : 'โรงจอดรถใต้หอ';
-      itemG.appendChild(paperSign(8, 2, 134, 17, signText, {
+      itemG.appendChild(paperSign(8, 8, 134, 16, signText, {
         frameFill: P.navyDeep,
         innerFill: P.creamCore,
         accentStroke: P.mustard,
         textFill: P.navyDeep,
       }));
-      itemG.appendChild(paperSign(iw - 134, 2, 126, 17, `Lv.${lv} · จุ ${cap} คัน`, {
+      itemG.appendChild(paperSign(iw - 134, 8, 126, 16, `Lv.${lv} · จุ ${cap} คัน`, {
         frameFill: lv >= 3 ? '#B6841A' : P.navyDeep,
         innerFill: lv >= 3 ? '#FFF6DD' : P.creamCore,
         accentStroke: P.mustard,
@@ -2519,7 +2618,7 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       itemG.appendChild(paperShape(RR(24, 44, 24, 10, 2), P.coral, { shadow: 1 }));
       itemG.appendChild(circle(iw - 34, 38, 7, P.mustard));
       itemG.appendChild(circle(iw - 34, 38, 3, '#2F3640'));
-      itemG.appendChild(paperSign(8, 3, iw - 16, 18, 'คลังช่าง B1', {
+      itemG.appendChild(paperSign(8, 3, iw - 16, 18, `คลังช่าง ${zone}`, {
         frameFill: P.navyDeep,
         innerFill: P.creamCore,
         accentStroke: P.mustard,
@@ -2588,14 +2687,14 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       rx: 2,
       fill: '#4D7098',
     }));
-    gBack.appendChild(thaiLabel(sx + sw / 2, b1Y + 51, `B1 ช่อง ${s + 1} ว่าง`, { size: 13, fill: '#F4F8FC', weight: 800 }));
+    gBack.appendChild(thaiLabel(sx + sw / 2, b1Y + 51, `${zone} ช่อง ${s + 1} ว่าง`, { size: 13, fill: '#F4F8FC', weight: 800 }));
   }
 
   // Click target to open communal B1 manager
   const hit = el('g', {
     class: 'svg-hit',
     'data-act': 'openBuildingCommunal',
-    'data-zone': 'B1',
+    'data-zone': zone,
     style: 'cursor:pointer',
   });
   hit.appendChild(el('rect', {
@@ -2620,9 +2719,9 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
     const parkHit = el('g', {
       class: 'svg-hit b1-parking-hit',
       'data-act': 'openBuildingCommunal',
-      'data-zone': 'B1',
+      'data-zone': zone,
       'data-b1-id': 'parking',
-      'aria-label': 'จัดการลานจอดรถใต้หอ B1',
+      'aria-label': `จัดการลานจอดรถใต้หอ ${zone}`,
       style: 'cursor:pointer',
     });
     parkHit.appendChild(el('rect', {

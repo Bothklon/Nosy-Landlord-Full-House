@@ -199,7 +199,7 @@ export function buildGuideSections(state, catalog = {}, helpers = {}) {
         },
         {
           heading: `ใต้ดิน B1 (${b1Count} รายการ · ${b1Unlock.unlocked ? 'ปลดล็อกแล้ว' : 'ยังไม่ปลดล็อก'})`,
-          body: 'เงื่อนไข: มี 4 ห้องขึ้นไปและครบปี 2 — สร้างลานจอดรถ ห้องเก็บของ คัดแยกขยะ ฟิตเนสใต้ดิน คลังช่าง & ห้องเครื่อง และคาราโอเกะเก็บเสียง อัปเกรดได้ถึง Lv.3 และรื้อคืนเงิน 50%',
+          body: 'เงื่อนไข: มี 4 ห้องขึ้นไปและครบปี 2 — สร้างลานจอดรถ ห้องเก็บของ คัดแยกขยะ ฟิตเนสใต้ดิน คลังช่าง & ห้องเครื่อง และคาราโอเกะเก็บเสียง อัปเกรดได้ถึง Lv.3 และรื้อคืนเงิน 50% · พื้นที่ไม่พอขุดเพิ่มได้ถึงชั้น B2 และ B3 (มีค่าขุดและค่าดูแลรายเดือน)',
         },
         {
           heading: `ดาดฟ้า R (${rCount} รายการ · ${rUnlock.unlocked ? 'ปลดล็อกแล้ว' : 'ยังไม่ปลดล็อก'})`,
@@ -221,7 +221,7 @@ export function buildGuideSections(state, catalog = {}, helpers = {}) {
         },
         {
           heading: `ค่าเช่าห้อง & เฟอร์นิเจอร์ ${furnCount} ชิ้น (ค่าดูแล ${furnUpkeep} บาท/ชิ้น/ด.)`,
-          body: `ค่าเช่าฐาน Lv.1 ${lv1Rent.toLocaleString()} / Lv.2 ${lv2Rent.toLocaleString()} / Lv.3 ${lv3Rent.toLocaleString()} บาท/ด. · เฟอร์นิเจอร์ครบ 7 หมวด (รวมโต๊ะทำงาน โซฟา ทีวี ตู้ปลา มู่ลี่ และคอนโดแมว) ทำกำไรสุทธิบวกทุกชิ้น · ค่าดูแลชั้น F3+ เพิ่ม ${floorStep.toLocaleString()} บาท/ชั้น และซ่อมฐาน ${repairBase}+${repairPerRoom}/ห้อง`,
+          body: `ค่าเช่าฐาน Lv.1 ${lv1Rent.toLocaleString()} / Lv.2 ${lv2Rent.toLocaleString()} / Lv.3 ${lv3Rent.toLocaleString()} บาท/ด. · เฟอร์นิเจอร์ครบ 8 หมวด (รวมโต๊ะทำงาน โซฟา ทีวี ตู้ปลา มู่ลี่ และคอนโดแมว) ทำกำไรสุทธิบวกทุกชิ้น · ค่าดูแลชั้น F3+ เพิ่ม ${floorStep.toLocaleString()} บาท/ชั้น และซ่อมฐาน ${repairBase}+${repairPerRoom}/ห้อง`,
         },
         {
           heading: 'เคมีห้อง & งานช่างแก้ขัดแย้ง',

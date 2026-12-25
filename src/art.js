@@ -14,7 +14,7 @@
 import { el, rect, thaiLabel, createShadowboxDefs } from './scene-kit.js';
 import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
-import { isShadySecret, getMoveInPropForPerson, getUnlockStatus, getLegendCatalog, getCollectionProgress } from './engine.js';
+import { isShadySecret, getMoveInPropForPerson, getUnlockStatus, getBasementDepth, getBasementItemDepth, getLegendCatalog, getCollectionProgress, getRoomCurtainState } from './engine.js';
 import { renderAlleyMascots, syncRoomPetsLayer } from './pets.js';
 import { syncVehiclesLayer, computeVehicleLayout } from './vehicles.js';
 import {
@@ -42,6 +42,7 @@ import {
   drawCommunalRooftopR,
   B1_GROUND_GAP,
   B1_HEIGHT,
+  BASEMENT_FLOOR_STEP,
 } from './theme/dorm-scenes.js';
 
 export { applyShadowboxTod };
@@ -73,9 +74,12 @@ export function getWorldBounds(state) {
   const buildingW = DIM.core + maxSlots * DIM.slot;
   const width = buildingW + DIM.padX * 2;
   const hasB1 = (state?.communal?.B1?.length || 0) > 0 || getUnlockStatus(state, 'zone_B1').unlocked;
-  const b1Extra = hasB1 ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.street + 24)) : 0;
+  const basementDepth = getBasementDepth(state);
+  const b1Extra = hasB1
+    ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.street + 24)) + (basementDepth - 1) * BASEMENT_FLOOR_STEP
+    : 0;
   const height = DIM.roof + ROOF_SIGN_PAD_TOP + floorsCount * DIM.floor + DIM.street + 24 + b1Extra;
-  return { width, height, buildingW, floorsCount, maxSlots, minX: -48, minY: -ROOF_SIGN_PAD_TOP, hasB1 };
+  return { width, height, buildingW, floorsCount, maxSlots, minX: -48, minY: -ROOF_SIGN_PAD_TOP, hasB1, basementDepth };
 }
 
 /**
@@ -87,7 +91,9 @@ export function getBuildingBakeBox(state) {
   const bX = DIM.padX;
   const bTop = DIM.roofH + 10;
   const buildingH = bounds.floorsCount * DIM.floorH;
-  const b1Extra = bounds.hasB1 ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.streetH + 24)) : 0;
+  const b1Extra = bounds.hasB1
+    ? Math.max(116, (B1_GROUND_GAP + B1_HEIGHT + 36) - (DIM.streetH + 24)) + (bounds.basementDepth - 1) * BASEMENT_FLOOR_STEP
+    : 0;
   return {
     x: bX - 76,
     y: bTop - DIM.roofH - 12 - ROOF_SIGN_PAD_TOP,
@@ -386,6 +392,16 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
   const b1BaseY = b1TopY + B1_HEIGHT - 10;
   const b1RampTopY = b1TopY + 34;
   const useCorridorWarp = Boolean(opts.corridorWarp);
+  // Ramp corners between B1 and a deeper basement floor (B2/B3), listed from the top down
+  const deepRampPoints = (y) => {
+    const deeper = Math.max(0, Math.round((y - b1BaseY) / BASEMENT_FLOOR_STEP));
+    const corners = [];
+    for (let d = 0; d < deeper; d += 1) {
+      corners.push([stairRightX, b1BaseY + d * BASEMENT_FLOOR_STEP]);
+      corners.push([stairLeftX, b1RampTopY + (d + 1) * BASEMENT_FLOOR_STEP]);
+    }
+    return corners;
+  };
 
   const pts = [{ x: from.x, y: from.y, kind: fromZone, floor: fromFloor, zone: fromZone }];
   const push = (x, y, kind, floor, zone) => {
@@ -399,6 +415,7 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
   if (fromZone === 'b1' || curFloor === -1) {
     const startY = Number.isFinite(from.y) ? from.y : b1BaseY;
     push(stairRightX, startY, 'b1_ramp', -1, 'b1');
+    for (const [rx, ry] of deepRampPoints(startY).reverse()) push(rx, ry, 'b1_ramp', -1, 'b1');
     push(stairLeftX, b1RampTopY, 'b1_ramp', -1, 'b1');
     push(stairLeftX, f1BaseY, 'landing', 1, 'stairwell');
     curFloor = 1;
@@ -487,6 +504,7 @@ export function computeStairGlideRoute(state, from, to, opts = {}) {
     const destY = Number.isFinite(to.y) ? to.y : b1BaseY;
     push(stairLeftX, f1BaseY, 'landing', 1, 'stairwell');
     push(stairLeftX, b1RampTopY, 'b1_ramp', -1, 'b1');
+    for (const [rx, ry] of deepRampPoints(destY)) push(rx, ry, 'b1_ramp', -1, 'b1');
     push(stairRightX, destY, 'b1_ramp', -1, 'b1');
     push(to.x, destY, 'b1', -1, 'b1');
   } else if (toZone === 'f1') {
@@ -558,13 +576,14 @@ export function createDormMotionAdapter() {
         const start = Math.max(0, Math.floor(Number(it.startSlot) || 0));
         const slots = Math.max(1, Math.floor(Number(it.slots) || 1));
         const centerX = slotLeftX(start) + (slots * DIM.slotW) / 2;
+        const depth = getBasementItemDepth(it);
         b1Targets.push({
-          id: `B1_${start}_${it.id}`,
+          id: `B${depth}_${start}_${it.id}`,
           amenityId: it.id,
           startSlot: start,
           slots,
           x: centerX,
-          y: b1BaseY,
+          y: b1BaseY + (depth - 1) * BASEMENT_FLOOR_STEP,
           floor: -1,
           zone: 'b1',
         });
@@ -625,12 +644,14 @@ export function createDormMotionAdapter() {
             workerCount
           );
           const laneOffset = (fnv1a(p.id) % 3) - 1; // -1, 0, +1 (strictly within ±2px)
+          const roomOccluded = getRoomCurtainState(state, roomObj, timeOfDay) !== 'open';
           list.push({
             id: p.id,
             homePos,
             workPos,
             isWorking: isPersonWorkingAt(p, timeOfDay),
             hasSecretTrait: isShadySecret(p.secretTrait),
+            roomOccluded,
             justMovedIn: Boolean(p.moveInWeek && p.moveInWeek === state.week),
             moveInProp: p.moveInProp || getMoveInPropForPerson(p),
             floor: roomObj.floor,
@@ -930,7 +951,10 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
   // v0.2.7: Slot-based Communal Zones (B1 Underground & R Rooftop)
   if (bounds.hasB1) {
-    drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, bounds.buildingW, state.communal?.B1 || [], slotLeftX, DIM);
+    for (let depth = 1; depth <= bounds.basementDepth; depth += 1) {
+      const floorItems = (state.communal?.B1 || []).filter((it) => it && getBasementItemDepth(it) === depth);
+      drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, bounds.buildingW, floorItems, slotLeftX, DIM, depth);
+    }
   }
   if (Array.isArray(state.communal?.R) && state.communal.R.length > 0) {
     drawCommunalRooftopR(layerL5, layerHits, bX, bTop, state.communal.R, slotLeftX, DIM, bounds.buildingW);
@@ -993,9 +1017,169 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
   // v0.3.16: Room Pets inside #actors-layer (#room-pets-layer, zero rebake, zero RNG drift)
   syncRoomPetsLayer(worldEl, state, { timeOfDay, slotLeftX, floorBaseY, DIM });
 
+  // Privacy / Lights-off overlay inside #actors-layer (#room-privacy-layer, zero rebake, zero <filter>)
+  syncRoomPrivacyLayer(worldEl, state, timeOfDay);
+
   // Phase 3: Live SVG Vehicles (B1 parked behind actors, B1 ramp tunnel, curb overflow + hitboxes, zero rebake)
   syncVehiclesLayer(worldEl, state, { DIM, slotLeftX, floorTopY, bounds }, { timeOfDay });
 
   // Apply initial timeOfDay attributes onto worldEl and all [data-sb-tod] elements
   applyWorldTimeOfDay(worldEl, timeOfDay);
+}
+
+/**
+ * Synchronizes #room-privacy-layer inside #actors-layer (above actors/pets, below L5 facade).
+ * Preserves existing room veil nodes across redraws so CSS curtain-draw / lights-off
+ * animations trigger ONLY when a room actually changes privacy mode (never on save load).
+ * Zero Baked Canvas rebake, zero <filter>, zero innerHTML.
+ */
+export function syncRoomPrivacyLayer(worldEl, state, timeOfDay = 'morning') {
+  if (!worldEl || !state || typeof worldEl.querySelector !== 'function') return;
+  const actorsLayer = worldEl.querySelector('#actors-layer');
+  if (!actorsLayer) return;
+
+  let privLayer = actorsLayer.querySelector('#room-privacy-layer');
+  if (!privLayer) {
+    privLayer = el('g', { id: 'room-privacy-layer', 'pointer-events': 'none' });
+    actorsLayer.appendChild(privLayer);
+  }
+
+  const isInitialized = typeof privLayer.getAttribute === 'function'
+    && privLayer.getAttribute('data-priv-ready') === '1';
+
+  // Index existing veil nodes by room id
+  const existingByRoom = new Map();
+  const children = Array.from(privLayer.children || privLayer.childNodes || []);
+  for (const child of children) {
+    const rid = typeof child.getAttribute === 'function' ? child.getAttribute('data-room-privacy') : null;
+    if (rid) existingByRoom.set(rid, child);
+  }
+
+  const cavityH = DIM.floor - 10;
+  const activeRoomIds = new Set();
+
+  for (const roomObj of Object.values(state.rooms || {})) {
+    const mode = getRoomCurtainState(state, roomObj, timeOfDay);
+    if (mode === 'open') continue;
+    activeRoomIds.add(roomObj.id);
+
+    const rx = slotLeftX(roomObj.slot) + 2;
+    const ry = floorTopY(state, roomObj.floor) + 2;
+    const rw = (roomObj.width || 1) * DIM.slotW - 4;
+    const rh = cavityH - 2;
+    const geomKey = `${rx},${ry},${rw},${rh}`;
+
+    const prevNode = existingByRoom.get(roomObj.id);
+    if (
+      prevNode
+      && typeof prevNode.getAttribute === 'function'
+      && prevNode.getAttribute('data-privacy-mode') === mode
+      && prevNode.getAttribute('data-priv-geom') === geomKey
+    ) {
+      continue; // Unchanged: keep DOM node intact so CSS animation does not replay
+    }
+
+    if (prevNode && prevNode.parentNode === privLayer) {
+      privLayer.removeChild(prevNode);
+    }
+
+    const enterCls = isInitialized ? ' is-entering' : '';
+    const g = el('g', {
+      class: `room-privacy-veil is-${mode}${enterCls}`,
+      'data-room-privacy': roomObj.id,
+      'data-privacy-mode': mode,
+      'data-priv-geom': geomKey,
+      'pointer-events': 'none',
+    });
+
+    if (mode === 'lights_off') {
+      // Deep twilight indigo cardstock + stepped inner shadow-box lip + warm door-slit
+      g.appendChild(rect(rx, ry, rw, rh, { fill: '#16253E', opacity: '0.88', rx: 2 }));
+      g.appendChild(rect(rx, ry, rw, 5, { fill: '#0E1A2E', opacity: '0.55' }));
+      g.appendChild(rect(rx, ry + 5, 4, rh - 5, { fill: '#0E1A2E', opacity: '0.4' }));
+      g.appendChild(rect(rx + rw - 24, ry + rh - 5, 16, 3, { fill: '#F2C14E', opacity: '0.62', rx: 1.5 }));
+      if (rw >= 64) {
+        g.appendChild(thaiLabel(rx + rw / 2, ry + Math.round(rh * 0.52), 'Zzz', {
+          size: 12,
+          fill: '#8BA8C4',
+          weight: '800',
+        }));
+      }
+    } else {
+      // 'curtain_shady': Split 2-panel pleated paper-cut curtain (animates left & right inward)
+      const halfW = rw / 2;
+      const leftPanel = el('g', { class: 'curtain-panel curtain-panel-left' });
+      const rightPanel = el('g', { class: 'curtain-panel curtain-panel-right' });
+
+      leftPanel.appendChild(rect(rx, ry + 5, halfW + 0.6, rh - 5, { fill: '#1D304D', opacity: '0.95' }));
+      rightPanel.appendChild(rect(rx + halfW - 0.6, ry + 5, halfW + 0.6, rh - 5, { fill: '#1D304D', opacity: '0.95' }));
+
+      const halfFolds = Math.max(2, Math.floor(halfW / 20));
+      const foldW = halfW / halfFolds;
+      for (let i = 0; i < halfFolds; i += 1) {
+        if (i % 2 === 0) {
+          const lfx = rx + i * foldW;
+          leftPanel.appendChild(rect(lfx, ry + 6, foldW * 0.58, rh - 6, { fill: '#2B466D', opacity: '0.8' }));
+          leftPanel.appendChild(rect(lfx + foldW * 0.58, ry + 6, 2.2, rh - 6, { fill: '#122036', opacity: '0.55' }));
+          const rfx = rx + halfW + i * foldW;
+          rightPanel.appendChild(rect(rfx, ry + 6, foldW * 0.58, rh - 6, { fill: '#2B466D', opacity: '0.8' }));
+          rightPanel.appendChild(rect(rfx + foldW * 0.58, ry + 6, 2.2, rh - 6, { fill: '#122036', opacity: '0.55' }));
+        }
+      }
+      // Subtle mystery silhouette behind the left curtain panel
+      const silX = rx + Math.round(halfW * 0.68);
+      leftPanel.appendChild(el('circle', { cx: silX, cy: ry + Math.round(rh * 0.42), r: 9.5, fill: '#101B2E', opacity: '0.46' }));
+      leftPanel.appendChild(el('ellipse', { cx: silX, cy: ry + Math.round(rh * 0.72), rx: 15, ry: 17, fill: '#101B2E', opacity: '0.46' }));
+      // Crisp center seam highlight where the two paper curtains meet
+      leftPanel.appendChild(rect(rx + halfW - 1.5, ry + 6, 1.5, rh - 6, { fill: '#0E1A2E', opacity: '0.55' }));
+      rightPanel.appendChild(rect(rx + halfW, ry + 6, 1.2, rh - 6, { fill: '#4E729E', opacity: '0.45' }));
+
+      g.appendChild(leftPanel);
+      g.appendChild(rightPanel);
+
+      // Wooden curtain rod + offset cast shadow (stays anchored across the top)
+      g.appendChild(rect(rx, ry + 5, rw, 3, { fill: '#0E1A2E', opacity: '0.45' }));
+      g.appendChild(rect(rx, ry, rw, 5.5, { fill: '#8B5A2B', rx: 1.5 }));
+
+      // Hanging coral die-cut paper tag ("งดรบกวน", 12px SVG minimum) with gentle swing on close
+      const tagW = Math.min(rw - 12, 72);
+      const tagH = 22;
+      const tagX = rx + Math.max(6, rw - tagW - 10);
+      const tagY = ry + Math.round(rh * 0.34);
+      const tagG = el('g', { class: 'curtain-tag' });
+      tagG.appendChild(el('line', {
+        x1: tagX + tagW / 2,
+        y1: ry + 5.5,
+        x2: tagX + tagW / 2,
+        y2: tagY,
+        stroke: '#F2C14E',
+        'stroke-width': 1.6,
+      }));
+      tagG.appendChild(rect(tagX + 2, tagY + 2.5, tagW, tagH, { fill: '#0E1A2E', opacity: '0.42', rx: 5 }));
+      tagG.appendChild(rect(tagX, tagY, tagW, tagH, {
+        fill: '#D95C66',
+        stroke: '#FFFDF8',
+        'stroke-width': 1.6,
+        rx: 5,
+      }));
+      tagG.appendChild(thaiLabel(tagX + tagW / 2, tagY + 15, 'งดรบกวน', {
+        size: 12,
+        fill: '#FFFDF8',
+        weight: '800',
+      }));
+      g.appendChild(tagG);
+    }
+    privLayer.appendChild(g);
+  }
+
+  // Remove veils for rooms that are now open or demolished
+  for (const [rid, node] of existingByRoom.entries()) {
+    if (!activeRoomIds.has(rid) && node.parentNode === privLayer) {
+      privLayer.removeChild(node);
+    }
+  }
+
+  if (typeof privLayer.setAttribute === 'function') {
+    privLayer.setAttribute('data-priv-ready', '1');
+  }
 }

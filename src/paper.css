@@ -990,9 +990,17 @@ button:active:not(:disabled) {
 
 .communal-zone-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 8px;
+}
+
+.communal-zone-bar > .communal-zone-btn {
+  grid-column: span 2;
+}
+
+.communal-zone-bar > .communal-zone-btn:nth-child(n + 4) {
+  grid-column: span 3;
 }
 
 .communal-zone-btn {
@@ -3799,4 +3807,1505 @@ dialog#sheet.guide-sheet .sheet-body {
 .cloud-danger-btn {
   border-color: #D95C66;
   color: #9C222D;
+}
+
+/* ============================================================================
+ * Benchmark v3 — True Shadow-Box Diorama + Floating Game HUD + Die-Cut Paper UI
+ * Pure CSS (zero blur, zero <filter>, zero gradients, >= 44px hitboxes)
+ * ============================================================================ */
+
+:root {
+  --sky-day: #5E95A3;
+  --paper-warm: #F4E7CE;
+  --shadow-warm: #B89F7B;
+  --brick-l: #F7D5D8;
+  --sage-l: #CFE5E8;
+  --brass-l: #FCEEC3;
+  --shady-l: #EAE0F2;
+  --ok-l: #D4ECDF;
+  --wc-paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Crect width='160' height='160' fill='none'/%3E%3Cpath d='M0,30 Q40,18 90,34 T160,26 L160,72 Q110,84 55,66 T0,76 Z' fill='%23E7D7B8' opacity='.22'/%3E%3Cpath d='M0,112 Q52,96 108,118 T160,108 L160,152 Q105,140 48,154 T0,144 Z' fill='%23DFC9A4' opacity='.18'/%3E%3Ccircle cx='22' cy='28' r='1.3' fill='%2314233C' opacity='.06'/%3E%3Ccircle cx='96' cy='42' r='1.1' fill='%2314233C' opacity='.05'/%3E%3Ccircle cx='138' cy='94' r='1.4' fill='%2314233C' opacity='.05'/%3E%3Ccircle cx='44' cy='124' r='1.2' fill='%2314233C' opacity='.06'/%3E%3Ccircle cx='116' cy='138' r='1' fill='%2314233C' opacity='.05'/%3E%3C/svg%3E");
+}
+
+/* 0. Shadow-Box Layered Sky & Horizon Waves (Day / Evening / Night) */
+#world .sb-wave-far {
+  fill: #85B6C1;
+  stroke: #CFE5E8;
+  stroke-width: 2;
+  transition: fill 500ms ease, stroke 500ms ease;
+}
+#world .sb-wave-mid {
+  fill: #B6D6DC;
+  stroke: #EEF7F8;
+  stroke-width: 2;
+  transition: fill 500ms ease, stroke 500ms ease;
+}
+#world .sb-hills {
+  fill: #2A727E;
+  stroke: #75AAB3;
+  stroke-width: 2;
+  transition: fill 500ms ease, stroke 500ms ease;
+}
+#world[data-tod="evening"] .sb-wave-far { fill: #D9A083; stroke: #F5D5C0; }
+#world[data-tod="evening"] .sb-wave-mid { fill: #E9BEA0; stroke: #FFF0DE; }
+#world[data-tod="evening"] .sb-hills { fill: #4E5B6E; stroke: #94A1B2; }
+#world[data-tod="night"] .sb-wave-far { fill: #152842; stroke: #274366; }
+#world[data-tod="night"] .sb-wave-mid { fill: #1C3554; stroke: #31537A; }
+#world[data-tod="night"] .sb-hills { fill: #0F2036; stroke: #26415E; }
+
+/* 1. Full-Bleed Stage + Floating Die-Cut Game HUD (No heavy solid navbar!) */
+#stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 6;
+  background-color: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+  padding: max(8px, env(safe-area-inset-top)) 10px 4px;
+  gap: 6px;
+  pointer-events: none;
+}
+
+#hud .hud-row,
+#hud .hud-stats,
+#hud .time-bar-wrap {
+  pointer-events: none;
+}
+
+#hud button,
+#hud .hud-time-pill,
+#hud .hud-date,
+#hud .hud-season,
+#hud .time-bar-wrap {
+  pointer-events: auto;
+}
+
+.hud-time-pill {
+  border-radius: 14px;
+  border: 2.5px solid #FFFDF8;
+  background: var(--navy);
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.4);
+}
+
+.hud-time-pill .hud-speed-btn {
+  background: var(--brass);
+  color: var(--navy);
+  font-weight: 900;
+}
+
+.hud-date {
+  background: var(--navy);
+  color: #FFFDF8;
+  border: 2px solid #FFFDF8;
+  border-radius: 10px;
+  padding: 2px 6px;
+  font-size: 12.5px;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.36);
+}
+
+.hud-season {
+  background: var(--paper);
+  background-image: var(--wc-paper);
+  color: var(--navy);
+  border: 1.5px solid #FFFDF8;
+  border-radius: 10px;
+  padding: 1px 7px;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.28);
+}
+
+.hud-milestone-btn {
+  background: var(--paper);
+  background-image: var(--wc-paper);
+  color: var(--navy);
+  border: 2.5px solid #FFFDF8;
+  border-radius: 13px;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.38);
+}
+
+.hud-milestone-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.38);
+}
+
+.hud-icon-btn {
+  background: var(--paper);
+  background-image: var(--wc-paper);
+  color: var(--navy);
+  border: 2.5px solid #FFFDF8;
+  border-radius: 50%;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.38);
+}
+
+.hud-icon-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.38);
+}
+
+.stat-pill-btn {
+  background-color: var(--paper);
+  background-image: var(--wc-paper);
+  border-radius: 14px;
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.36);
+  padding: 5px 10px;
+  min-height: 44px;
+}
+
+.stat-pill-btn.hud-capsule {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  min-height: 44px;
+  flex: 0 0 auto;
+}
+
+.hud-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13.5px;
+  font-weight: 900;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-metric-chip + .hud-metric-chip {
+  padding-left: 6px;
+  border-left: 1.5px solid rgba(20, 35, 60, 0.2);
+}
+
+.hud-float-top,
+.hud-float-sub {
+  gap: 6px;
+}
+
+.hud-center.hud-capsule {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
+}
+
+.stat-pill-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.36);
+}
+
+.stat-pill-btn.cash-btn {
+  background-color: var(--paper);
+  border-color: #FFFDF8;
+}
+
+.stat-pill-btn.cash-btn.shortfall {
+  background-color: #FDECEC;
+  border-color: #FFFDF8;
+  box-shadow: 0 0 0 1.5px var(--brick), 3px 4px 0 rgba(156, 53, 64, 0.42);
+}
+
+.stat-pill-btn.scrutiny-btn {
+  background-color: var(--sage-l);
+  border-color: #FFFDF8;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.34);
+}
+
+.stat-pill-btn.scrutiny-btn.caution {
+  background-color: var(--brass-l);
+  border-color: #FFFDF8;
+  box-shadow: 0 0 0 1.5px var(--brass-d), 3px 4px 0 rgba(13, 25, 43, 0.36);
+}
+
+.stat-pill-btn.scrutiny-btn.warn {
+  background-color: var(--brick-l);
+  border-color: #FFFDF8;
+  box-shadow: 0 0 0 1.5px var(--brick), 3px 4px 0 rgba(156, 53, 64, 0.42);
+}
+
+.time-bar-wrap {
+  background: var(--navy);
+  border: 2px solid #FFFDF8;
+  border-radius: 11px;
+  padding: 2px 9px;
+  height: 24px;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.34);
+}
+
+.time-track {
+  height: 7px;
+  background: #0D192B;
+  border: 1px solid #355D7A;
+  border-radius: 4px;
+}
+
+.time-tag {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #FFF5DC;
+}
+
+/* 2. Stage Zoom Buttons & Bubbles — Clear Below Floating HUD */
+#zoom {
+  top: calc(142px + env(safe-area-inset-top));
+  right: 10px;
+  gap: 6px;
+}
+
+#zoom button {
+  background-color: var(--paper);
+  background-image: var(--wc-paper);
+  color: var(--navy);
+  border: 2.5px solid #FFFDF8;
+  border-radius: 12px;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.38);
+}
+
+#zoom button:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.38);
+}
+
+#stage-bubbles {
+  top: calc(142px + env(safe-area-inset-top));
+  left: 10px;
+  right: 160px;
+}
+
+.room-bubble-btn {
+  background: var(--brick);
+  color: #FFFDF8;
+  border: 2.5px solid #FFFDF8;
+  border-radius: 14px 14px 14px 4px;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.36);
+  font-weight: 900;
+}
+
+@media (max-height: 700px) {
+  #hud {
+    padding-top: max(5px, env(safe-area-inset-top));
+    gap: 4px;
+  }
+  .stat-pill-btn {
+    min-height: 44px;
+    padding: 4px 8px;
+  }
+  #zoom,
+  #stage-bubbles {
+    top: calc(134px + env(safe-area-inset-top));
+  }
+}
+
+/* 3. Floating Bottom Die-Cut Paper Dock (Benchmark v3) */
+#dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  background-color: transparent;
+  border-top: 0;
+  box-shadow: none;
+  padding: 6px 10px max(10px, env(safe-area-inset-bottom));
+  gap: 8px;
+  pointer-events: none;
+}
+
+#dock button {
+  pointer-events: auto;
+  min-height: 58px;
+  border-radius: 14px;
+  background-color: var(--paper);
+  background-image: var(--wc-paper);
+  color: var(--navy);
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 3px 5px 0 rgba(13, 25, 43, 0.44);
+  font-weight: 900;
+  padding: 5px 4px;
+  gap: 2px;
+}
+
+#dock button:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.44);
+}
+
+#dock button.btn-primary {
+  background-color: var(--brass);
+  background-image: none;
+  color: var(--navy);
+  border-color: #FFFDF8;
+  box-shadow: 4px 7px 0 rgba(13, 25, 43, 0.48);
+  transform: translateY(-4px);
+}
+
+#dock button.btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.48);
+}
+
+#dock button.btn-sage {
+  background-color: var(--sage);
+  background-image: none;
+  color: #FFFDF8;
+  border-color: #FFFDF8;
+  box-shadow: 3px 5px 0 rgba(13, 25, 43, 0.46);
+}
+
+#dock .dock-sub {
+  font-size: 12px;
+  font-weight: 800;
+  opacity: 0.88;
+}
+
+.dock-unread-badge,
+.sticker-badge {
+  position: absolute;
+  top: -7px;
+  right: -5px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 12px;
+  background: var(--brick);
+  color: #FFFDF8;
+  font-size: 12px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.42);
+}
+
+/* 4. Modal Sheet — Die-Cut Cardstock Board + Ribbon Title Flag + Pin Close */
+dialog#sheet {
+  background-color: var(--paper);
+  background-image: var(--wc-paper);
+  border-radius: 20px 20px 0 0;
+  border: 3px solid #FFFDF8;
+  border-bottom: 0;
+  box-shadow: 0 -4px 0 var(--line), 6px -6px 0 rgba(7, 16, 29, 0.52);
+}
+
+dialog#sheet.center {
+  border-radius: 20px;
+  border: 3px solid #FFFDF8;
+  box-shadow: 0 0 0 2px var(--line), 6px 8px 0 rgba(7, 16, 29, 0.55);
+}
+
+.sheet-head {
+  background-color: transparent;
+  color: var(--navy);
+  padding: 12px 12px 8px;
+  border-bottom: 2px dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sheet-head #sheet-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--sage);
+  color: #FFFDF8;
+  font-size: 16.5px;
+  font-weight: 900;
+  padding: 6px 14px 6px 12px;
+  border-radius: 10px 16px 12px 6px;
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.34);
+  line-height: 1.25;
+}
+
+.sheet-head button {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background-color: var(--brick);
+  color: #FFFDF8;
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.38);
+  font-size: 17px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sheet-head button:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.38);
+}
+
+/* 5. Die-Cut Cards & 5-Digit Price Button Overflow Fix */
+.card-item {
+  background-color: var(--card);
+  background-image: var(--wc-paper);
+  border: 2.5px solid #FFFDF8;
+  border-radius: 16px;
+  padding: 11px 12px;
+  box-shadow: 0 0 0 1px rgba(203, 183, 150, 0.65), 3px 5px 0 rgba(20, 35, 60, 0.18);
+  gap: 8px;
+}
+
+.card-top {
+  gap: 10px;
+}
+
+.card-top > .card-desc {
+  flex: 1 1 0;
+  min-width: 0;
+  line-height: 1.38;
+}
+
+.card-top > button {
+  flex: 0 0 auto;
+  min-width: 88px;
+  padding: 6px 10px;
+  border-radius: 11px;
+  border: 2px solid #FFFDF8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.card-top > button:disabled {
+  background: var(--ok-l);
+  color: var(--ok);
+  border-color: #93C4A8;
+  box-shadow: none;
+  font-weight: 800;
+}
+
+/* 6. Folder Tab Bars (Room Tabs & 2-Channel Chat Tabs) */
+.tab-bar {
+  gap: 7px;
+}
+
+.tab-bar button {
+  min-height: 44px;
+  border-radius: 12px;
+  border: 2px solid #FFFDF8;
+  font-weight: 900;
+}
+
+.tab-bar.tab-bar-3 button {
+  padding: 6px 3px;
+  letter-spacing: -0.2px;
+}
+
+.tab-bar button.btn-ghost {
+  background-color: var(--paper-warm);
+  color: var(--ink-soft);
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.18);
+}
+
+.tab-bar button.btn-primary {
+  background-color: var(--sage);
+  color: #FFFDF8;
+  box-shadow: 3px 4px 0 rgba(13, 25, 43, 0.3);
+}
+
+.tab-bar button[data-tab="dm"].btn-primary,
+.tab-bar button[data-tab="records"].btn-primary {
+  background-color: var(--brick);
+  color: #FFFDF8;
+  box-shadow: 3px 4px 0 var(--brick-d);
+}
+
+/* 7. Clean Character Dialogue Chat Threads & Sticker Portraits */
+.chat-thread {
+  background-color: var(--card);
+  background-image: var(--wc-paper);
+  border: 2.5px solid #FFFDF8;
+  border-radius: 18px;
+  padding: 12px;
+  box-shadow: 4px 6px 0 rgba(20, 35, 60, 0.18);
+  gap: 9px;
+}
+
+.chat-thread.gossip,
+.chat-thread.shady {
+  background-color: var(--shady-l);
+  border-color: #FFFDF8;
+  box-shadow: 0 0 0 1.5px #A580BD, 4px 6px 0 rgba(59, 34, 74, 0.25);
+}
+
+.chat-thread.escalated {
+  border-left: 5px solid var(--brick);
+  box-shadow: 4px 6px 0 rgba(156, 53, 64, 0.24);
+}
+
+.chat-thread.praise,
+.chat-thread.resolved {
+  border-left: 5px solid var(--sage);
+}
+
+.gc-bubble {
+  background-color: var(--paper);
+  border: 2px solid #FFFDF8;
+  border-left: 4px solid var(--sage);
+  border-radius: 4px 14px 14px 14px;
+  padding: 9px 11px;
+  box-shadow: 2px 3px 0 rgba(20, 35, 60, 0.12);
+}
+
+.chat-thread.escalated .gc-bubble {
+  border-left-color: var(--brick);
+}
+
+.chat-thread.gossip .gc-bubble,
+.chat-thread.shady .gc-bubble {
+  border-left-color: var(--shady);
+  background-color: #FFFDF8;
+}
+
+.bust-frame {
+  border: 3px solid #FFFDF8;
+  border-radius: 14px;
+  background-color: var(--brass-l);
+  box-shadow: 3px 4px 0 rgba(20, 35, 60, 0.26);
+}
+
+/* 8. Title Screen Card — Die-Cut Shadow-Box Welcome Card */
+.title-card {
+  background-color: var(--paper);
+  background-image: var(--wc-paper);
+  border: 3px solid #FFFDF8;
+  border-radius: 20px;
+  box-shadow: 0 0 0 2px var(--line), 6px 8px 0 rgba(7, 16, 29, 0.55);
+}
+
+/* 9. Monthly Receipt & Arrears Box */
+.acct-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1.5px dashed var(--line);
+}
+
+.acct-row:last-child {
+  border-bottom: 0;
+}
+
+.acct-val {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.acct-val.pos { color: var(--ok); }
+.acct-val.neg { color: var(--bad); }
+.acct-val.shady { color: var(--shady); }
+
+.deduction-breakdown {
+  background: var(--paper);
+  background-image: var(--wc-paper);
+  border: 2px solid #FFFDF8;
+  border-radius: 14px;
+  padding: 9px 11px;
+  box-shadow: 2px 3px 0 rgba(20, 35, 60, 0.14);
+}
+
+.deduction-breakdown-head {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--navy);
+  padding-bottom: 5px;
+  border-bottom: 1.5px dashed var(--line);
+  margin-bottom: 4px;
+}
+
+.overdue-alert-box {
+  background-color: var(--brick-l);
+  border: 2.5px solid #FFFDF8;
+  border-radius: 16px;
+  padding: 11px 12px;
+  box-shadow: 0 0 0 1.5px var(--brick), 3px 5px 0 rgba(156, 53, 64, 0.25);
+}
+
+/* 10. Benchmark v3 Visual-First Component Kit (for 2-Col Shop Grid & Story Cards) */
+.furn-slot-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.furn-slot-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  background: var(--navy);
+  color: #FFFDF8;
+  font-size: 13.5px;
+  font-weight: 900;
+  padding: 4px 11px;
+  border-radius: 9px;
+  border: 2px solid #FFFDF8;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.25);
+}
+
+.furn-visual-grid,
+.visual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.furn-visual-card,
+.item-tile {
+  background: var(--card);
+  background-image: var(--wc-paper);
+  border-radius: 16px;
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 0 0 0 1px rgba(203, 183, 150, 0.55), 3px 5px 0 rgba(20, 35, 60, 0.18);
+  padding: 10px 9px 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  position: relative;
+}
+
+.furn-visual-card.is-installed,
+.item-tile.owned {
+  background: #F1F9F4;
+  box-shadow: 0 0 0 1.5px #93C4A8, 3px 5px 0 rgba(34, 112, 76, 0.18);
+}
+
+.furn-icon-box,
+.item-art {
+  width: 74px;
+  height: 58px;
+  border-radius: 12px;
+  background: var(--paper-warm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--navy);
+  box-shadow: inset 2px 3px 0 rgba(20, 35, 60, 0.09);
+}
+
+.furn-visual-card.is-installed .furn-icon-box,
+.item-tile.owned .item-art {
+  background: #DFF1E6;
+}
+
+.furn-card-name,
+.item-name {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--navy);
+  line-height: 1.25;
+}
+
+.furn-card-effect,
+.item-stat {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--sage-d);
+  background: var(--sage-l);
+  padding: 3px 8px;
+  border-radius: 8px;
+  line-height: 1.3;
+}
+
+.furn-price-btn,
+.price-tag {
+  width: 100%;
+  min-height: 44px;
+  margin-top: auto;
+  border-radius: 11px;
+  background: var(--brick);
+  color: #FFFDF8;
+  border: 2px solid #FFFDF8;
+  box-shadow: 2px 4px 0 var(--brick-d);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.furn-price-btn.is-installed,
+.furn-price-btn:disabled,
+.price-tag.owned,
+.price-tag:disabled {
+  background: var(--ok-l);
+  color: var(--ok);
+  box-shadow: none;
+  border-color: #93C4A8;
+}
+
+.furn-coexist-badge,
+.corner-tag {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: var(--brass);
+  color: var(--navy);
+  font-size: 11px;
+  font-weight: 900;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1.5px solid #FFFDF8;
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.2);
+}
+
+.story-card {
+  background: var(--card);
+  background-image: var(--wc-paper);
+  border-radius: 18px;
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 4px 6px 0 rgba(20, 35, 60, 0.18);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.story-card.shady {
+  background: var(--shady-l);
+  box-shadow: 0 0 0 1.5px #A580BD, 4px 6px 0 rgba(59, 34, 74, 0.25);
+}
+
+.speaker-row {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+}
+
+.portrait-sticker {
+  width: 60px;
+  height: 60px;
+  border-radius: 14px;
+  background: var(--brass-l);
+  border: 3px solid #FFFDF8;
+  box-shadow: 3px 4px 0 rgba(20, 35, 60, 0.26);
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.name-ribbon {
+  display: inline-block;
+  background: var(--navy);
+  color: #FFFDF8;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 8px;
+  margin-bottom: 4px;
+}
+
+.name-ribbon.shady {
+  background: var(--shady);
+}
+
+.clean-quote {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.42;
+  color: var(--navy);
+}
+
+.choice-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.die-btn {
+  min-height: 46px;
+  border-radius: 12px;
+  border: 2px solid #FFFDF8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 5px 4px;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+.die-btn.sage { background: var(--sage); color: #FFFDF8; box-shadow: 2px 4px 0 var(--sage-d); }
+.die-btn.brass { background: var(--brass); color: var(--navy); box-shadow: 2px 4px 0 var(--brass-d); }
+.die-btn.brick { background: var(--brick); color: #FFFDF8; box-shadow: 2px 4px 0 var(--brick-d); }
+.die-btn.shady { background: var(--shady); color: #FFFDF8; box-shadow: 2px 4px 0 var(--shady-d); }
+.die-btn.cream { background: var(--paper-warm); color: var(--navy); box-shadow: 2px 4px 0 var(--shadow-warm); }
+
+/* 11. Die-Cut Paper Lottery Ticket Card & Landlord Bet Panel (lottery_frenzy) */
+.major-event-card.is-lottery-ticket {
+  position: relative;
+  background-color: #FFFBF0;
+  background-image: var(--wc-paper);
+  border: 3px solid var(--brass);
+  border-radius: 16px;
+  padding: 13px 15px;
+  box-shadow: 0 0 0 2px #FFFDF8, 4px 6px 0 rgba(13, 25, 43, 0.28);
+  overflow: visible;
+}
+
+/* Semi-circle perforated ticket punch notches on left & right edges (pure CSS, zero blur) */
+.major-event-card.is-lottery-ticket::before,
+.major-event-card.is-lottery-ticket::after {
+  content: '';
+  position: absolute;
+  top: 52px;
+  width: 14px;
+  height: 22px;
+  background-color: var(--paper);
+  border: 2.5px solid var(--brass);
+  z-index: 2;
+}
+
+.major-event-card.is-lottery-ticket::before {
+  left: -3px;
+  border-left: 0;
+  border-radius: 0 12px 12px 0;
+}
+
+.major-event-card.is-lottery-ticket::after {
+  right: -3px;
+  border-right: 0;
+  border-radius: 12px 0 0 12px;
+}
+
+.major-event-card.is-lottery-ticket[data-lottery-outcome="big_winner"] {
+  border-color: var(--ok);
+  background-color: #F4FBF6;
+  box-shadow: 0 0 0 2px #FFFDF8, 4px 6px 0 rgba(34, 112, 76, 0.28);
+}
+
+.major-event-card.is-lottery-ticket[data-lottery-outcome="wiped_out"] {
+  border-color: var(--sage);
+  background-color: #F4F8FA;
+}
+
+.major-event-card.is-lottery-ticket[data-lottery-outcome="bookie_fled"] {
+  border-color: var(--shady);
+  background-color: var(--shady-l);
+  box-shadow: 0 0 0 2px #FFFDF8, 4px 6px 0 rgba(92, 59, 111, 0.3);
+}
+
+.lottery-ticket-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px;
+  margin: 2px 0;
+  border-top: 2px dashed var(--line);
+  border-bottom: 2px dashed var(--line);
+}
+
+.lottery-ticket-strip [data-lottery-lucky],
+.lottery-ticket-strip [data-lottery-draw] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  border: 2px solid #FFFDF8;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.22);
+}
+
+.lottery-ticket-strip [data-lottery-lucky] {
+  background-color: var(--brass);
+  color: var(--navy);
+}
+
+.lottery-ticket-strip [data-lottery-draw] {
+  background-color: var(--brick);
+  color: #FFFDF8;
+}
+
+.lottery-bet-box {
+  margin-top: 4px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  background-color: var(--paper-warm);
+  border: 2px solid #FFFDF8;
+  box-shadow: inset 1px 2px 0 rgba(20, 35, 60, 0.08), 2px 3px 0 rgba(20, 35, 60, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lottery-bet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.lottery-bet-actions button {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 11px;
+  border: 2px solid #FFFDF8;
+  font-weight: 900;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lottery-bet-box [data-lottery-bet-result="won"] {
+  background-color: var(--ok-l);
+  color: var(--ok);
+  border: 1.5px solid #93C4A8;
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-weight: 900;
+}
+
+.lottery-bet-box [data-lottery-bet-result="scammed"] {
+  background-color: var(--shady-l);
+  color: var(--shady-d);
+  border: 1.5px solid #A580BD;
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-weight: 900;
+}
+
+.lottery-bet-box [data-lottery-bet-result="lost"] {
+  background-color: var(--brick-l);
+  color: var(--brick-d);
+  border: 1.5px solid #E29EA4;
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-weight: 800;
+}
+
+/* 12. Share Circle Ledger Card (.major-event-card.is-share-circle) */
+.major-event-card.is-share-circle {
+  position: relative;
+  background-color: #FFFDF7;
+  background-image: var(--wc-paper);
+  border: 3px solid var(--sage);
+  border-radius: 16px;
+  padding: 13px 15px;
+  box-shadow: 0 0 0 2px #FFFDF8, 4px 6px 0 rgba(13, 25, 43, 0.28);
+}
+
+.major-event-card.is-share-circle[data-share-outcome="payout_clean"] {
+  border-color: var(--ok);
+  background-color: #F4FBF6;
+}
+
+.major-event-card.is-share-circle[data-share-outcome="host_fled"] {
+  border-color: var(--shady);
+  background-color: var(--shady-l);
+}
+
+.major-event-card.is-share-circle[data-share-outcome="host_gone"] {
+  border-color: var(--line);
+  background-color: var(--paper-warm);
+}
+
+.share-circle-strip {
+  border-top-color: var(--sage);
+  border-bottom-color: var(--line);
+}
+
+.share-circle-strip [data-share-host] {
+  background-color: var(--brass);
+  color: var(--navy);
+  border: 2px solid #FFFDF8;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.2);
+  font-weight: 900;
+}
+
+/* 13. Pok Deng Mini-Game Tabletop, Paper-Cut Cards & Stamps */
+.pokdeng-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pokdeng-table {
+  position: relative;
+  background-color: #1E545E;
+  border: 3px solid var(--paper-warm);
+  border-radius: 15px;
+  padding: 12px;
+  box-shadow: inset 0 4px 0 #153E46, 0 3px 0 rgba(13, 25, 43, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pokdeng-dealer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pokdeng-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  background-color: var(--paper-warm);
+  border: 2.5px solid #FFFDF8;
+  box-shadow: 2px 3px 0 var(--navy-deep);
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pokdeng-bubble {
+  flex: 1;
+  background-color: var(--card);
+  color: var(--navy);
+  border: 2px solid #FFFDF8;
+  border-radius: 12px;
+  padding: 7px 10px;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.28);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.pokdeng-bubble-name {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--sage-d);
+  margin-bottom: 2px;
+}
+
+.pokdeng-hand-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #E3F2F5;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.pokdeng-cards,
+.pokdeng-cards-row {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  min-height: 98px;
+}
+
+.pokdeng-zone {
+  background-color: #153E46;
+  border: 2px solid rgba(255, 253, 248, 0.24);
+  border-radius: 12px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pokdeng-zone-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pokdeng-zone-head .card-title {
+  color: #FFFDF8;
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.pokdeng-speech {
+  margin: 0;
+  background-color: var(--card);
+  color: var(--navy);
+  border: 2px solid #FFFDF8;
+  border-radius: 10px;
+  padding: 6px 9px;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 2px 3px 0 rgba(10, 22, 36, 0.28);
+}
+
+.pokdeng-raid-banner {
+  background-color: #FFF1F2;
+  border: 3px solid var(--brick);
+  border-radius: 12px;
+  padding: 9px 11px;
+  color: var(--brick-d);
+  box-shadow: 3px 4px 0 rgba(155, 52, 62, 0.3);
+}
+
+.pokdeng-raid-banner strong {
+  display: block;
+  font-size: 14px;
+  color: var(--brick-d);
+  margin-bottom: 2px;
+}
+
+.pcard,
+.pokdeng-card {
+  position: relative;
+  width: 72px;
+  height: 100px;
+  background-color: #FFFDF8;
+  border: 2.5px solid var(--navy);
+  border-radius: 10px;
+  box-shadow: 3px 4px 0 rgba(10, 22, 36, 0.42);
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: transform 140ms ease;
+}
+
+.pcard.is-sm {
+  width: 60px;
+  height: 84px;
+}
+
+.pcard.is-back,
+.pokdeng-card.is-back {
+  background-color: var(--navy);
+  border-color: #FFFDF8;
+  align-items: center;
+  justify-content: center;
+}
+
+.pokdeng-card-pattern {
+  width: 52px;
+  height: 80px;
+  border-radius: 6px;
+  background-color: #1D3C52;
+  border: 1.5px dashed var(--brass);
+  color: var(--brass);
+  font-size: 22px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pcard.is-red,
+.pokdeng-card.is-red { color: var(--brick); }
+.pcard.is-black,
+.pokdeng-card.is-dark { color: var(--navy); }
+.pcard.tilt-l { transform: rotate(-4deg); }
+.pcard.tilt-r { transform: rotate(4deg); }
+
+.pcard-rank,
+.pokdeng-card-rank {
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.pcard-suit,
+.pokdeng-card-suit {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.pokdeng-table [data-pokdeng-outcome] {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-weight: 900;
+  text-align: center;
+  background-color: var(--paper-warm);
+  color: var(--navy);
+  border: 2px solid #FFFDF8;
+}
+
+.pokdeng-table [data-pokdeng-outcome="win"] {
+  background-color: var(--ok-l);
+  color: var(--ok);
+}
+
+.pokdeng-table [data-pokdeng-outcome="lose"] {
+  background-color: var(--brick-l);
+  color: var(--brick-d);
+}
+
+.pokdeng-stakes {
+  background-color: #153E46;
+  border: 2px dashed rgba(255, 253, 248, 0.35);
+  border-radius: 11px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #FFFDF8;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.pokdeng-stake-group {
+  display: flex;
+  gap: 6px;
+}
+
+.pokdeng-stake-btn {
+  min-height: 44px;
+  min-width: 58px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 900;
+  background-color: var(--paper-warm);
+  color: var(--navy);
+  border: 2px solid #FFFDF8;
+  box-shadow: 0 3px 0 var(--shadow);
+}
+
+.pokdeng-stake-btn.is-active {
+  background-color: var(--brass);
+  color: var(--navy);
+  box-shadow: 0 3px 0 var(--brass-d);
+}
+
+.pokdeng-stamp {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 900;
+  border: 2px solid #FFFDF8;
+  box-shadow: 2px 3px 0 var(--navy-deep);
+}
+
+.pokdeng-stamp.is-pok { background-color: var(--brick); color: #FFFDF8; }
+.pokdeng-stamp.is-deng { background-color: var(--brass); color: var(--navy); }
+.pokdeng-stamp.is-bod { background-color: var(--navy); color: #FFFDF8; }
+.pokdeng-stamp.is-tie { background-color: var(--sage); color: #FFFDF8; }
+
+.pokdeng-raid {
+  background-color: #FFF1F2;
+  border: 3px solid var(--brick);
+  border-radius: 13px;
+  padding: 10px 12px;
+  box-shadow: 3px 4px 0 rgba(155, 52, 62, 0.28);
+  color: var(--navy);
+}
+
+.pokdeng-raid-head {
+  display: inline-block;
+  background-color: var(--brick);
+  color: #FFFDF8;
+  font-size: 14px;
+  font-weight: 900;
+  padding: 3px 10px;
+  border-radius: 8px;
+  margin-bottom: 5px;
+}
+
+.pokdeng-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pokdeng-actions button {
+  min-height: 46px;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pcard {
+    transition: none;
+  }
+}
+
+/* 14. Desktop 16:9 Responsive Split-View (Widescreen Stage + Docked Right Panel) */
+@media (min-width: 960px) {
+  #app {
+    width: 100%;
+    max-width: 100vw;
+    margin: calc(var(--notice, 0px) + var(--update, 0px)) 0 0;
+    box-shadow: none;
+  }
+
+  #notice-bar,
+  #update-bar {
+    max-width: 100vw;
+    left: 0;
+    transform: none;
+  }
+
+  #hud {
+    max-width: 780px;
+    left: 16px;
+    right: auto;
+    margin: 0;
+  }
+
+  #dock {
+    max-width: 520px;
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+  }
+
+  #app.is-modal-open #dock {
+    left: calc((100vw - 420px) / 2);
+  }
+
+  /* Dock regular bottom-sheets to the right side so the wide tower stays visible */
+  dialog#sheet:not(.center) {
+    margin: calc(var(--notice, 0px) + var(--update, 0px)) 0 0 auto;
+    width: 416px;
+    max-width: 420px;
+    height: calc(100dvh - var(--notice, 0px) - var(--update, 0px));
+    max-height: calc(100dvh - var(--notice, 0px) - var(--update, 0px));
+    border-radius: 16px 0 0 16px;
+    border-top: 0;
+    border-left: 5px solid var(--navy);
+    box-shadow: inset 3px 0 0 var(--brick), -6px 0 0 rgba(9, 17, 31, 0.28);
+  }
+
+  dialog#sheet:not(.center)::backdrop {
+    background: rgba(14, 26, 46, 0.22);
+  }
+
+  dialog#sheet.center {
+    max-width: 440px;
+  }
+}
+
+/* 15. Global Layered Paper-Cut Ref Unification (Secondary Modals, Tags & Ledger Boxes) */
+.sheet-body .tag {
+  border: 1.5px solid #FFFDF8;
+  border-radius: 9px;
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.16);
+}
+
+.sheet-body .section-title,
+.sheet-body h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background-color: var(--paper-warm);
+  border: 1.5px solid #FFFDF8;
+  box-shadow: 2px 2px 0 rgba(13, 25, 43, 0.14);
+  color: var(--navy);
+}
+
+.sheet-body .stat-box,
+.sheet-body .kpi-box,
+.sheet-body .summary-box,
+.sheet-body .empty-state {
+  background-color: var(--card);
+  background-image: var(--wc-paper);
+  border: 2px solid #FFFDF8;
+  border-radius: 13px;
+  box-shadow: 0 0 0 1px rgba(199, 180, 148, 0.65), 2px 4px 0 rgba(13, 25, 43, 0.16);
+}
+
+.sheet-body details {
+  background-color: var(--paper-warm);
+  border: 2px solid #FFFDF8;
+  border-radius: 12px;
+  padding: 8px 10px;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.14);
+}
+
+.sheet-body details > summary {
+  font-weight: 900;
+  color: var(--navy);
+  cursor: pointer;
+}
+
+/* 16. Paper-Cut Curtain Draw & Lights-Off Transition (GPU transform/opacity only, zero blur/filter) */
+@keyframes privacyLightsFade {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes curtainDrawIn {
+  0% { transform: scaleX(0.08); }
+  100% { transform: scaleX(1); }
+}
+
+@keyframes curtainTagSwing {
+  0% { transform: rotate(-9deg); opacity: 0; }
+  30% { opacity: 1; }
+  55% { transform: rotate(5deg); }
+  80% { transform: rotate(-2deg); }
+  100% { transform: rotate(0deg); opacity: 1; }
+}
+
+.room-privacy-veil.is-lights_off.is-entering {
+  animation: privacyLightsFade 0.25s ease-out both;
+}
+
+.room-privacy-veil.is-curtain_shady .curtain-panel-left {
+  transform-box: fill-box;
+  transform-origin: 0% 50%;
+}
+
+.room-privacy-veil.is-curtain_shady .curtain-panel-right {
+  transform-box: fill-box;
+  transform-origin: 100% 50%;
+}
+
+.room-privacy-veil.is-curtain_shady .curtain-tag {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+}
+
+.room-privacy-veil.is-curtain_shady.is-entering .curtain-panel-left,
+.room-privacy-veil.is-curtain_shady.is-entering .curtain-panel-right {
+  animation: curtainDrawIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.room-privacy-veil.is-curtain_shady.is-entering .curtain-tag {
+  animation: curtainTagSwing 0.55s ease-out 0.14s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-privacy-veil.is-lights_off.is-entering,
+  .room-privacy-veil.is-curtain_shady.is-entering .curtain-panel-left,
+  .room-privacy-veil.is-curtain_shady.is-entering .curtain-panel-right,
+  .room-privacy-veil.is-curtain_shady.is-entering .curtain-tag {
+    animation: none !important;
+  }
 }

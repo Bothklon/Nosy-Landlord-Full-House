@@ -1,6 +1,6 @@
 {
   "WEEKS_PER_AGE_YEAR": 4,
-  "FURN_SLOTS": ["bed", "cooling", "decor", "security", "work", "comfort", "pet"],
+  "FURN_SLOTS": ["bed", "cooling", "window", "decor", "security", "work", "comfort", "pet"],
   "BUILDING": {
     "baseSlotsPerFloor": 5,
     "maxSlotsPerFloor": 10,
@@ -17,7 +17,9 @@
     "upkeepPerRoom": 700,
     "upkeepPerFurniture": 110,
     "monthlyRepairBase": 350,
-    "monthlyRepairPerRoom": 140
+    "monthlyRepairPerRoom": 140,
+    "basementDigCosts": { "2": 35000, "3": 80000 },
+    "basementUpkeepPerSlot": { "2": 600, "3": 900 }
   },
   "ROOM_TIERS": {
     "1": { "level": 1, "width": 1, "maxOccupants": 3, "buildCost": 3200, "baseRent": 2300, "label": "ห้องเดี่ยว Lv.1" },
@@ -276,9 +278,10 @@
     { "id": "cool_ac", "slot": "cooling", "name": "แอร์อินเวอร์เตอร์", "cost": 2600, "rentBonus": 520, "moodBonus": 9, "desc": "ค่าเช่า +520/ด. · อารมณ์ +9" },
     { "id": "decor_plant", "slot": "decor", "name": "กระถางมอนสเตอร่า", "cost": 800, "rentBonus": 150, "moodBonus": 5, "desc": "ค่าเช่า +150/ด. · ห้องน่านอน" },
     { "id": "decor_amulet", "slot": "decor", "name": "ยันต์กันดราม่าหน้าประตู", "cost": 1600, "rentBonus": 240, "moodBonus": 4, "pageRiskReduce": 1, "desc": "ค่าเช่า +240/ด. · ลดเสี่ยงเพจแฉ" },
+    { "id": "sec_peephole", "slot": "security", "name": "ตาแมว & กุญแจสำรอง", "cost": 1100, "rentBonus": 120, "moodBonus": 1, "heatReduce": 1, "desc": "ค่าเช่า +120/ด. · มองทะลุห้องปิดม่านกันเสือก · เจอเบาะแสดึก +12%" },
     { "id": "sec_deadbolt", "slot": "security", "name": "กลอนดิจิทัล", "cost": 1500, "rentBonus": 220, "moodBonus": 4, "heatReduce": 1, "desc": "ค่าเช่า +220/ด. · ปลอดภัยขึ้น" },
-    { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2400, "rentBonus": 320, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +320/ด. · จับโป๊ะสายเทาอัตโนมัติ" },
-    { "id": "cool_blinds", "slot": "cooling", "name": "มู่ลี่ไม้กันแดด", "cost": 1450, "rentBonus": 240, "moodBonus": 5, "summerMoodBonus": 3, "desc": "ค่าเช่า +240/ด. · อารมณ์ +5 · หน้าร้อนอารมณ์เพิ่มอีก +3" },
+    { "id": "sec_cctv", "slot": "security", "name": "กล้องมุมโถง", "cost": 2400, "rentBonus": 320, "moodBonus": 2, "heatReduce": 2, "desc": "ค่าเช่า +320/ด. · จับโป๊ะสายเทาอัตโนมัติ · มองทะลุห้องปิดม่าน" },
+    { "id": "cool_blinds", "slot": "window", "name": "มู่ลี่ไม้กันแดด", "cost": 1450, "rentBonus": 240, "moodBonus": 5, "summerMoodBonus": 3, "desc": "ค่าเช่า +240/ด. · อารมณ์ +5 · หน้าร้อนอารมณ์เพิ่มอีก +3" },
     { "id": "decor_aquarium", "slot": "decor", "name": "ตู้ปลาคริสตัล", "cost": 5200, "rentBonus": 660, "moodBonus": 11, "pageRiskReduce": 1, "desc": "ค่าเช่า +660/ด. · อารมณ์ +11 · ลดเพจแฉ -1" },
     { "id": "work_desk", "slot": "work", "name": "โต๊ะทำงานมินิมอล", "cost": 1350, "rentBonus": 220, "moodBonus": 4, "desc": "ค่าเช่า +220/ด. · อารมณ์ +4 · เหมาะสายทำงานที่ห้อง" },
     { "id": "work_bookshelf", "slot": "work", "name": "ชั้นหนังสือไม้สัก", "cost": 2100, "rentBonus": 310, "moodBonus": 6, "desc": "ค่าเช่า +310/ด. · อารมณ์ +6 · แต่งห้องอบอุ่น" },

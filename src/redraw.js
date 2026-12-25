@@ -7,11 +7,11 @@
  * - Triggers Dual-Plate Baked Canvas asynchronously via optional layerBaker (zero hitch, 3-entry LRU cache).
  */
 
-import { getUnlockStatus, getCollectionProgress } from './engine.js';
+import { getUnlockStatus, getCollectionProgress, getBasementDepth, getBasementItemDepth } from './engine.js';
 import { syncActorAnimVisuals } from './anim.js';
 import { syncRoomPetsLayer } from './pets.js';
 import { syncVehiclesLayer } from './vehicles.js';
-import { B1_GROUND_GAP } from './theme/dorm-scenes.js';
+import { B1_GROUND_GAP, syncLotteryStallFx } from './theme/dorm-scenes.js';
 import {
   DIM,
   floorTopY,
@@ -21,6 +21,7 @@ import {
   getBuildingBakeBox,
   createNightClueBadge,
   renderBuildingWorld,
+  syncRoomPrivacyLayer,
   applyWorldTimeOfDay,
   applyWorldSeason,
   applyShadowboxTod,
@@ -63,10 +64,10 @@ export function computeStructureKey(state, tutorialTarget) {
     .join('|');
   const communalSig = ['B1', 'R'].map((z) => {
     const items = (state.communal?.[z] || [])
-      .map((it) => `${it.id}:${it.startSlot}:${it.slots}:${it.level || 1}`)
+      .map((it) => `${it.id}:${getBasementItemDepth(it)}.${it.startSlot}:${it.slots}:${it.level || 1}`)
       .join(',');
     const unlocked = getUnlockStatus(state, `zone_${z}`).unlocked ? 1 : 0;
-    const gapTag = z === 'B1' ? `:gap${B1_GROUND_GAP}` : '';
+    const gapTag = z === 'B1' ? `:gap${B1_GROUND_GAP}:d${getBasementDepth(state)}` : '';
     return `${z}:${unlocked}${gapTag}:${items}`;
   }).join('|');
   const activeIds = Object.values(state.persons || {})
@@ -108,6 +109,12 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
 
     // 1b. Sync live room pets (#room-pets-layer inside #actors-layer) with zero rebake delta
     syncRoomPetsLayer(worldEl, state, { timeOfDay, slotLeftX, floorBaseY, DIM });
+
+    // 1b2. Sync live room privacy / lights-off overlays (#room-privacy-layer inside #actors-layer, zero rebake)
+    syncRoomPrivacyLayer(worldEl, state, timeOfDay);
+    if (typeof syncLotteryStallFx === 'function') {
+      syncLotteryStallFx(worldEl, state?.majorEvent?.id === 'lottery_frenzy');
+    }
 
     // 1c. Sync live SVG vehicles (B1 parked, curb overflow + hitboxes, commute trips) with zero rebake delta
     if (vehicleCtrl) {
