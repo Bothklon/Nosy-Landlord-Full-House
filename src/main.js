@@ -619,6 +619,18 @@ function applyCamera() {
   if (nextTf !== lastCamTransform) {
     lastCamTransform = nextTf;
     worldEl.setAttribute('transform', nextTf);
+    const rect = getCachedStageRect();
+    if (rect && rect.width > 0 && rect.height > 0 && cam.k > 0) {
+      const pad = 180;
+      const vp = {
+        minX: (-cam.x) / cam.k - pad,
+        maxX: (rect.width - cam.x) / cam.k + pad,
+        minY: (-cam.y) / cam.k - pad,
+        maxY: (rect.height - cam.y) / cam.k + pad,
+      };
+      actorMotion.setViewport(vp);
+      vehicleCtrl.setViewport(vp);
+    }
   }
 }
 

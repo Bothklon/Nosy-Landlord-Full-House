@@ -175,21 +175,28 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     return entry;
   }
 
+  function isOutOfViewport(x, y) {
+    if (!viewportRect) return false;
+    return x < viewportRect.minX || x > viewportRect.maxX || y < viewportRect.minY || y > viewportRect.maxY;
+  }
+
   function applyActorDom(id, a) {
     const dom = getActorDom(id);
     if (!dom || !dom.outer) return;
     const desc = lastDescs.get(id);
     const isOccluded = Boolean(a.hidden || (desc?.roomOccluded && a.zone === 'room' && a.waypoints.length === 0));
+    const isCulled = !isOccluded && isOutOfViewport(a.x, a.y);
+    const shouldHide = isOccluded || isCulled;
 
-    // Off-map & dark/curtained-room hiding saves layout/paint work on mobile
+    // Off-map, dark/curtained-room & off-screen viewport culling saves layout/paint work on mobile
     if (dom.outer.style) {
-      const targetDisplay = isOccluded ? 'none' : '';
+      const targetDisplay = shouldHide ? 'none' : '';
       if (dom.outer.style.display !== targetDisplay) {
         dom.outer.style.display = targetDisplay;
       }
     }
     const workingStr = a.desiredWorking ? '1' : '0';
-    const movingStr = a.waypoints.length > 0 && !isOccluded ? '1' : '0';
+    const movingStr = a.waypoints.length > 0 && !shouldHide ? '1' : '0';
     const opacityStr = a.opacity.toFixed(2);
     if (dom.lastState !== a.state) {
       dom.outer.setAttribute('data-state', a.state);
@@ -208,7 +215,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       dom.lastOpacity = opacityStr;
     }
 
-    if (!isOccluded) {
+    if (!shouldHide) {
       const nextTransform = `translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) scale(${scale})`;
       if (dom.lastTransform !== nextTransform) {
         dom.outer.setAttribute('transform', nextTransform);
@@ -232,7 +239,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       }
     }
 
-    if (dom.flip && !a.hidden) {
+    if (dom.flip && !shouldHide) {
       const isWalking = a.waypoints.length > 0
         && a.waypoints[0].kind !== 'corridor_warp'
         && a.waypoints[0].kind !== 'elevator_ride'
@@ -1140,6 +1147,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
       mode: a.mode,
       opacity: a.opacity,
       hidden: a.hidden,
+      culled: isOutOfViewport(a.x, a.y),
       carryProp: a.carryProp,
       parentLayer,
       commuteSide: a.commuteSide,
@@ -1155,6 +1163,20 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     return Array.from(actors.keys()).map((id) => getActorSnapshot(id));
   }
 
+  let viewportRect = null;
+
+  function setViewport(rect) {
+    if (!rect || !Number.isFinite(rect.minX) || !Number.isFinite(rect.maxX)
+        || !Number.isFinite(rect.minY) || !Number.isFinite(rect.maxY)) {
+      viewportRect = null;
+    } else {
+      viewportRect = { minX: rect.minX, maxX: rect.maxX, minY: rect.minY, maxY: rect.maxY };
+    }
+    for (const [id, a] of actors.entries()) {
+      applyActorDom(id, a);
+    }
+  }
+
   function reset() {
     actors.clear();
     domCache.clear();
@@ -1165,6 +1187,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
 
   return {
     bindWorld,
+    setViewport,
     syncActors,
     step,
     triggerF1Errand,

@@ -169,6 +169,7 @@ function appendFace(parent, mood, skinShade, tell = null, gender = null) {
   g.appendChild(f('M50 51.5L52.2 56.4Q50 57.6 47.8 56.4Z', skinShade, { opacity: 0.65 }));
 
   const addBrow = (d) => {
+    g.appendChild(l(d, '#FFF8EB', 3.0, { opacity: 0.32, transform: 'translate(0 -0.7)' }));
     g.appendChild(l(d, FACE_INK, 2.2));
   };
   const eyeShiftX = tell === 'shifty' ? 1.8 : 0;
@@ -295,8 +296,9 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false, tell = 
     root.appendChild(f(backD, shadeHex(hc, 0.84)));
   }
 
-  // Layer 3: Lower Body (lineless Paper Glide standee legs + shoes + optional skirt)
+  // Layer 3: Ground contact shadow + Lower Body (lineless Paper Glide standee legs + shoes + optional skirt)
   const lower = el('g', { class: 'avatar-lower' });
+  lower.appendChild(el('ellipse', { cx: 50, cy: 170.5, rx: 19, ry: 3.2, fill: SHADOW_INK, opacity: 0.18 }));
   const legFill = p.skirt ? skin : bottomColor;
   lower.appendChild(el('rect', { x: 36, y: 126, width: 12, height: 38, rx: 4, fill: legFill }));
   lower.appendChild(el('rect', { x: 52, y: 126, width: 12, height: 38, rx: 4, fill: shadeHex(legFill, 0.92) }));
@@ -356,9 +358,10 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false, tell = 
   root.appendChild(f('M28 33c10-6 34-6 44 0v5c-12-4-32-4-44 0z', SHADOW_INK, { opacity: 0.12 }));
   appendFace(root, mood, dark, tell, p.gender || null);
 
-  // Layer 9: Front Hair + highlight + Head Accessories + Glasses
+  // Layer 9: Front Hair + two-tone crown highlight + Head Accessories + Glasses
   root.appendChild(f(frontD, hc));
-  root.appendChild(l('M36 16q14-6 28 0', '#FFF8EB', 1.3, { opacity: 0.28 }));
+  root.appendChild(l('M34 17q16-7 32 0', '#FFF8EB', 1.8, { opacity: 0.34 }));
+  root.appendChild(l('M41 13q9-3.5 18 0', '#FFFDF7', 1.1, { opacity: 0.45 }));
   for (const hAcc of headAccs) appendHeadAcc(root, hAcc);
   if (p.glasses) appendGlasses(root, p.glasses);
 

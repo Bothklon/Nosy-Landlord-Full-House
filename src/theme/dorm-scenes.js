@@ -206,25 +206,39 @@ export function buildBackdropLayer(bounds, streetY, visRng) {
   const waveYMid = streetY - 340;
   const hillY = streetY - 72;
 
-  // Concentric Layered Cut-Paper Sun (day/evening only)
+  // Concentric Layered Cut-Paper Sun with crisp paper-cut halo rays (day/evening only)
   const sunX = Math.max(260, Math.min(bounds.width - 60, Math.round(bounds.width * 0.78)));
   const sunY = streetY - 560;
   const daySun = el('g', { class: 'sky-day sb-paper-sun' });
-  daySun.appendChild(el('circle', { cx: sunX + 6, cy: sunY + 6, r: 46, fill: P.navyDeep, opacity: 0.14 }));
-  daySun.appendChild(circle(sunX, sunY, 44, '#FCEEC3', P.paperWhite, 2));
-  daySun.appendChild(el('circle', { cx: sunX + 3, cy: sunY + 3, r: 31, fill: P.navyDeep, opacity: 0.11 }));
-  daySun.appendChild(circle(sunX, sunY, 30, P.mustard, null, 0));
+  daySun.appendChild(el('circle', { cx: sunX + 7, cy: sunY + 7, r: 54, fill: P.navyDeep, opacity: 0.11 }));
+  daySun.appendChild(circle(sunX, sunY, 52, '#FBF1D4', P.paperWhite, 1.4));
+  daySun.appendChild(el('circle', { cx: sunX + 5, cy: sunY + 5, r: 41, fill: P.navyDeep, opacity: 0.13 }));
+  daySun.appendChild(circle(sunX, sunY, 40, '#FCE8B2', P.paperWhite, 1.6));
+  daySun.appendChild(el('circle', { cx: sunX + 3, cy: sunY + 3, r: 28, fill: P.navyDeep, opacity: 0.12 }));
+  daySun.appendChild(circle(sunX, sunY, 27, P.mustard, null, 0));
+  daySun.appendChild(el('path', {
+    d: `M${sunX - 15} ${sunY - 12}A18 18 0 0 1 ${sunX + 10} ${sunY - 16}`,
+    fill: 'none',
+    stroke: P.paperWhite,
+    'stroke-width': 2.2,
+    'stroke-linecap': 'round',
+    opacity: 0.55,
+  }));
   sbSky.appendChild(daySun);
 
-  // Layer 3: Far cut-paper cloud wave with diagonal cast shadow
+  // Layer 3: Far cut-paper cloud wave with diagonal cast shadow + sunlit cardstock rim
   const waveFarD = `M-900,${waveYFar} Q-540,${waveYFar - 46} -180,${waveYFar - 8} T540,${waveYFar - 28} T1260,${waveYFar - 6} T1980,${waveYFar - 22} L1980,${streetY + 40} L-900,${streetY + 40} Z`;
+  const waveFarTopD = `M-900,${waveYFar} Q-540,${waveYFar - 46} -180,${waveYFar - 8} T540,${waveYFar - 28} T1260,${waveYFar - 6} T1980,${waveYFar - 22}`;
   sbSky.appendChild(el('path', { d: waveFarD, fill: P.navyDeep, opacity: 0.14, transform: 'translate(0 7)' }));
   sbSky.appendChild(el('path', { class: 'sb-wave-far', d: waveFarD }));
+  sbSky.appendChild(el('path', { d: waveFarTopD, fill: 'none', stroke: P.paperWhite, 'stroke-width': 1.4, opacity: 0.32 }));
 
-  // Layer 2: Mid cut-paper cloud wave with diagonal cast shadow
+  // Layer 2: Mid cut-paper cloud wave with diagonal cast shadow + sunlit cardstock rim
   const waveMidD = `M-900,${waveYMid} Q-480,${waveYMid - 38} -80,${waveYMid - 6} T720,${waveYMid - 30} T1520,${waveYMid - 10} T1980,${waveYMid - 18} L1980,${streetY + 40} L-900,${streetY + 40} Z`;
+  const waveMidTopD = `M-900,${waveYMid} Q-480,${waveYMid - 38} -80,${waveYMid - 6} T720,${waveYMid - 30} T1520,${waveYMid - 10} T1980,${waveYMid - 18}`;
   sbSky.appendChild(el('path', { d: waveMidD, fill: P.navyDeep, opacity: 0.15, transform: 'translate(0 7)' }));
   sbSky.appendChild(el('path', { class: 'sb-wave-mid', d: waveMidD }));
+  sbSky.appendChild(el('path', { d: waveMidTopD, fill: 'none', stroke: P.paperWhite, 'stroke-width': 1.4, opacity: 0.28 }));
 
   bg.appendChild(sbSky);
 
@@ -243,6 +257,19 @@ export function buildBackdropLayer(bounds, streetY, visRng) {
       width: w,
       height: h + 160,
     }));
+    // Subtle Thai neighborhood rooftop silhouette accents (water tower / gable / parapet rim)
+    if (i % 3 === 0) {
+      far.appendChild(el('rect', { class: i % 2 === 0 ? 'far-a' : 'far-b', x: x + 14, y: topY - 14, width: 18, height: 14, rx: 2 }));
+      far.appendChild(el('rect', { class: i % 2 === 0 ? 'far-a' : 'far-b', x: x + w - 26, y: topY - 9, width: 12, height: 9, rx: 1 }));
+    } else if (i % 3 === 1) {
+      far.appendChild(el('path', {
+        class: i % 2 === 0 ? 'far-a' : 'far-b',
+        d: `M${x - 4} ${topY + 2}L${x + w / 2} ${topY - 18}L${x + w + 4} ${topY + 2}Z`,
+      }));
+    } else {
+      far.appendChild(el('rect', { class: i % 2 === 0 ? 'far-a' : 'far-b', x: x + w / 2 - 2, y: topY - 22, width: 3, height: 22 }));
+      far.appendChild(el('rect', { class: i % 2 === 0 ? 'far-a' : 'far-b', x: x + 10, y: topY - 7, width: w - 20, height: 7 }));
+    }
     const cols = Math.max(2, Math.floor((w - 20) / 22));
     const rows = Math.min(7, Math.floor((h - 40) / 28));
     for (let r = 0; r < rows; r += 1) {
@@ -261,8 +288,10 @@ export function buildBackdropLayer(bounds, streetY, visRng) {
 
   // Midground layered cut-paper hills right behind the building & street
   const hillsD = `M-900,${hillY} Q-500,${hillY - 36} -100,${hillY - 12} T700,${hillY - 26} T1500,${hillY - 10} T1980,${hillY - 20} L1980,${streetY + 24} L-900,${streetY + 24} Z`;
+  const hillsTopD = `M-900,${hillY} Q-500,${hillY - 36} -100,${hillY - 12} T700,${hillY - 26} T1500,${hillY - 10} T1980,${hillY - 20}`;
   bg.appendChild(el('path', { d: hillsD, fill: P.navyDeep, opacity: 0.22, transform: 'translate(0 6)' }));
   bg.appendChild(el('path', { class: 'sb-hills', d: hillsD }));
+  bg.appendChild(el('path', { d: hillsTopD, fill: 'none', stroke: P.tealSoft, 'stroke-width': 1.3, opacity: 0.36 }));
 
   // Day/evening drifting cut-paper clouds (lineless with crisp diagonal cast shadow)
   const daySky = el('g', { class: 'sky-day' });
@@ -284,27 +313,29 @@ export function buildBackdropLayer(bounds, streetY, visRng) {
     });
     const puff = el('g', { transform: `scale(${cs.s})` });
     puff.appendChild(f('M4 5q5-18 24-14 11-20 32-7 20-2 18 21z', P.shadowSoft, { opacity: 0.17 }));
-    puff.appendChild(f('M0 0q5-18 24-14 11-20 32-7 20-2 18 21z', P.paperWhite, { opacity: cs.op }));
+    puff.appendChild(f('M0 0q5-18 24-14 11-20 32-7 20-2 18 21z', '#F4EFE4', { opacity: cs.op }));
+    puff.appendChild(f('M7 -1q5-13 20-10 9-15 26-5 15-1 14 15z', P.paperWhite, { opacity: cs.op }));
     drift.appendChild(puff);
     wrap.appendChild(drift);
     daySky.appendChild(wrap);
   });
   bg.appendChild(daySky);
 
-  // Night crescent moon + glowing paper stars
+  // Night crescent moon + layered paper stars (4-point diamonds + crisp dots)
   const nightSky = el('g', { class: 'sky-night' });
   const moonX = Math.max(88, Math.min(bounds.width - 96, 220));
   const moonY = streetY - 540;
-  nightSky.appendChild(f(`M${moonX} ${moonY - 14}a14 14 0 1 0 13 19a11 11 0 1 1-13-19z`, '#FFF3B8', { opacity: 0.95 }));
+  nightSky.appendChild(el('circle', { cx: moonX + 3, cy: moonY + 1, r: 24, fill: '#2B4B6B', opacity: 0.35 }));
+  nightSky.appendChild(f(`M${moonX} ${moonY - 14}a14 14 0 1 0 13 19a11 11 0 1 1-13-19z`, '#FFF3B8', { opacity: 0.96 }));
   for (let i = 0; i < 24; i += 1) {
-    nightSky.appendChild(circle(
-      visRng.int(-140, bounds.width + 140),
-      visRng.int(streetY - 680, Math.max(80, streetY - 220)),
-      visRng.chance(0.45) ? 2.2 : 1.4,
-      '#FFF6C8',
-      null,
-      0
-    ));
+    const sx = visRng.int(-140, bounds.width + 140);
+    const sy = visRng.int(streetY - 680, Math.max(80, streetY - 220));
+    if (i % 5 === 0) {
+      const r = 4.2;
+      nightSky.appendChild(f(`M${sx} ${sy - r}L${sx + 1.4} ${sy - 1.4}L${sx + r} ${sy}L${sx + 1.4} ${sy + 1.4}L${sx} ${sy + r}L${sx - 1.4} ${sy + 1.4}L${sx - r} ${sy}L${sx - 1.4} ${sy - 1.4}Z`, '#FFF6C8', { opacity: 0.92 }));
+    } else {
+      nightSky.appendChild(circle(sx, sy, visRng.chance(0.45) ? 2.2 : 1.4, '#FFF6C8', null, 0));
+    }
   }
   bg.appendChild(nightSky);
 
@@ -329,34 +360,55 @@ export function buildStreetLayer(bounds, streetY, streetH, bX = 30) {
     fill: P.navyDeep,
   }));
 
-  // Cut-paper sidewalk 0..40
+  // Cut-paper sidewalk 0..40 with paving joints, curb bevel & cast shadow onto road
   street.appendChild(el('rect', {
     class: 'street-sidewalk',
     x: -3000,
     y: streetY,
     width: 6000,
     height: 40,
-    fill: '#D9CFBA',
+    fill: '#DCD2BE',
   }));
-  let jointD = '';
-  for (let x = -240; x <= bounds.width + 260; x += 64) {
-    jointD += `M${x} ${streetY}v36`;
-  }
-  street.appendChild(l(jointD, '#C1B59E', 1.1));
+  // Subtle sidewalk top-strip tile band
   street.appendChild(el('rect', {
     x: -3000,
-    y: streetY + 35,
+    y: streetY + 4,
     width: 6000,
-    height: 5,
-    fill: '#B5A68E',
+    height: 11,
+    fill: '#E5DCC8',
+    opacity: 0.6,
+  }));
+  let jointD = '';
+  let jointHiD = '';
+  for (let x = -240; x <= bounds.width + 260; x += 64) {
+    jointD += `M${x} ${streetY}v35`;
+    jointHiD += `M${x + 1.2} ${streetY + 2}v32`;
+  }
+  street.appendChild(l(jointD, '#B9AD96', 1.1));
+  street.appendChild(l(jointHiD, '#EFE7D6', 0.9, { opacity: 0.65 }));
+  // Layered curbstone + highlight rim
+  street.appendChild(el('rect', {
+    x: -3000,
+    y: streetY + 34,
+    width: 6000,
+    height: 6,
+    fill: '#AFA088',
+  }));
+  street.appendChild(el('rect', {
+    x: -3000,
+    y: streetY + 34,
+    width: 6000,
+    height: 1.4,
+    fill: '#EFE8D8',
+    opacity: 0.72,
   }));
   street.appendChild(el('rect', {
     x: -3000,
     y: streetY,
     width: 6000,
-    height: 2,
+    height: 2.5,
     fill: P.shadowSoft,
-    opacity: 0.24,
+    opacity: 0.26,
   }));
 
   // Shadowbox dark slate asphalt road 40..92
@@ -368,6 +420,40 @@ export function buildStreetLayer(bounds, streetY, streetH, bX = 30) {
     height: 52,
     fill: '#2E3C4F',
   }));
+  // Crisp curb cast shadow on top edge of road
+  street.appendChild(el('rect', {
+    x: -3000,
+    y: streetY + 40,
+    width: 6000,
+    height: 4.5,
+    fill: P.shadowDeep,
+    opacity: 0.34,
+  }));
+  // Subtle road lane edge lines
+  street.appendChild(el('rect', { x: -3000, y: streetY + 45, width: 6000, height: 1.2, fill: '#4B5E75', opacity: 0.45 }));
+  street.appendChild(el('rect', { x: -3000, y: streetY + 87, width: 6000, height: 1.2, fill: '#4B5E75', opacity: 0.4 }));
+  // Zebra crosswalk stripes near Soi 9 entrance (left of F1 doorway)
+  const crossX = bX + 6;
+  for (let i = 0; i < 4; i += 1) {
+    street.appendChild(el('rect', {
+      x: crossX,
+      y: streetY + 46 + i * 11,
+      width: 28,
+      height: 6,
+      rx: 1,
+      fill: '#E5DFD0',
+      opacity: 0.38,
+    }));
+  }
+  // Miniature paper-cut manhole cover & storm drain grate
+  const mhX = bX + Math.round(bounds.buildingW * 0.46);
+  street.appendChild(el('ellipse', { cx: mhX + 1.5, cy: streetY + 55.5, rx: 11, ry: 4.4, fill: P.shadowDeep, opacity: 0.3 }));
+  street.appendChild(el('ellipse', { cx: mhX, cy: streetY + 54.5, rx: 10.5, ry: 4.2, fill: '#3E4F66' }));
+  street.appendChild(el('ellipse', { cx: mhX, cy: streetY + 54.5, rx: 7.2, ry: 2.7, fill: 'none', stroke: '#556B85', 'stroke-width': 1 }));
+  const grateX = bX + Math.round(bounds.buildingW * 0.72);
+  street.appendChild(el('rect', { x: grateX, y: streetY + 41.5, width: 22, height: 5.5, rx: 1, fill: '#1D2938' }));
+  street.appendChild(l(`M${grateX + 4} ${streetY + 42}v4.5M${grateX + 9} ${streetY + 42}v4.5M${grateX + 14} ${streetY + 42}v4.5M${grateX + 18} ${streetY + 42}v4.5`, '#4B5E75', 1.2));
+
   // Yellow dashed centerline at y = streetY + 66
   street.appendChild(el('path', {
     class: 'street-dash',
@@ -386,25 +472,103 @@ export function buildStreetLayer(bounds, streetY, streetH, bX = 30) {
     height: Math.max(12, streetH - 92),
     fill: '#1B2A40',
   }));
+  street.appendChild(el('rect', { x: -3000, y: streetY + 92, width: 6000, height: 2, fill: '#3A5370', opacity: 0.45 }));
+
+  // Shadow Box stacked cardstock underground earth strata (behind B1-B3, zero blur/filter)
+  const earthStrata = [
+    { y: streetY + 128, amp: 14, fill: '#192C44', rim: '#3E6C84', rimOp: 0.42, shOp: 0.28 },
+    { y: streetY + 206, amp: 18, fill: '#14243A', rim: '#325B72', rimOp: 0.38, shOp: 0.30 },
+    { y: streetY + 294, amp: 16, fill: '#101D30', rim: '#284A60', rimOp: 0.34, shOp: 0.32 },
+    { y: streetY + 392, amp: 20, fill: '#0C1626', rim: '#1F3A4D', rimOp: 0.30, shOp: 0.34 },
+  ];
+  for (const st of earthStrata) {
+    const topD = `M-3000,${st.y} Q-2200,${st.y - st.amp} -1400,${st.y + 4} T200,${st.y - st.amp + 4} T1800,${st.y + 6} T3000,${st.y - 6}`;
+    const fillD = `${topD} L3000,${streetY + 3600} L-3000,${streetY + 3600} Z`;
+    street.appendChild(el('path', { d: fillD, fill: P.shadowDeep, opacity: st.shOp, transform: 'translate(0 -6)' }));
+    street.appendChild(el('path', { class: 'sb-earth-strata', d: fillD, fill: st.fill }));
+    street.appendChild(el('path', { d: topD, fill: 'none', stroke: st.rim, 'stroke-width': 1.3, opacity: st.rimOp }));
+  }
+
+  // Subtle subterranean papercut diorama details (pipes, stones, tree roots — low-contrast behind B1-B3)
+  const subG = el('g', { class: 'sb-earth-details', opacity: 0.55 });
+  // Municipal water main pipe running horizontally in upper stratum
+  const pipeY = streetY + 158;
+  subG.appendChild(el('rect', { x: -400, y: pipeY + 3, width: bounds.width + 800, height: 11, fill: P.shadowDeep, opacity: 0.45 }));
+  subG.appendChild(el('rect', { x: -400, y: pipeY, width: bounds.width + 800, height: 10, fill: '#223B54' }));
+  subG.appendChild(el('rect', { x: -400, y: pipeY + 1.5, width: bounds.width + 800, height: 2.2, fill: '#3B627E', opacity: 0.65 }));
+  for (let px = -120; px <= bounds.width + 220; px += 140) {
+    subG.appendChild(el('rect', { x: px, y: pipeY - 2, width: 8, height: 14, rx: 1.5, fill: '#2B4A66' }));
+    subG.appendChild(el('rect', { x: px + 1.5, y: pipeY - 1, width: 2, height: 12, fill: '#4A7694', opacity: 0.5 }));
+  }
+  // Layered papercut subterranean pebble/rock pockets across strata
+  const rockSpecs = [
+    [bX + 46, streetY + 236, 22, 9],
+    [bX + 188, streetY + 260, 16, 7],
+    [bX + 340, streetY + 228, 26, 10],
+    [bX + 510, streetY + 252, 18, 7.5],
+    [bX + 112, streetY + 334, 28, 11],
+    [bX + 295, streetY + 354, 20, 8],
+    [bX + 448, streetY + 326, 24, 9.5],
+    [bX + 620, streetY + 342, 18, 7],
+  ];
+  for (const [rx, ry, rw, rh] of rockSpecs) {
+    subG.appendChild(el('ellipse', { cx: rx + 2, cy: ry + 2.5, rx: rw / 2, ry: rh / 2, fill: P.shadowDeep, opacity: 0.5 }));
+    subG.appendChild(el('ellipse', { cx: rx, cy: ry, rx: rw / 2, ry: rh / 2, fill: '#1F3750' }));
+    subG.appendChild(el('path', {
+      d: `M${rx - rw * 0.34} ${ry - rh * 0.2}Q${rx} ${ry - rh * 0.48} ${rx + rw * 0.32} ${ry - rh * 0.18}`,
+      fill: 'none',
+      stroke: '#3B637D',
+      'stroke-width': 1.1,
+      opacity: 0.6,
+    }));
+  }
+  // Subtle curved tree roots under flanking trees
+  const drawRoots = (tx) => {
+    subG.appendChild(el('path', {
+      d: `M${tx} ${streetY + 94}q-10 18-26 30M${tx} ${streetY + 94}q4 22-8 42M${tx + 2} ${streetY + 94}q14 16 24 28`,
+      fill: 'none',
+      stroke: '#29445E',
+      'stroke-width': 2.4,
+      'stroke-linecap': 'round',
+    }));
+  };
+  drawRoots(bX - 72);
+  drawRoots(bRight + 52);
+  street.appendChild(subG);
 
   // Layered lineless Shadowbox trees flanking the building (anchored dynamically to bX and bRight)
   const drawTree = (tx) => {
     const tg = at(tx, streetY + 14, 1, [
-      el('ellipse', { cx: 2, cy: 2, rx: 15, ry: 3.8, fill: P.shadowSoft, opacity: 0.22 }),
-      paperShape(R(-3, -24, 6, 25), P.woodDark, { shadow: 1, rim: false }),
-      paperShape(C(0, -34, 17), P.leafDark, { shadow: 2, rim: true, rimColor: P.leafLight, rimOpacity: 0.5 }),
-      paperShape(C(-6, -39, 9.5), P.leafLight, { shadow: 0, rim: false }),
+      el('ellipse', { cx: 2, cy: 2, rx: 16, ry: 4, fill: P.shadowSoft, opacity: 0.24 }),
+      paperShape(R(-3.2, -25, 6.4, 26), P.woodDark, { shadow: 1, rim: false }),
+      paperShape(R(-1.2, -24, 2.2, 23), P.woodWarm, { shadow: 0, rim: false }),
+      paperShape(C(0, -35, 18), '#2E6F64', { shadow: 2, rim: true, rimColor: P.leafLight, rimOpacity: 0.5 }),
+      paperShape(C(-6, -40, 11), P.leafDark, { shadow: 1, rim: false }),
+      paperShape(C(6, -32, 9.5), P.leafDark, { shadow: 0, rim: false }),
+      paperShape(C(-7, -43, 6.5), P.leafLight, { shadow: 0, rim: false }),
     ]);
     street.appendChild(tg);
   };
   drawTree(bX - 72);
   drawTree(bRight + 52);
 
+  // Classic Thai red postbox (ตู้ไปรษณีย์แดง) tucked on right sidewalk
+  const pbX = bRight + 32;
+  const pbG = el('g', { class: 'street-postbox', transform: `translate(${pbX} ${streetY + 18})` });
+  pbG.appendChild(el('ellipse', { cx: 1.5, cy: 1.5, rx: 7, ry: 2.2, fill: P.shadowSoft, opacity: 0.24 }));
+  pbG.appendChild(paperShape(RR(-5, -24, 10, 24, 3), P.coral, { shadow: 2, rim: true, rimColor: '#F5A9B0', rimOpacity: 0.6 }));
+  pbG.appendChild(paperShape(RR(-6.5, -26, 13, 4.5, 2), P.coralDark, { shadow: 1 }));
+  pbG.appendChild(el('rect', { x: -3.2, y: -19, width: 6.4, height: 2, rx: 0.6, fill: P.navyDeep }));
+  pbG.appendChild(el('rect', { x: -3.2, y: -14, width: 6.4, height: 4.5, rx: 0.8, fill: P.creamCore, opacity: 0.9 }));
+  street.appendChild(pbG);
+
   // Street lamp poles (left & right; night cones rendered in #layer-live-fx)
   const drawLampPole = (lx, dir = 1) => {
     const lg = el('g', { class: 'street-lamp', transform: `translate(${lx} ${streetY + 18})` });
-    lg.appendChild(paperShape(R(-2.5, -82, 5, 82), P.navyDeep, { shadow: 2, rim: true, rimColor: P.rimFrame }));
+    lg.appendChild(paperShape(RR(-5, -5, 10, 5.5, 1.5), P.tealDark, { shadow: 1, rim: false }));
+    lg.appendChild(paperShape(R(-2.5, -82, 5, 80), P.navyDeep, { shadow: 2, rim: true, rimColor: P.rimFrame }));
     lg.appendChild(paperShape(R(dir > 0 ? 0 : -16, -80, 16, 4.8), P.navyDeep, { shadow: 1, rim: false }));
+    lg.appendChild(paperShape(`M${dir * 12 - 7} -76h14l-2-4h-10z`, P.tealDark, { shadow: 1, rim: false }));
     lg.appendChild(el('rect', { x: dir * 12 - 5, y: -76, width: 10, height: 5.5, rx: 2, fill: '#FFF3B8' }));
     street.appendChild(lg);
   };
@@ -748,13 +912,15 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
   // Parapet wall
   roof.appendChild(paperShape(R(bX, bTop - 22, buildingW, 10), tp.parapet, { shadow: 1, rim: true, rimColor: tp.rim }));
 
-  // Left rooftop prop: Blue-teal water tank on steel legs
+  // Left rooftop prop: Blue-teal water tank on steel legs with support cross-brace, ribs & side ladder
   const tankX = bX + 22;
   const tank = el('g', { class: 'roof-tank' });
-  tank.appendChild(l(`M${tankX + 6} ${baseY}v-14M${tankX + 34} ${baseY}v-14M${tankX + 6} ${baseY - 8}L${tankX + 34} ${baseY - 2}`, P.tealDark, 2.2));
+  tank.appendChild(l(`M${tankX + 6} ${baseY}v-14M${tankX + 34} ${baseY}v-14M${tankX + 6} ${baseY - 12}L${tankX + 34} ${baseY - 2}M${tankX + 34} ${baseY - 12}L${tankX + 6} ${baseY - 2}`, P.tealDark, 2.0));
   tank.appendChild(paperShape(RR(tankX + 2, baseY - 46, 36, 33, 5), P.tealMid, { shadow: 2, rim: true, rimColor: P.tealSoft }));
   tank.appendChild(f(R(tankX + 6, baseY - 43, 8, 27), P.tealSoft, { opacity: 0.45 }));
+  tank.appendChild(l(`M${tankX + 4} ${baseY - 35}h32M${tankX + 4} ${baseY - 24}h32`, P.tealDark, 1.1, { opacity: 0.45 }));
   tank.appendChild(paperShape(RR(tankX + 12, baseY - 51, 16, 5, 2), P.tealDark, { shadow: 1, rim: false }));
+  tank.appendChild(l(`M${tankX + 39} ${baseY}v-43M${tankX + 42.5} ${baseY}v-43M${tankX + 39} ${baseY - 36}h3.5M${tankX + 39} ${baseY - 27}h3.5M${tankX + 39} ${baseY - 18}h3.5M${tankX + 39} ${baseY - 9}h3.5`, '#456070', 1.1));
   roof.appendChild(tank);
 
   // Center Signboard horizontal reference (actual signboard renders on top of communal R in buildRoofSignLayer)
@@ -770,9 +936,14 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
 
     const acx = bX + 120;
     midLeft.appendChild(paperShape(RR(acx, baseY - 22, 34, 22, 2), '#EAE0CE', { shadow: 2, thickness: 1.4 }));
-    midLeft.appendChild(circle(acx + 12, baseY - 11, 7, '#BCCAD0'));
-    midLeft.appendChild(l(`M${acx + 8} ${baseY - 11}h8M${acx + 12} ${baseY - 15}v8`, '#5B707B', 1.1));
+    midLeft.appendChild(el('rect', { x: acx + 2, y: baseY - 20.5, width: 30, height: 2, rx: 0.8, fill: P.paperWhite, opacity: 0.55 }));
+    midLeft.appendChild(circle(acx + 12, baseY - 11, 7.5, '#BCCAD0', '#7E95A0', 0.9));
+    midLeft.appendChild(circle(acx + 12, baseY - 11, 4.5, 'none', '#7E95A0', 0.7));
+    midLeft.appendChild(l(`M${acx + 7.5} ${baseY - 11}h9M${acx + 12} ${baseY - 15.5}v9`, '#5B707B', 1.1));
+    midLeft.appendChild(circle(acx + 12, baseY - 11, 1.8, P.tealDark));
     midLeft.appendChild(l(`M${acx + 23} ${baseY - 16}h7M${acx + 23} ${baseY - 11}h7M${acx + 23} ${baseY - 6}h7`, '#6B828E', 1.2));
+    // Copper coolant pipe looping into roof slab
+    midLeft.appendChild(el('path', { d: `M${acx + 34} ${baseY - 8}h5v8`, fill: 'none', stroke: '#B8764C', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
 
     if (signX > bX + 225) {
       [bX + 184, bX + 228].forEach((px) => {
@@ -791,13 +962,22 @@ export function buildRoofLayer(bX, bTop, buildingW, themeOpts = {}) {
     roof.appendChild(paperShape(`M${px} ${baseY - 9}Q${px - 10} ${baseY - 14} ${px - 7} ${baseY - 22} ${px} ${baseY - 19} ${px} ${baseY - 9} ${px} ${baseY - 23} ${px + 8} ${baseY - 23} ${px + 10} ${baseY - 14} ${px} ${baseY - 9}z`, P.leafLight, { shadow: 1 }));
   }
 
-  // Right rooftop props: Clothesline + Satellite dish
+  // Right rooftop props: Clothesline (with real shirt silhouettes & wooden pegs) + Satellite dish
   const lineG = el('g', { class: 'roof-clothesline' });
   lineG.appendChild(l(`M${rightBaseX} ${baseY}v-26M${rightBaseX + 54} ${baseY}v-26`, P.tealDark, 2.2));
   lineG.appendChild(l(`M${rightBaseX} ${baseY - 23}Q${rightBaseX + 27} ${baseY - 18} ${rightBaseX + 54} ${baseY - 23}`, P.rimFrame, 1.3));
-  lineG.appendChild(paperShape(R(rightBaseX + 9, baseY - 21, 12, 14), P.mustard, { shadow: 1 }));
-  lineG.appendChild(paperShape(R(rightBaseX + 24, baseY - 20, 10, 13), P.paperWhite, { shadow: 1 }));
-  lineG.appendChild(paperShape(R(rightBaseX + 37, baseY - 21, 11, 12), P.tealSoft, { shadow: 1 }));
+  // Shirt 1 (mustard tee)
+  lineG.appendChild(paperShape(`M${rightBaseX + 8} ${baseY - 21}h14l2 5-3 1v8h-12v-8l-3-1z`, P.mustard, { shadow: 1 }));
+  lineG.appendChild(el('rect', { x: rightBaseX + 11, y: baseY - 22.5, width: 1.8, height: 3, rx: 0.6, fill: P.woodWarm }));
+  lineG.appendChild(el('rect', { x: rightBaseX + 17, y: baseY - 22.5, width: 1.8, height: 3, rx: 0.6, fill: P.woodWarm }));
+  // Towel 2 (cream with coral stripe)
+  lineG.appendChild(paperShape(RR(rightBaseX + 25, baseY - 20, 9.5, 13.5, 1), P.paperWhite, { shadow: 1 }));
+  lineG.appendChild(el('rect', { x: rightBaseX + 25.5, y: baseY - 10, width: 8.5, height: 2, fill: P.coral, opacity: 0.75 }));
+  lineG.appendChild(el('rect', { x: rightBaseX + 29, y: baseY - 21.5, width: 1.8, height: 3, rx: 0.6, fill: P.woodWarm }));
+  // Shorts 3 (teal)
+  lineG.appendChild(paperShape(`M${rightBaseX + 37} ${baseY - 21}h12v12h-5v-4h-2v4h-5z`, P.tealSoft, { shadow: 1 }));
+  lineG.appendChild(el('rect', { x: rightBaseX + 39, y: baseY - 22.5, width: 1.8, height: 3, rx: 0.6, fill: P.woodWarm }));
+  lineG.appendChild(el('rect', { x: rightBaseX + 45, y: baseY - 22.5, width: 1.8, height: 3, rx: 0.6, fill: P.woodWarm }));
   roof.appendChild(lineG);
 
   const dishX = bX + buildingW - 38;
@@ -1068,13 +1248,17 @@ export function buildOuterEdgeProps(bX, bRight, streetY, themeOpts = {}) {
   busG.appendChild(thaiLabel(busX, streetY - 31.5, 'BUS', { size: 12, fill: P.paperWhite, weight: 800 }));
   g.appendChild(busG);
 
-  // Right: Vertical rain downspout + sidewalk terracotta planter anchored to bRight
+  // Right: Vertical rain downspout with wall bracket clamps + sidewalk terracotta planter anchored to bRight
   g.appendChild(paperShape(R(bRight + 3, streetY - 98, 4.5, 98), '#526575', { shadow: 1, rim: true, rimColor: '#8CA3B0', rimOpacity: 0.45 }));
+  for (const cy of [streetY - 82, streetY - 52, streetY - 24]) {
+    g.appendChild(el('rect', { x: bRight + 1.5, y: cy, width: 7, height: 2.6, rx: 0.8, fill: P.navyDeep }));
+  }
   const px = bRight + 13;
   g.appendChild(paperShape(`M${px - 7} ${streetY - 10}h14l-2 12h-10z`, P.coral, { shadow: 2 }));
   g.appendChild(paperShape(`M${px - 8} ${streetY - 12}h16v3h-16z`, P.coralDark, { shadow: 1 }));
   g.appendChild(paperShape(`M${px} ${streetY - 11}c-9-4-11-13-4-17 4 4 6 9 4 17z`, P.leafDark, { shadow: 1 }));
   g.appendChild(paperShape(`M${px} ${streetY - 11}c9-4 11-13 4-17-4 4-6 9-4 17z`, P.leafLight, { shadow: 1 }));
+  g.appendChild(paperShape(`M${px - 1} ${streetY - 12}c-3-8 0-16 4-17 2 5 2 11-4 17z`, '#57A48E', { shadow: 0 }));
 
   return g;
 }
@@ -1238,37 +1422,53 @@ export function buildStairwell(parent, sx, fy, coreW, floorH, floorNum, hasStair
       class: 'stair-wall',
     }));
     // Centered 99/1 plaque (raised 4px so resident heads walking through F1 door never overlap)
-    const plaqueW = 32;
+    const plaqueW = 34;
     const plaqueX = sx + Math.round((coreW - plaqueW) / 2);
-    parent.appendChild(paperShape(RR(plaqueX, fy + 12, plaqueW, 16, 3), P.paperWhite, { shadow: 1, thickness: 1 }));
-    parent.appendChild(thaiLabel(plaqueX + plaqueW / 2, fy + 24.5, '99/1', { size: 12, fill: P.coralDark, weight: 800 }));
+    parent.appendChild(paperShape(RR(plaqueX, fy + 10, plaqueW, 17, 3.5), P.paperWhite, { shadow: 1, thickness: 1.2, thickColor: '#D6C6AE' }));
+    parent.appendChild(el('rect', { x: plaqueX + 2, y: fy + 12, width: plaqueW - 4, height: 13, rx: 2, fill: 'none', stroke: P.coral, 'stroke-width': 0.9, opacity: 0.6 }));
+    parent.appendChild(thaiLabel(plaqueX + plaqueW / 2, fy + 22.8, '99/1', { size: 12, fill: P.coralDark, weight: 800 }));
 
-    // Mini striped awning above door
+    // Warm entryway wall sconce & mini letterbox beside plaque
+    parent.appendChild(circle(sx + 9, fy + 19, 3, '#FFF0B3', P.mustardDark, 0.9));
+    parent.appendChild(paperShape(RR(sx + coreW - 12, fy + 15, 7, 9, 1.2), P.tealMid, { shadow: 1, rim: false }));
+    parent.appendChild(el('rect', { x: sx + coreW - 10.5, y: fy + 17.5, width: 4, height: 1.3, fill: P.creamCore }));
+
+    // Mini scalloped striped awning above door with cast shadow
     const doorX = sx + 10;
     const doorY = fy + shaftH - 48;
     const doorW = coreW - 20;
     const doorH = 48;
-    parent.appendChild(paperShape(RR(doorX - 4, doorY - 9, doorW + 8, 9, 2), P.coral, { shadow: 1 }));
+    parent.appendChild(el('rect', { x: doorX - 3, y: doorY - 1, width: doorW + 6, height: 4.5, fill: P.shadowSoft, opacity: 0.22 }));
+    parent.appendChild(paperShape(RR(doorX - 4, doorY - 10, doorW + 8, 9.5, 2), P.coral, { shadow: 1 }));
     for (let i = 0; i < 4; i += 1) {
       if (i % 2 === 1) {
-        parent.appendChild(f(R(doorX - 3 + i * ((doorW + 6) / 4), doorY - 8, (doorW + 6) / 4, 7), P.creamCore));
+        parent.appendChild(f(R(doorX - 3 + i * ((doorW + 6) / 4), doorY - 9, (doorW + 6) / 4, 7.5), P.creamCore));
       }
     }
+    // Scalloped awning valance dots
+    for (let i = 0; i < 6; i += 1) {
+      const scX = doorX - 1 + i * ((doorW + 2) / 5.5);
+      parent.appendChild(circle(scX, doorY - 0.8, 2.4, i % 2 === 0 ? P.coralDark : '#EDE0C8'));
+    }
 
-    // Double glass entrance doors
+    // Double glass entrance doors with transom bar, brass handles & brass kickplates
     parent.appendChild(paperShape(RR(doorX, doorY, doorW, doorH, 2), P.woodDark, { shadow: 2 }));
-    parent.appendChild(el('rect', { x: doorX + 3, y: doorY + 4, width: doorW / 2 - 4, height: 30, rx: 1, fill: '#FDEAC2' }));
-    parent.appendChild(el('rect', { x: doorX + doorW / 2 + 1, y: doorY + 4, width: doorW / 2 - 4, height: 30, rx: 1, fill: '#FDEAC2' }));
-    parent.appendChild(l(`M${doorX + 6} ${doorY + 28}L${doorX + 14} ${doorY + 10}M${doorX + doorW / 2 + 4} ${doorY + 28}L${doorX + doorW / 2 + 12} ${doorY + 10}`, P.paperWhite, 1.5, { opacity: 0.65 }));
-    parent.appendChild(circle(doorX + doorW / 2 - 3, doorY + 24, 1.8, P.mustard));
-    parent.appendChild(circle(doorX + doorW / 2 + 3, doorY + 24, 1.8, P.mustard));
-    // Doormat
-    parent.appendChild(paperShape(RR(doorX + 4, fy + shaftH - 5, doorW - 8, 5, 1), P.coral, { shadow: 0, rim: false }));
+    parent.appendChild(el('rect', { x: doorX + 3, y: doorY + 4, width: doorW / 2 - 4, height: 29, rx: 1, fill: '#FDEAC2' }));
+    parent.appendChild(el('rect', { x: doorX + doorW / 2 + 1, y: doorY + 4, width: doorW / 2 - 4, height: 29, rx: 1, fill: '#FDEAC2' }));
+    parent.appendChild(l(`M${doorX + 3} ${doorY + 12}h${doorW - 6}`, P.woodDark, 1.3));
+    parent.appendChild(l(`M${doorX + 6} ${doorY + 29}L${doorX + 14} ${doorY + 14}M${doorX + doorW / 2 + 4} ${doorY + 29}L${doorX + doorW / 2 + 12} ${doorY + 14}`, P.paperWhite, 1.5, { opacity: 0.65 }));
+    parent.appendChild(el('rect', { x: doorX + 3, y: doorY + 37, width: doorW / 2 - 4, height: 6, rx: 0.8, fill: P.woodWarm, opacity: 0.7 }));
+    parent.appendChild(el('rect', { x: doorX + doorW / 2 + 1, y: doorY + 37, width: doorW / 2 - 4, height: 6, rx: 0.8, fill: P.woodWarm, opacity: 0.7 }));
+    parent.appendChild(el('rect', { x: doorX + doorW / 2 - 4.2, y: doorY + 21, width: 2.2, height: 6, rx: 1, fill: P.mustard }));
+    parent.appendChild(el('rect', { x: doorX + doorW / 2 + 2, y: doorY + 21, width: 2.2, height: 6, rx: 1, fill: P.mustard }));
+    // Woven welcome doormat with inner cream trim
+    parent.appendChild(paperShape(RR(doorX + 3, fy + shaftH - 5.5, doorW - 6, 5.5, 1.2), P.coral, { shadow: 0, rim: false }));
+    parent.appendChild(el('rect', { x: doorX + 5.5, y: fy + shaftH - 4, width: doorW - 11, height: 2.5, rx: 0.6, fill: P.creamCore, opacity: 0.55 }));
     appendCavityShading(parent, sx, fy, coreW, shaftH);
     return;
   }
 
-  // F2..Fn Stairwell: teal backlit cavity + glass vent + 8 real cut-paper steps
+  // F2..Fn Stairwell: teal backlit cavity + dado rail + glass vent + wall sconce + 8 real cut-paper steps
   parent.appendChild(el('rect', {
     x: sx,
     y: fy,
@@ -1278,17 +1478,28 @@ export function buildStairwell(parent, sx, fy, coreW, floorH, floorNum, hasStair
     'data-sb-tod': 'cavity-teal',
     class: 'stair-wall',
   }));
-  // Glass vent block
+  // Subtle dado wainscot band & wall sconce
+  parent.appendChild(el('rect', { x: sx, y: fy + 56, width: coreW, height: shaftH - 56, fill: '#B6D5D4', opacity: 0.42 }));
+  parent.appendChild(el('rect', { x: sx, y: fy + 55, width: coreW, height: 1.6, fill: '#8FB2B3', opacity: 0.55 }));
+  // Mini red fire extinguisher on landing wall (left)
+  parent.appendChild(paperShape(RR(sx + 6, fy + 44, 5.5, 13, 2), P.coral, { shadow: 1, rim: false }));
+  parent.appendChild(el('rect', { x: sx + 7.2, y: fy + 42, width: 3, height: 2.2, rx: 0.5, fill: P.navyDeep }));
+  parent.appendChild(el('rect', { x: sx + 7, y: fy + 48, width: 3.5, height: 3, fill: P.creamCore, opacity: 0.8 }));
+  // Glass vent block with frame & diagonal glint
+  parent.appendChild(paperShape(RR(sx + 35, fy + 9, 22, 18, 2), P.creamCore, { shadow: 1, rim: false }));
   parent.appendChild(el('rect', {
-    x: sx + 36,
-    y: fy + 10,
-    width: 20,
-    height: 16,
-    rx: 2,
+    x: sx + 37,
+    y: fy + 11,
+    width: 18,
+    height: 14,
+    rx: 1.5,
     fill: '#D4EEF2',
     'data-sb-tod': 'win-pane',
   }));
-  parent.appendChild(l(`M${sx + 46} ${fy + 10}v16M${sx + 36} ${fy + 18}h20`, '#7BA8B0', 1));
+  parent.appendChild(l(`M${sx + 46} ${fy + 11}v14M${sx + 37} ${fy + 18}h18`, '#7BA8B0', 1));
+  // Subtle warm ceiling bulb at stairwell top
+  parent.appendChild(l(`M${sx + 20} ${fy}v7`, P.navyDeep, 1.1));
+  parent.appendChild(circle(sx + 20, fy + 8.5, 2.6, '#FFF2B8', P.mustardDark, 0.8));
 
   // Upper landing + 8 cut-paper stairs with individual cast shadows
   const stepsG = el('g', { class: 'stair-steps' });
@@ -1445,6 +1656,10 @@ export function drawUnbuiltRoomSlot(parent, sxSlot, fy, slotW, floorH, canBuild)
     fill: canBuild ? '#EFE7D6' : '#E3DBCC',
     'data-sb-tod': 'cavity-unbuilt',
   }));
+  // Subtle recessed shadowbox inner bay & paper corner ticks
+  parent.appendChild(el('rect', { x: sxSlot, y: fy, width: slotW, height: 5, fill: P.navyDeep, opacity: 0.12 }));
+  parent.appendChild(el('rect', { x: sxSlot, y: fy + 5, width: 4, height: h - 5, fill: P.navyDeep, opacity: 0.09 }));
+  parent.appendChild(el('rect', { x: sxSlot + 6, y: fy + 6, width: slotW - 12, height: h - 12, rx: 6, fill: P.paperWhite, opacity: 0.28 }));
   const strokeCol = canBuild ? P.tealMid : '#9B8E7A';
   parent.appendChild(el('rect', {
     x: sxSlot + 10,
@@ -1459,6 +1674,9 @@ export function drawUnbuiltRoomSlot(parent, sxSlot, fy, slotW, floorH, canBuild)
     'data-sb-tod': 'unbuilt-stroke',
     'data-day-stroke': strokeCol,
   }));
+  // Subtle masking-tape corner accents (top-left & bottom-right)
+  parent.appendChild(el('path', { d: `M${sxSlot + 7} ${fy + 15}L${sxSlot + 17} ${fy + 7}L${sxSlot + 21} ${fy + 11}L${sxSlot + 11} ${fy + 19}Z`, fill: '#DFCFAF', opacity: 0.65 }));
+  parent.appendChild(el('path', { d: `M${sxSlot + slotW - 21} ${fy + h - 11}L${sxSlot + slotW - 11} ${fy + h - 19}L${sxSlot + slotW - 7} ${fy + h - 15}L${sxSlot + slotW - 17} ${fy + h - 7}Z`, fill: '#DFCFAF', opacity: 0.65 }));
   const textCol = canBuild ? P.tealDark : '#6F6152';
   const lbl = thaiLabel(
     sxSlot + slotW / 2,
@@ -1599,20 +1817,30 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
   g.appendChild(el('rect', { x: 0, y: 5.5, width: 4.5, height: rh - 5.5, fill: '#14233C', opacity: 0.11 }));
   g.appendChild(el('rect', { x: 0, y: rh - 2, width: rw, height: 2, fill: '#FFFDF8', opacity: 0.35 }));
 
-  // 3. Wainscoting & Perspective Diamond Tile Floor
-  g.appendChild(el('rect', { x: 0, y: 64, width: rw, height: 14, fill: tone.wainscot, opacity: 0.65 }));
+  // 3. Wainscoting, chair rail, baseboard & Perspective Diamond Tile Floor
+  g.appendChild(el('rect', { x: 0, y: 64, width: rw, height: 14, fill: tone.wainscot, opacity: 0.68 }));
+  g.appendChild(el('rect', { x: 0, y: 63.2, width: rw, height: 1.6, fill: P.paperWhite, opacity: 0.55 }));
+  g.appendChild(el('rect', { x: 0, y: 64.8, width: rw, height: 1, fill: P.woodDark, opacity: 0.16 }));
   g.appendChild(el('path', { d: `M0 78h${rw}l4 18h-${rw + 8}z`, fill: 'url(#pat-diamond-floor)' }));
-  g.appendChild(el('path', { d: `M0 78h${rw}`, stroke: '#A87648', 'stroke-width': 1.2, opacity: 0.55 }));
+  g.appendChild(el('rect', { x: 0, y: 75.5, width: rw, height: 2.8, fill: '#B6895B', opacity: 0.72 }));
+  g.appendChild(el('path', { d: `M0 78.2h${rw}`, stroke: '#7A4F2B', 'stroke-width': 1.1, opacity: 0.5 }));
 
-  // 3a. Vintage woven rug (drawn under furniture & actors so nothing overlaps)
+  // 3a. Vintage woven rug with side fringe tassels (drawn under furniture & actors so nothing overlaps)
   const furnEarly = roomObj.furniture || {};
   if (furnEarly.comfort === 'comf_rug') {
     const rug = el('g', { class: 'furn-item', 'data-furn': 'comf_rug' });
     const rugW = Math.min(rw - 44, roomObj.width >= 2 ? 120 : 68);
     const rugX = Math.round((rw - rugW) / 2);
+    // Fringe tassels left & right
+    for (let fy = 83.5; fy <= 91.5; fy += 2.6) {
+      rug.appendChild(l(`M${rugX - 3} ${fy}h3.5M${rugX + rugW - 0.5} ${fy}h3.5`, P.creamCore, 1.1, { opacity: 0.85 }));
+    }
     rug.appendChild(paperShape(RR(rugX, 82, rugW, 11, 2), P.coralDark, { shadow: 1 }));
-    rug.appendChild(el('rect', { x: rugX + 4, y: 84, width: rugW - 8, height: 7, rx: 1, fill: P.mustard, opacity: 0.85 }));
-    rug.appendChild(el('rect', { x: rugX + 9, y: 85.8, width: rugW - 18, height: 3.4, rx: 0.8, fill: P.tealDark, opacity: 0.85 }));
+    rug.appendChild(el('rect', { x: rugX + 4, y: 84, width: rugW - 8, height: 7, rx: 1, fill: P.mustard, opacity: 0.88 }));
+    rug.appendChild(el('rect', { x: rugX + 9, y: 85.8, width: rugW - 18, height: 3.4, rx: 0.8, fill: P.tealDark, opacity: 0.88 }));
+    // Center cream diamond motif
+    const rcx = rugX + rugW / 2;
+    rug.appendChild(el('path', { d: `M${rcx} 85.2L${rcx + 5} 87.5L${rcx} 89.8L${rcx - 5} 87.5Z`, fill: P.creamCore, opacity: 0.9 }));
     g.appendChild(rug);
   }
 
@@ -1633,13 +1861,15 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     g.appendChild(sf);
   }
 
-  // 4. Slanted sunlight window(s): 1 for Lv.1, 2 for Lv.2, 3 for Lv.3
+  // 4. Slanted sunlight window(s): 1 for Lv.1, 2 for Lv.2, 3 for Lv.3 + tied curtains & windowsill succulent
   const winCount = Math.max(1, Math.min(3, roomObj.width || 1));
   const winXs = winCount === 1
     ? [62]
     : winCount === 2
       ? [72, rw - 116]
       : [72, Math.round(rw / 2 - 19), rw - 116];
+  const hasBlinds = furnEarly.window === 'cool_blinds';
+  const curtainCol = tone.tod === 'cavity-mint' ? '#7BB5A9' : (tone.tod === 'cavity-peach' ? '#E4988A' : '#E7B96E');
   for (const wx of winXs) {
     const wy = 28;
     const winG = el('g', { class: 'room-window' });
@@ -1653,10 +1883,12 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
       class: 'room-window-pane',
       'data-sb-tod': 'win-pane',
     }));
+    // Crisp window pane glint
+    winG.appendChild(el('path', { d: `M${wx + 4} ${wy + 24}L${wx + 14} ${wy + 4}h4L${wx + 8} ${wy + 24}Z`, fill: P.paperWhite, opacity: 0.36 }));
     winG.appendChild(el('path', {
       d: `M${wx + 4} ${wy + 28}L${wx + 36} ${wy + 28}L${wx + 24} ${rh - 4}L${wx - 10} ${rh - 4}Z`,
       fill: '#FFFDF5',
-      opacity: 0.26,
+      opacity: 0.24,
       'data-sb-tod': 'sun-beam',
     }));
     winG.appendChild(paperShape(`M${wx - 2} ${wy - 2}h42v32h-42z M${wx + 2} ${wy + 2}v24h34v-24z`, P.creamCore, {
@@ -1664,22 +1896,54 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
       fillRule: 'evenodd',
     }));
     winG.appendChild(l(`M${wx + 19} ${wy}v28M${wx} ${wy + 14}h38`, '#D6B892', 1.6));
+    // Soft tied-back paper-cut curtains (when blinds are not installed)
+    if (!hasBlinds) {
+      winG.appendChild(l(`M${wx - 5} ${wy - 3.5}h48`, P.woodDark, 1.6));
+      winG.appendChild(paperShape(`M${wx - 3} ${wy - 2}h9q-1 13-6 18l4 12h-7z`, curtainCol, { shadow: 1, rim: false }));
+      winG.appendChild(paperShape(`M${wx + 32} ${wy - 2}h9v30h-7l4-12q-5-5-6-18z`, curtainCol, { shadow: 1, rim: false }));
+    }
+    // Layered windowsill ledge + miniature potted succulent
+    winG.appendChild(paperShape(RR(wx - 4, wy + 28, 46, 3.6, 1), P.woodLight, { shadow: 1, thickness: 1, thickColor: P.woodWarm }));
+    winG.appendChild(paperShape(`M${wx + 27} ${wy + 23.5}h6l-1 4.5h-4z`, P.coral, { shadow: 0, rim: false }));
+    winG.appendChild(circle(wx + 30, wy + 22, 2.6, P.leafDark));
+    winG.appendChild(circle(wx + 28.4, wy + 22.8, 1.8, P.leafLight));
     g.appendChild(winG);
   }
 
-  // 5. Miniature framed picture(s) & family decor for wider rooms
+  // 5. Deterministic wall decor variety (landscape art / botanical print / round wall clock)
+  let roomHash = 0;
+  const rIdStr = String(roomObj.id || '');
+  for (let i = 0; i < rIdStr.length; i += 1) roomHash += rIdStr.charCodeAt(i);
+  const artVariant = roomHash % 3;
   if (rw >= 148) {
     const picX = winCount === 1 ? 106 : 124;
-    g.appendChild(paperShape(RR(picX, 34, 14, 17, 2), P.coral, { shadow: 1 }));
-    g.appendChild(el('rect', { x: picX + 2.5, y: 36.5, width: 9, height: 12, fill: P.creamCore }));
-    g.appendChild(circle(picX + 7, 41.5, 2.5, P.mustard));
+    if (artVariant === 2) {
+      // Miniature round paper-cut wall clock
+      g.appendChild(paperShape(C(picX + 7, 42, 7.2), P.woodWarm, { shadow: 1 }));
+      g.appendChild(circle(picX + 7, 42, 5.4, P.creamCore));
+      g.appendChild(l(`M${picX + 7} 42v-3.2M${picX + 7} 42l2.6 1.2`, P.navyDeep, 1.1));
+      g.appendChild(circle(picX + 7, 42, 0.9, P.coral));
+    } else if (artVariant === 1) {
+      // Botanical leaf print frame
+      g.appendChild(paperShape(RR(picX, 34, 14, 17, 2), P.tealDark, { shadow: 1 }));
+      g.appendChild(el('rect', { x: picX + 2.2, y: 36.2, width: 9.6, height: 12.6, fill: P.creamCore }));
+      g.appendChild(f(`M${picX + 7} 47c-3.5-2-4-6.5 0-9 4 2.5 3.5 7 0 9z`, P.leafDark));
+      g.appendChild(l(`M${picX + 7} 39.5v7.5`, P.leafLight, 0.9));
+    } else {
+      // Layered miniature mountain sunset frame
+      g.appendChild(paperShape(RR(picX, 34, 14, 17, 2), P.coral, { shadow: 1 }));
+      g.appendChild(el('rect', { x: picX + 2.2, y: 36.2, width: 9.6, height: 12.6, fill: '#FDEAC2' }));
+      g.appendChild(circle(picX + 8.5, 40.5, 2.2, P.mustard));
+      g.appendChild(f(`M${picX + 2.2} 48.8L${picX + 5.8} 43.2L${picX + 8.6} 46.2L${picX + 10.6} 44.2L${picX + 11.8} 48.8Z`, P.tealMid));
+    }
   }
   if (winCount >= 2) {
     const shelfX = Math.round(rw / 2 - 22);
-    g.appendChild(paperShape(R(shelfX, 58, 44, 4), P.woodWarm, { shadow: 1 }));
+    g.appendChild(paperShape(R(shelfX, 58, 44, 4), P.woodWarm, { shadow: 1, thickness: 1, thickColor: P.woodDark }));
     g.appendChild(paperShape(RR(shelfX + 5, 48, 8, 10, 1), P.tealMid, { shadow: 1 }));
     g.appendChild(paperShape(RR(shelfX + 15, 50, 7, 8, 1), P.coral, { shadow: 1 }));
     g.appendChild(paperShape(RR(shelfX + 25, 49, 12, 9, 1.5), P.mustard, { shadow: 1 }));
+    g.appendChild(el('rect', { x: shelfX + 7.5, y: 50, width: 1.5, height: 6, fill: P.creamCore, opacity: 0.6 }));
   }
 
   // 6. Hanging pendant lamp(s) + warm LED cone
@@ -1692,8 +1956,9 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
       opacity: 0.12,
       'data-sb-tod': 'lamp-cone',
     }));
-    g.appendChild(paperShape(`M${lx - 8.5} 20q8.5-10 17 0z`, P.mustard, { shadow: 1 }));
-    g.appendChild(circle(lx, 20.5, 2.4, '#FFF8D6'));
+    g.appendChild(paperShape(`M${lx - 9} 20q9-10.5 18 0z`, P.mustard, { shadow: 1, rim: true, rimColor: P.paperWhite, rimOpacity: 0.65 }));
+    g.appendChild(el('rect', { x: lx - 8, y: 19, width: 16, height: 1.5, fill: P.mustardDark, opacity: 0.65 }));
+    g.appendChild(circle(lx, 21, 2.5, '#FFF8D6'));
   }
 
   // 7. Right room door (x: rw-24..rw-5, y: 40..90) + optional seal_door rubber frame (clear of sec_deadbolt at rw-21..rw-12, y 59..72)
@@ -1708,9 +1973,14 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     ));
     g.appendChild(sd);
   }
-  g.appendChild(paperShape(RR(doorX, 40, 19, 50, 1.5), P.woodWarm, { shadow: 2 }));
+  g.appendChild(paperShape(RR(doorX, 40, 19, 50, 1.5), P.woodWarm, { shadow: 2, rim: true, rimColor: P.woodLight, rimOpacity: 0.55 }));
   g.appendChild(el('rect', { x: doorX + 3, y: 44, width: 13, height: 18, rx: 1, fill: P.woodDark, opacity: 0.45 }));
+  g.appendChild(el('rect', { x: doorX + 4, y: 45, width: 11, height: 1.2, fill: P.woodLight, opacity: 0.38 }));
   g.appendChild(el('rect', { x: doorX + 3, y: 66, width: 13, height: 20, rx: 1, fill: P.woodDark, opacity: 0.45 }));
+  g.appendChild(el('rect', { x: doorX + 4, y: 67, width: 11, height: 1.2, fill: P.woodLight, opacity: 0.38 }));
+  // Miniature door tag + brass handle plate
+  g.appendChild(el('rect', { x: doorX + 6.5, y: 48, width: 6, height: 3.4, rx: 0.8, fill: P.creamCore, opacity: 0.85 }));
+  g.appendChild(el('rect', { x: doorX + 3.2, y: 62.5, width: 2.6, height: 5.5, rx: 1, fill: P.mustardDark }));
   g.appendChild(circle(doorX + 4.5, 65, 1.8, P.mustard));
 
   // 8. L3 Non-overlapping Back Furniture (all 8 items in lineless paperShape + Multi-Step Shadow)
@@ -1741,37 +2011,52 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
   // 8c. bed_basic / bed_bunk
   if (furn.bed === 'bed_basic') {
     const bed = el('g', { class: 'furn-item', 'data-furn': 'bed_basic' });
-    bed.appendChild(paperShape(R(8, 70, 5, 21), P.woodDark, { shadow: 2 }));
+    bed.appendChild(el('ellipse', { cx: 32, cy: 90.5, rx: 22, ry: 2.2, fill: P.shadowSoft, opacity: 0.16 }));
+    bed.appendChild(paperShape(R(8, 69, 5, 22), P.woodDark, { shadow: 2 }));
+    bed.appendChild(el('rect', { x: 9.2, y: 71, width: 1.6, height: 16, fill: P.woodWarm, opacity: 0.6 }));
     bed.appendChild(paperShape(R(51, 76, 5, 15), P.woodDark, { shadow: 2 }));
-    bed.appendChild(paperShape(RR(12, 76, 40, 12, 2), P.woodWarm, { shadow: 2 }));
-    bed.appendChild(paperShape(RR(13, 72, 13, 6, 2), P.paperWhite, { shadow: 1 }));
+    bed.appendChild(paperShape(RR(12, 76, 40, 12, 2), P.woodWarm, { shadow: 2, thickness: 1.2, thickColor: P.woodDark }));
+    bed.appendChild(paperShape(RR(13, 71.5, 13, 6.5, 2.2), P.paperWhite, { shadow: 1 }));
+    bed.appendChild(el('rect', { x: 14.5, y: 73, width: 9.5, height: 1.6, rx: 0.8, fill: '#E8DFCF' }));
     bed.appendChild(paperShape(RR(25, 76, 26, 9, 1.5), P.coral, { shadow: 1 }));
+    // Folded cream duvet cuff & pastel quilt highlight strips
+    bed.appendChild(el('rect', { x: 25, y: 76, width: 5, height: 9, rx: 1, fill: '#FCE4E6' }));
+    bed.appendChild(el('rect', { x: 32, y: 78, width: 17, height: 2, rx: 1, fill: '#F09098', opacity: 0.72 }));
+    bed.appendChild(el('rect', { x: 32, y: 81.8, width: 17, height: 1.4, rx: 0.7, fill: P.coralDark, opacity: 0.4 }));
     g.appendChild(bed);
   } else if (furn.bed === 'bed_bunk') {
     const bunk = el('g', { class: 'furn-item', 'data-furn': 'bed_bunk' });
+    bunk.appendChild(el('ellipse', { cx: 32, cy: 90.5, rx: 22, ry: 2.2, fill: P.shadowSoft, opacity: 0.16 }));
     bunk.appendChild(paperShape(R(8, 40, 4.5, 51), P.woodDark, { shadow: 2 }));
     bunk.appendChild(paperShape(R(51.5, 40, 4.5, 51), P.woodDark, { shadow: 2 }));
-    bunk.appendChild(paperShape(RR(12, 47, 40, 9, 2), P.woodWarm, { shadow: 2 }));
+    // Guardrail on upper bunk
+    bunk.appendChild(el('rect', { x: 12.5, y: 42.5, width: 31, height: 2, rx: 0.8, fill: P.woodLight }));
+    bunk.appendChild(paperShape(RR(12, 47, 40, 9, 2), P.woodWarm, { shadow: 2, thickness: 1, thickColor: P.woodDark }));
     bunk.appendChild(paperShape(RR(13, 43, 12, 5.5, 2), P.paperWhite, { shadow: 1 }));
     bunk.appendChild(paperShape(RR(24, 47, 27, 6.5, 1.5), P.tealMid, { shadow: 1 }));
-    bunk.appendChild(paperShape(RR(12, 75, 40, 11, 2), P.woodWarm, { shadow: 2 }));
+    bunk.appendChild(el('rect', { x: 24, y: 47, width: 4.5, height: 6.5, rx: 1, fill: '#BEE3E8' }));
+    bunk.appendChild(paperShape(RR(12, 75, 40, 11, 2), P.woodWarm, { shadow: 2, thickness: 1.2, thickColor: P.woodDark }));
     bunk.appendChild(paperShape(RR(13, 71, 12, 5.5, 2), P.paperWhite, { shadow: 1 }));
     bunk.appendChild(paperShape(RR(24, 75, 27, 8.5, 1.5), P.coral, { shadow: 1 }));
+    bunk.appendChild(el('rect', { x: 24, y: 75, width: 4.5, height: 8.5, rx: 1, fill: '#FCE4E6' }));
     bunk.appendChild(l('M44 46v44M50 46v44M44 54h6M44 63h6M44 72h6M44 81h6', P.woodLight, 1.5));
     g.appendChild(bunk);
   }
 
-  // 8d. decor_plant: Monstera plant under window (x: 62..82, y: 64..91)
+  // 8d. decor_plant: Monstera plant under window with leaf veins (x: 62..82, y: 64..91)
   if (furn.decor === 'decor_plant') {
     const pl = el('g', { class: 'furn-item', 'data-furn': 'decor_plant' });
     const px = 70;
     const py = 91;
+    pl.appendChild(el('ellipse', { cx: px + 1, cy: py, rx: 8.5, ry: 2, fill: P.shadowSoft, opacity: 0.16 }));
     pl.appendChild(paperShape(`M${px - 7} ${py - 11}h14l-2 11h-10z`, P.coral, { shadow: 2 }));
     pl.appendChild(paperShape(`M${px - 8} ${py - 13}h16v3h-16z`, P.coralDark, { shadow: 1 }));
+    pl.appendChild(el('rect', { x: px - 6, y: py - 12.2, width: 12, height: 1, fill: '#F3A1A8', opacity: 0.6 }));
     pl.appendChild(paperShape(`M${px} ${py - 12}c-10-4-13-14-5-18 5 4 7 10 5 18z`, P.leafDark, { shadow: 1 }));
     pl.appendChild(paperShape(`M${px} ${py - 12}c10-4 13-14 5-18-5 4-7 10-5 18z`, P.leafDark, { shadow: 1 }));
     pl.appendChild(paperShape(`M${px - 1} ${py - 13}c-6-9-4-19 2-21 5 5 5 13-2 21z`, P.leafLight, { shadow: 1 }));
     pl.appendChild(paperShape(`M${px + 2} ${py - 13}c7-7 12-13 9-19-6 2-10 10-9 19z`, P.leafLight, { shadow: 1 }));
+    pl.appendChild(l(`M${px - 1} ${py - 14}q-1-10 1-17M${px + 2} ${py - 14}q5-8 8-14`, '#AEE0C9', 0.9, { opacity: 0.65 }));
     g.appendChild(pl);
   }
 
@@ -1843,17 +2128,31 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     const dk = el('g', { class: 'furn-item', 'data-furn': 'work_desk' });
     const dx = roomObj.width >= 2 ? 92 : rw - 76;
     dk.appendChild(paperShape(R(dx + 2, 74, 3.5, 17), P.woodDark, { shadow: 1 }));
-    dk.appendChild(paperShape(R(dx + 28, 74, 3.5, 17), P.woodDark, { shadow: 1 }));
-    dk.appendChild(paperShape(RR(dx, 71, 34, 4.5, 1.2), P.woodWarm, { shadow: 2 }));
-    // Flat papercut laptop & mug
-    dk.appendChild(paperShape(RR(dx + 6, 63, 13, 8, 1.2), P.navyDeep, { shadow: 1 }));
-    dk.appendChild(el('rect', { x: dx + 7.5, y: 64.5, width: 10, height: 5, fill: '#BCE6F2' }));
+    // Side drawer pedestal with twin brass pulls
+    dk.appendChild(paperShape(RR(dx + 22, 75, 10, 16, 1), P.woodDark, { shadow: 1 }));
+    dk.appendChild(el('rect', { x: dx + 23.2, y: 76.5, width: 7.6, height: 5.5, rx: 0.6, fill: P.woodWarm }));
+    dk.appendChild(el('rect', { x: dx + 23.2, y: 83.2, width: 7.6, height: 6, rx: 0.6, fill: P.woodWarm }));
+    dk.appendChild(el('rect', { x: dx + 25.8, y: 78.8, width: 2.5, height: 1, rx: 0.4, fill: P.mustard }));
+    dk.appendChild(el('rect', { x: dx + 25.8, y: 85.8, width: 2.5, height: 1, rx: 0.4, fill: P.mustard }));
+    dk.appendChild(paperShape(RR(dx, 71, 34, 4.5, 1.2), P.woodWarm, { shadow: 2, thickness: 1.2, thickColor: P.woodDark }));
+    dk.appendChild(el('rect', { x: dx + 1.5, y: 71.5, width: 31, height: 1.2, rx: 0.6, fill: P.woodLight, opacity: 0.75 }));
+    // Flat papercut laptop with screen glint & keyboard base + ceramic mug with handle
+    dk.appendChild(paperShape(RR(dx + 5, 62.5, 14, 8.5, 1.2), P.navyDeep, { shadow: 1 }));
+    dk.appendChild(el('rect', { x: dx + 6.5, y: 64, width: 11, height: 5.2, fill: '#BCE6F2' }));
+    dk.appendChild(el('path', { d: `M${dx + 7} 64h4l-3 5.2h-1z`, fill: '#FFFDF7', opacity: 0.68 }));
+    dk.appendChild(el('rect', { x: dx + 4, y: 70.2, width: 16, height: 1.3, rx: 0.5, fill: '#4E677A' }));
     dk.appendChild(paperShape(RR(dx + 22, 66, 5, 5, 1), P.coral, { shadow: 1 }));
+    dk.appendChild(el('path', { d: `M${dx + 27} 67.2q2.2 0 2.2 1.4t-2.2 1.4`, fill: 'none', stroke: P.coralDark, 'stroke-width': 1.1 }));
     g.appendChild(dk);
   } else if (furn.work === 'work_bookshelf') {
     const bs = el('g', { class: 'furn-item', 'data-furn': 'work_bookshelf' });
     const bx = roomObj.width >= 2 ? 96 : rw - 66;
     bs.appendChild(paperShape(RR(bx, 50, 22, 41, 1.8), P.woodDark, { shadow: 2 }));
+    bs.appendChild(paperShape(RR(bx - 1.5, 48.5, 25, 3, 1.2), P.woodWarm, { shadow: 1 }));
+    // Tiny potted plant perched on top of bookshelf
+    bs.appendChild(paperShape(`M${bx + 12} 44h6l-1 4.5h-4z`, P.coral, { shadow: 1, rim: false }));
+    bs.appendChild(circle(bx + 15, 42.5, 2.8, P.leafDark));
+    bs.appendChild(circle(bx + 13.5, 43.2, 1.9, P.leafLight));
     bs.appendChild(el('rect', { x: bx + 2.5, y: 53, width: 17, height: 10, fill: '#5B3E2A' }));
     bs.appendChild(el('rect', { x: bx + 2.5, y: 66, width: 17, height: 10, fill: '#5B3E2A' }));
     bs.appendChild(el('rect', { x: bx + 2.5, y: 79, width: 17, height: 9, fill: '#5B3E2A' }));
@@ -1863,6 +2162,8 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     bs.appendChild(el('rect', { x: bx + 4, y: 68, width: 4, height: 8, fill: P.tealMid }));
     bs.appendChild(el('rect', { x: bx + 9, y: 69, width: 3.5, height: 7, fill: P.creamCore }));
     bs.appendChild(el('rect', { x: bx + 13.5, y: 67.5, width: 4, height: 8.5, fill: P.coral }));
+    bs.appendChild(el('rect', { x: bx + 4.5, y: 82, width: 8, height: 5.5, rx: 0.8, fill: P.mustard }));
+    bs.appendChild(el('rect', { x: bx + 13.5, y: 80.5, width: 4, height: 7, fill: P.leafLight }));
     g.appendChild(bs);
   } else if (furn.work === 'work_minifridge') {
     const fr = el('g', { class: 'furn-item', 'data-furn': 'work_minifridge' });
@@ -1871,6 +2172,10 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     fr.appendChild(el('rect', { x: fx + 2, y: 72, width: 16, height: 1.5, fill: '#B6CFC5' }));
     fr.appendChild(el('rect', { x: fx + 15, y: 66.5, width: 2.2, height: 4, rx: 1, fill: P.tealDark }));
     fr.appendChild(el('rect', { x: fx + 15, y: 76, width: 2.2, height: 6, rx: 1, fill: P.tealDark }));
+    // Tiny cute fridge magnets & note
+    fr.appendChild(el('rect', { x: fx + 4.5, y: 75.5, width: 5.5, height: 4.5, rx: 0.6, fill: P.creamCore }));
+    fr.appendChild(circle(fx + 7.2, 75.5, 1.1, P.coral));
+    fr.appendChild(circle(fx + 5.5, 67.5, 1.3, P.mustard));
     g.appendChild(fr);
   }
 
@@ -1892,11 +2197,19 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     const sf = el('g', { class: 'furn-item', 'data-furn': 'comf_sofa' });
     const sx = roomObj.width >= 2 ? Math.round(rw / 2 - 26) : 56;
     const sw = roomObj.width >= 2 ? 52 : 42;
-    sf.appendChild(paperShape(RR(sx, 71, sw, 15, 3), P.tealMid, { shadow: 2 }));
-    sf.appendChild(paperShape(RR(sx + 3, 76, sw - 6, 11, 2), P.tealSoft, { shadow: 1 }));
+    // Wooden tapered legs
+    sf.appendChild(paperShape(R(sx + 2, 86, 3, 5), P.woodDark, { shadow: 0, rim: false }));
+    sf.appendChild(paperShape(R(sx + sw - 5, 86, 3, 5), P.woodDark, { shadow: 0, rim: false }));
+    sf.appendChild(paperShape(RR(sx, 71, sw, 15, 3), P.tealMid, { shadow: 2, rim: true, rimColor: '#9CD1D6', rimOpacity: 0.45 }));
+    sf.appendChild(paperShape(RR(sx + 3, 76, sw - 6, 11, 2), P.tealSoft, { shadow: 1, thickness: 1.2, thickColor: P.tealDark }));
+    // Cushion divider line
+    sf.appendChild(l(`M${sx + sw / 2} 77v9`, P.tealDark, 1, { opacity: 0.45 }));
     sf.appendChild(paperShape(RR(sx - 2, 75, 6, 13, 2), P.tealDark, { shadow: 1 }));
     sf.appendChild(paperShape(RR(sx + sw - 4, 75, 6, 13, 2), P.tealDark, { shadow: 1 }));
     sf.appendChild(paperShape(RR(sx + 6, 73, 10, 7, 2), P.mustard, { shadow: 1 }));
+    sf.appendChild(paperShape(RR(sx + sw - 16, 73.5, 9, 6.5, 2), P.coral, { shadow: 1 }));
+    // Folded cream throw blanket draped on right armrest
+    sf.appendChild(paperShape(RR(sx + sw - 4.5, 74.5, 5.5, 8.5, 1.5), P.creamCore, { shadow: 1 }));
     g.appendChild(sf);
   } else if (furn.comfort === 'comf_tv_soundbar') {
     const tv = el('g', { class: 'furn-item', 'data-furn': 'comf_tv_soundbar' });
@@ -1904,6 +2217,7 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     tv.appendChild(paperShape(RR(tx, 27, 36, 20, 2), P.navyDeep, { shadow: 2, rim: true, rimColor: '#3B5478' }));
     tv.appendChild(el('rect', { x: tx + 2.5, y: 29.5, width: 31, height: 15, rx: 1, fill: '#2D6073' }));
     tv.appendChild(el('path', { d: `M${tx + 5} 42l8-6 6 4 7-7 5 9z`, fill: P.mustard, opacity: 0.65 }));
+    tv.appendChild(el('path', { d: `M${tx + 3} 29.5h8l-5 15h-3z`, fill: '#FFFDF7', opacity: 0.22 }));
     tv.appendChild(paperShape(RR(tx + 4, 49, 28, 3.8, 1.5), '#25354C', { shadow: 1 }));
     tv.appendChild(circle(tx + 28, 50.9, 1, '#4BE08B'));
     g.appendChild(tv);
@@ -1915,7 +2229,11 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     const px = roomObj.width >= 2 ? rw - 54 : rw - 46;
     pc.appendChild(paperShape(RR(px, 84, 20, 7, 2), P.woodWarm, { shadow: 1 }));
     pc.appendChild(paperShape(R(px + 8, 66, 4, 19), '#D8B788', { shadow: 1 }));
+    pc.appendChild(l(`M${px + 8} 69h4M${px + 8} 72h4M${px + 8} 75h4M${px + 8} 78h4`, '#B6915E', 0.9));
     pc.appendChild(paperShape(RR(px + 2, 62, 16, 5, 1.5), P.creamCore, { shadow: 1 }));
+    // Dangling toy ball under perch
+    pc.appendChild(l(`M${px + 15.5} 67v5.5`, P.creamCore, 0.9));
+    pc.appendChild(circle(px + 15.5, 73.5, 1.8, P.coral));
     pc.appendChild(paperShape(RR(px + 1, 75, 11, 9, 2), P.coral, { shadow: 1 }));
     pc.appendChild(circle(px + 6.5, 80, 2.8, P.navyDeep));
     // Cozy cushion beside condo
@@ -1923,14 +2241,20 @@ export function drawOccupiedRoomScene(parent, roomObj, rx, ry, rw, rh) {
     g.appendChild(pc);
   }
 
-  // Low Japanese table (placed in L2L3 so #room-privacy-layer cleanly covers it at night / behind curtains)
+  // Low Japanese table with miniature teapot & teacup (placed in L2L3 so #room-privacy-layer cleanly covers it)
   const tableW = roomObj.width >= 2 ? 68 : 46;
   const tx = roomObj.width >= 2 ? Math.round(rw / 2 - tableW / 2) : 70;
   const ty = rh - 12;
   const tblG = el('g', { class: 'l5-room-table' });
+  tblG.appendChild(el('ellipse', { cx: tx + tableW / 2, cy: ty + 10.5, rx: tableW * 0.44, ry: 2, fill: P.shadowSoft, opacity: 0.16 }));
   tblG.appendChild(paperShape(R(tx + 4, ty + 4, 3.8, 7), P.woodDark, { shadow: 1, rim: false }));
   tblG.appendChild(paperShape(R(tx + tableW - 7.8, ty + 4, 3.8, 7), P.woodDark, { shadow: 1, rim: false }));
   tblG.appendChild(paperShape(RR(tx, ty, tableW, 5, 1.5), P.woodWarm, { shadow: 2, thickness: 1.2 }));
+  tblG.appendChild(el('rect', { x: tx + 2, y: ty + 0.8, width: tableW - 4, height: 1.2, rx: 0.6, fill: P.woodLight, opacity: 0.7 }));
+  // Mini ceramic teapot & teacup perched on the low table
+  tblG.appendChild(paperShape(RR(tx + 9, ty - 4.8, 6.5, 4.8, 2), P.tealMid, { shadow: 1, rim: false }));
+  tblG.appendChild(circle(tx + 12.2, ty - 5.2, 1.2, P.mustard));
+  tblG.appendChild(paperShape(RR(tx + 18, ty - 3.2, 3.8, 3.2, 0.8), P.creamCore, { shadow: 0, rim: false }));
   g.appendChild(tblG);
 
   appendCavityShading(g, 0, 0, rw, rh);
@@ -1962,6 +2286,12 @@ export function drawOccupiedRoomOverlayL5(parent, roomObj, rx, ry, rw, rh, membe
  * L2-L3: F1 Social Hub Back Scenes (148x96) for all 3 amenities (and empty F1 slot).
  * Front counters & signboards live in drawF1AmenityOverlayL5() so actors stand BEHIND counters!
  */
+function appendShadowBoxRecess(parent, w, h, rimColor = '#FFFDF8', rimOpacity = 0.32) {
+  parent.appendChild(el('rect', { x: 0, y: 0, width: w, height: 5.5, fill: '#14233C', opacity: 0.16 }));
+  parent.appendChild(el('rect', { x: 0, y: 5.5, width: 4.5, height: Math.max(0, h - 5.5), fill: '#14233C', opacity: 0.12 }));
+  parent.appendChild(el('rect', { x: 0, y: h - 2, width: w, height: 2, fill: rimColor, opacity: rimOpacity }));
+}
+
 export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, level = 1) {
   const lv = Math.max(1, Math.min(3, Number(level) || 1));
   const w = slotW;
@@ -1970,6 +2300,9 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
 
   if (amenityId === 'coin_laundry') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-teal-day)', 'data-sb-tod': 'cavity-teal' }));
+    // Subtle layered tile dado & cardstock floor step
+    g.appendChild(el('rect', { x: 0, y: 60, width: w, height: 20, fill: '#CFE4E2', opacity: 0.45 }));
+    g.appendChild(el('rect', { x: 0, y: 78, width: w, height: 2, fill: '#B0A085', opacity: 0.55 }));
     g.appendChild(el('rect', { x: 0, y: 80, width: w, height: 16, fill: '#D5C7AE' }));
 
     // Detergent shelf above washers (Lv.1) or stacked dryers (Lv.2+)
@@ -2008,6 +2341,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
       g.appendChild(paperShape(bezelD, lv >= 3 ? P.mustard : '#527885', { shadow: 1, fillRule: 'evenodd', rim: true, rimOpacity: 0.6 }));
     });
 
+    appendShadowBoxRecess(g, w, h);
     appendCavityShading(g, 0, 0, w, h);
   } else if (amenityId === 'vending_noodle') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-glow-day)', 'data-sb-tod': 'cavity-warm' }));
@@ -2056,6 +2390,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
     }));
     g.appendChild(paperShape(`M${lx - 8} 33q8-9 16 0z`, lv >= 3 ? P.mustard : P.coral, { shadow: 1 }));
 
+    appendShadowBoxRecess(g, w, h);
     appendCavityShading(g, 0, 0, w, h);
   } else if (amenityId === 'parcel_desk') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-glow-day)', 'data-sb-tod': 'cavity-warm' }));
@@ -2101,6 +2436,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
     g.appendChild(paperShape(RR(110, 59, 18, 13, 1.5), '#E6C590', { shadow: 1 }));
     g.appendChild(l('M119 59v13', '#B57B3B', 1.4));
 
+    appendShadowBoxRecess(g, w, h);
     appendCavityShading(g, 0, 0, w, h);
   } else if (amenityId === 'parcel_locker') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-teal-day)', 'data-sb-tod': 'cavity-teal' }));
@@ -2119,6 +2455,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
         }
       }
     }
+    appendShadowBoxRecess(g, w, h);
     appendCavityShading(g, 0, 0, w, h);
   } else if (amenityId === 'water_dispenser') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-mint-day)', 'data-sb-tod': 'cavity-mint' }));
@@ -2128,6 +2465,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
     g.appendChild(paperShape(RR(52, 54, 44, 24, 2), '#D7F1F5', { shadow: 1 }));
     g.appendChild(paperShape(RR(68, 60, 12, 16, 2), '#6FD3E6', { shadow: 1 }));
     g.appendChild(circle(98, 42, 3.2, P.mustard));
+    appendShadowBoxRecess(g, w, h);
     appendCavityShading(g, 0, 0, w, h);
   } else if (amenityId === 'cafe') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-peach-day)', 'data-sb-tod': 'cavity-peach' }));
@@ -2138,6 +2476,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
     g.appendChild(paperShape(RR(78, 34, 48, 28, 3), P.coralDark, { shadow: 2, thickness: 1.8 }));
     g.appendChild(paperShape(RR(84, 40, 24, 14, 2), P.paperWhite, { shadow: 1 }));
     g.appendChild(circle(116, 46, 3.2, P.mustard));
+    appendShadowBoxRecess(g, w, h);
     appendCavityShading(g, 0, 0, w, h);
   } else if (amenityId === 'study_lounge') {
     g.appendChild(el('rect', { x: 0, y: 0, width: w, height: h, fill: 'url(#grad-cavity-glow-day)', 'data-sb-tod': 'cavity-warm' }));
@@ -2153,6 +2492,7 @@ export function drawF1AmenityScene(parent, amenityId, ax, fy, slotW, floorH, lev
     g.appendChild(paperShape(RR(74, 62, 6, 22, 1), P.woodDark, { shadow: 1 }));
     g.appendChild(paperShape(RR(122, 62, 6, 22, 1), P.woodDark, { shadow: 1 }));
     g.appendChild(paperShape(RR(88, 46, 22, 10, 1.5), P.navyDeep, { shadow: 1 }));
+    appendShadowBoxRecess(g, w, h);
     appendCavityShading(g, 0, 0, w, h);
   }
 
@@ -2257,6 +2597,10 @@ export function drawEmptyF1Slot(parent, ax, fy, slotW, floorH, slotIdx) {
     fill: '#EFE7D6',
     'data-sb-tod': 'cavity-unbuilt',
   }));
+  // Subtle recessed shadowbox bay + masking tape corners
+  parent.appendChild(el('rect', { x: ax, y: fy, width: slotW, height: 5, fill: P.navyDeep, opacity: 0.12 }));
+  parent.appendChild(el('rect', { x: ax, y: fy + 5, width: 4, height: h - 5, fill: P.navyDeep, opacity: 0.09 }));
+  parent.appendChild(el('rect', { x: ax + 6, y: fy + 6, width: slotW - 12, height: h - 12, rx: 6, fill: P.paperWhite, opacity: 0.28 }));
   parent.appendChild(el('rect', {
     x: ax + 10,
     y: fy + 10,
@@ -2270,6 +2614,8 @@ export function drawEmptyF1Slot(parent, ax, fy, slotW, floorH, slotIdx) {
     'data-sb-tod': 'unbuilt-stroke',
     'data-day-stroke': P.tealMid,
   }));
+  parent.appendChild(el('path', { d: `M${ax + 7} ${fy + 15}L${ax + 17} ${fy + 7}L${ax + 21} ${fy + 11}L${ax + 11} ${fy + 19}Z`, fill: '#DFCFAF', opacity: 0.65 }));
+  parent.appendChild(el('path', { d: `M${ax + slotW - 21} ${fy + h - 11}L${ax + slotW - 11} ${fy + h - 19}L${ax + slotW - 7} ${fy + h - 15}L${ax + slotW - 17} ${fy + h - 7}Z`, fill: '#DFCFAF', opacity: 0.65 }));
   const lbl1 = thaiLabel(ax + slotW / 2, fy + 48, '+ ส่วนกลาง', { size: 13, fill: P.tealDark, weight: 800 });
   lbl1.setAttribute('data-sb-tod', 'unbuilt-text');
   lbl1.setAttribute('data-day-fill', P.tealDark);
@@ -2382,7 +2728,17 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       itemG.appendChild(el('rect', { x: 0, y: 0, width: iw, height: ih, rx: 3, fill: wallCol }));
       itemG.appendChild(el('rect', { x: 0, y: ih - 16, width: iw, height: 16, fill: floorCol }));
 
-      // Overhead light bars (positioned left & right, leaving center clear for live .b1-garage-counter)
+      // Overhead light bars + subtle cardstock light cones (zero blur/filter)
+      itemG.appendChild(el('path', {
+        d: `M20 25.5h80l14 ${ih - 40}h-108z`,
+        fill: lv >= 3 ? '#FFF2B8' : '#CFE8F5',
+        opacity: 0.06,
+      }));
+      itemG.appendChild(el('path', {
+        d: `M${iw - 112} 25.5h88l14 ${ih - 40}h-116z`,
+        fill: lv >= 3 ? '#FFF2B8' : '#CFE8F5',
+        opacity: 0.06,
+      }));
       itemG.appendChild(el('rect', {
         x: 16,
         y: 22,
@@ -2644,6 +3000,9 @@ export function drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, street
       }));
     }
 
+      // Crisp Shadow Box recessed cavity depth inside every B1-B3 room
+      appendShadowBoxRecess(itemG, iw, ih, '#7FA4C4', 0.22);
+
     // Crisp Lv.x badge at top-right of every B1 item (skip parking — already shown on top-right capacity sign)
     if (item.id !== 'parking') {
       itemG.appendChild(paperShape(RR(iw - 40, 3, 36, 16, 4), lv >= 3 ? P.mustard : P.navyDeep, {
@@ -2780,16 +3139,16 @@ export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotL
         textFill: P.tealDark,
       }));
     } else if (item.id === 'rooftop_garden') {
-      // 2-slot lush rooftop garden with pergola, planters & wooden bench
-      itemG.appendChild(paperShape(RR(0, 44, iw, 12, 2), P.leafDark, { shadow: 2 }));
-      itemG.appendChild(paperShape(RR(16, 10, iw - 32, 6, 2), P.woodWarm, { shadow: 1 }));
+      // 2-slot lush rooftop garden with pergola, layered cardstock foliage & wooden bench
+      itemG.appendChild(paperShape(RR(0, 44, iw, 12, 2), P.leafDark, { shadow: 2, rim: true, rimColor: P.leafLight, rimOpacity: 0.45 }));
+      itemG.appendChild(paperShape(RR(16, 10, iw - 32, 6, 2), P.woodWarm, { shadow: 1, thickness: 1.2, thickColor: P.woodDark }));
       itemG.appendChild(l(`M24 16v30M${iw - 24} 16v30`, P.woodDark, 3));
       for (let gx = 20; gx < iw - 24; gx += 36) {
-        itemG.appendChild(circle(gx + 10, 40, 12, P.leafLight));
-        itemG.appendChild(circle(gx + 22, 42, 9, P.leafDark));
+        itemG.appendChild(paperShape(C(gx + 10, 40, 12), P.leafLight, { shadow: 2, rim: true, rimColor: '#BEE3CE', rimOpacity: 0.5 }));
+        itemG.appendChild(paperShape(C(gx + 22, 42, 9), P.leafDark, { shadow: 1, rim: true, rimColor: P.leafLight, rimOpacity: 0.4 }));
       }
-      // Wooden bench in center
-      itemG.appendChild(paperShape(RR(iw / 2 - 28, 34, 56, 12, 2), P.woodLight, { shadow: 1 }));
+      // Wooden bench in center with warm cardstock seat lip
+      itemG.appendChild(paperShape(RR(iw / 2 - 28, 34, 56, 12, 2), P.woodLight, { shadow: 2, thickness: 1.5, thickColor: P.woodDark }));
       itemG.appendChild(paperSign(iw / 2 - 68, -6, 136, 18, `สวนลอยฟ้า (${slots} ช่อง)`, {
         frameFill: P.leafDark,
         innerFill: P.creamCore,
@@ -2844,10 +3203,13 @@ export function drawCommunalRooftopR(layerL5, layerHits, bX, bTop, rItems, slotL
         textFill: P.coralDark,
       }));
     } else if (item.id === 'koi_stargaze') {
-      // 2-slot rooftop koi pond & stargazing lounge
-      itemG.appendChild(paperShape(RR(4, 42, iw - 8, 14, 4), '#6E7F8D', { shadow: 2 }));
-      itemG.appendChild(el('rect', { x: 10, y: 45, width: iw - 20, height: 8, rx: 3, fill: '#3B9BB0' }));
-      itemG.appendChild(el('ellipse', { cx: 48, cy: 49, rx: 6, ry: 2.2, fill: P.coral }));
+      // 2-slot rooftop koi pond & stargazing lounge (layered lotus-pond cardstock water ripples)
+      itemG.appendChild(paperShape(RR(4, 42, iw - 8, 14, 4), '#6E7F8D', { shadow: 2, rim: true, rimColor: '#B5C5D1', rimOpacity: 0.45 }));
+      itemG.appendChild(el('rect', { x: 10, y: 45, width: iw - 20, height: 8, rx: 3, fill: '#2B7D92' }));
+      itemG.appendChild(el('rect', { x: 14, y: 46, width: iw - 28, height: 5.5, rx: 2.5, fill: '#3E9EB3' }));
+      itemG.appendChild(el('ellipse', { cx: 34, cy: 48.5, rx: 7, ry: 2.4, fill: P.leafDark }));
+      itemG.appendChild(el('ellipse', { cx: 33.5, cy: 48, rx: 4.5, ry: 1.5, fill: P.leafLight }));
+      itemG.appendChild(el('ellipse', { cx: 52, cy: 49, rx: 6, ry: 2.2, fill: P.coral }));
       itemG.appendChild(el('ellipse', { cx: iw - 66, cy: 48.5, rx: 5.5, ry: 2, fill: P.mustard }));
       // Wooden stargazing telescope on right deck
       const tx = iw - 34;

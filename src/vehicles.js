@@ -730,6 +730,12 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
   let lastTimeOfDay = 'morning';
   let lastRoadY = null;
   let lastRightX = null;
+  let viewportRect = null;
+
+  function isOutOfViewport(x, y) {
+    if (!viewportRect) return false;
+    return x < viewportRect.minX || x > viewportRect.maxX || y < viewportRect.minY || y > viewportRect.maxY;
+  }
 
   function getGeom(state) {
     return typeof geomProvider === 'function' ? geomProvider(state) : geomProvider;
@@ -840,14 +846,23 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
         rec = { trip, node, root, parent, clipped: trip.clipped, facing: trip.facing, transform: '' };
         tripNodes.set(trip.personId, rec);
       }
-      if (rec.facing !== trip.facing) {
-        rec.facing = trip.facing;
-        rec.node.firstChild.setAttribute('transform', trip.facing < 0 ? 'scale(-1 1)' : 'scale(1 1)');
+      const culled = isOutOfViewport(trip.x, trip.y);
+      if (rec.root.style) {
+        const targetDisplay = culled ? 'none' : '';
+        if (rec.root.style.display !== targetDisplay) {
+          rec.root.style.display = targetDisplay;
+        }
       }
-      const transform = `translate(${trip.x.toFixed(1)} ${trip.y.toFixed(1)})`;
-      if (rec.transform !== transform) {
-        rec.transform = transform;
-        rec.node.setAttribute('transform', transform);
+      if (!culled) {
+        if (rec.facing !== trip.facing) {
+          rec.facing = trip.facing;
+          rec.node.firstChild.setAttribute('transform', trip.facing < 0 ? 'scale(-1 1)' : 'scale(1 1)');
+        }
+        const transform = `translate(${trip.x.toFixed(1)} ${trip.y.toFixed(1)})`;
+        if (rec.transform !== transform) {
+          rec.transform = transform;
+          rec.node.setAttribute('transform', transform);
+        }
       }
     }
   }
@@ -1071,6 +1086,16 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
     worldEl = nextWorldEl;
   }
 
+  function setViewport(rect) {
+    if (!rect || !Number.isFinite(rect.minX) || !Number.isFinite(rect.maxX)
+        || !Number.isFinite(rect.minY) || !Number.isFinite(rect.maxY)) {
+      viewportRect = null;
+    } else {
+      viewportRect = { minX: rect.minX, maxX: rect.maxX, minY: rect.minY, maxY: rect.maxY };
+    }
+    renderActiveTrips();
+  }
+
   function reset() {
     activeTrips.clear();
     prevWorkingMap.clear();
@@ -1098,6 +1123,7 @@ export function createVehicleController(initialWorldEl, geomProvider, opts = {})
 
   return {
     bindWorld,
+    setViewport,
     syncVehicles,
     step,
     triggerCommuteTrip,

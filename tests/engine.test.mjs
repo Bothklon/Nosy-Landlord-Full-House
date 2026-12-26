@@ -337,7 +337,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.31');
+  assert.equal(GAME_VERSION, '0.3.32');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4667,7 +4667,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.31');
+  assert.equal(GAME_VERSION, '0.3.32');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5242,7 +5242,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.31';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.32';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5905,7 +5905,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.31'"), 'sw.js must use nlfh-v0.3.31');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.32'"), 'sw.js must use nlfh-v0.3.32');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6517,7 +6517,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.31';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.32';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -8965,4 +8965,112 @@ test('Year-70 save compaction: prunes isolated alumni/passed & orphan households
   assert.equal(legacyImp.state.cash, 1250000);
   const reExported = exportSaveCode(legacyImp.state);
   assert.ok(reExported.length < 150000, `re-exported legacy Year-70 save (${reExported.length}) must shrink below 150K`);
+});
+
+test('Viewport Culling & CSS Containment: actor-motion & vehicles cull off-screen DOM while keeping motion intact, and paper.css isolates stage/hud/dock safely', () => {
+  let s = createInitialState(33201);
+  s = buildStairs(s, 2).state;
+  const r1 = buildRoom(s, 2, 0, 1); s = r1.state;
+  s = acceptApplicant(s, s.applicants[0].id, r1.roomId).state;
+  const pid = Object.keys(s.persons)[0];
+  s.persons[pid].vehicleType = 'sedan';
+
+  const makeNode = (tag) => {
+    const node = {
+      tagName: tag,
+      attrs: {},
+      style: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      removeAttribute(k) { delete this.attrs[k]; },
+      appendChild(c) {
+        if (c.parentNode && c.parentNode.children) {
+          const idx = c.parentNode.children.indexOf(c);
+          if (idx >= 0) c.parentNode.children.splice(idx, 1);
+        }
+        c.parentNode = this;
+        this.children.push(c);
+        return c;
+      },
+      removeChild(c) {
+        const idx = this.children.indexOf(c);
+        if (idx >= 0) this.children.splice(idx, 1);
+        c.parentNode = null;
+        return c;
+      },
+      insertBefore(c, ref) {
+        if (c.parentNode && c.parentNode.children) {
+          const i = c.parentNode.children.indexOf(c);
+          if (i >= 0) c.parentNode.children.splice(i, 1);
+        }
+        c.parentNode = this;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, c);
+        else this.children.push(c);
+        return c;
+      },
+      get firstChild() { return this.children[0] || null; },
+      querySelector(sel) {
+        const stack = [...this.children];
+        const mPid = sel.match(/\[data-person-id="([^"]+)"\]/);
+        const mId = sel.match(/^#(.+)$/);
+        while (stack.length) {
+          const n = stack.shift();
+          if (mPid && n.attrs['data-person-id'] === mPid[1]) return n;
+          if (mId && n.attrs.id === mId[1]) return n;
+          if (sel === '.actor-flip' && (n.attrs.class || '').includes('actor-flip')) return n;
+          if (n.children) stack.push(...n.children);
+        }
+        return null;
+      },
+      querySelectorAll() { return []; },
+    };
+    return node;
+  };
+
+  const prevDoc = globalThis.document;
+  globalThis.document = { createElementNS(_ns, tag) { return makeNode(tag); } };
+  try {
+    const world = makeNode('g');
+    renderBuildingWorld(world, s, { timeOfDay: 'morning' });
+    const hr0 = s.hrRngState;
+    const rng0 = s.rngState;
+
+    const motion = createActorMotion(world, createDormMotionAdapter(), { maxDtMs: 250 });
+    motion.bindWorld(world);
+    motion.syncActors(s, 'morning');
+    const snap0 = motion.getActorSnapshot(pid);
+    assert.equal(snap0.culled, false, 'actor must not be culled when viewport is unset');
+
+    // Set viewport far away from actor -> actor DOM hidden via display:none, culled=true
+    motion.setViewport({ minX: -5000, maxX: -4000, minY: -5000, maxY: -4000 });
+    const snapCulled = motion.getActorSnapshot(pid);
+    assert.equal(snapCulled.culled, true, 'actor outside viewport must be marked culled');
+    const actorNode = world.querySelector(`[data-person-id="${pid}"]`);
+    assert.equal(actorNode.style.display, 'none', 'off-screen actor DOM must be hidden with display:none');
+
+    // Pan viewport back to include actor -> immediately visible again
+    motion.setViewport({ minX: snap0.x - 200, maxX: snap0.x + 200, minY: snap0.y - 200, maxY: snap0.y + 200 });
+    const snapVisible = motion.getActorSnapshot(pid);
+    assert.equal(snapVisible.culled, false, 'actor back in viewport must not be culled');
+    assert.equal(actorNode.style.display, '', 'in-viewport actor DOM must be visible');
+
+    // Vehicle controller accepts setViewport without error and leaves RNG untouched
+    const vCtrl = createVehicleController(world, () => ({ DIM: { padX: 28, core: 64, slot: 132, floorH: 96, streetH: 72 }, slotLeftX: (sl) => 28 + 64 + sl * 132, floorTopY: () => 200, bounds: { buildingW: 804, height: 500 } }));
+    vCtrl.setViewport({ minX: 0, maxX: 500, minY: 0, maxY: 500 });
+    vCtrl.setViewport(null);
+
+    assert.equal(s.hrRngState, hr0, 'Viewport Culling must have 0 hrRngState drift');
+    assert.equal(s.rngState, rng0, 'Viewport Culling must have 0 rngState drift');
+  } finally {
+    globalThis.document = prevDoc;
+  }
+
+  // CSS Containment check: #stage has layout paint style, #dock uses layout style (no paint clipping for unread badge)
+  const css = readFileSync(resolve(rootDir, 'src/paper.css'), 'utf8');
+  assert.ok(/#stage\s*\{[^}]*contain:\s*layout paint style;/s.test(css), '#stage must have contain: layout paint style');
+  assert.ok(/#dock\s*\{[^}]*contain:\s*layout style;/s.test(css), '#dock must have contain: layout style (no paint clip)');
+  assert.ok(/#hud\s*\{[^}]*contain:\s*layout style;/s.test(css), '#hud must have contain: layout style');
 });

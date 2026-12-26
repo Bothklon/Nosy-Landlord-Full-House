@@ -3858,6 +3858,7 @@ dialog#sheet.guide-sheet .sheet-body {
   inset: 0;
   width: 100%;
   height: 100%;
+  contain: layout paint style;
 }
 
 #hud {
@@ -3866,11 +3867,12 @@ dialog#sheet.guide-sheet .sheet-body {
   left: 0;
   right: 0;
   z-index: 6;
+  contain: layout style;
   background-color: transparent;
   border-bottom: 0;
   box-shadow: none;
-  padding: max(8px, env(safe-area-inset-top)) 10px 4px;
-  gap: 6px;
+  padding: max(4px, env(safe-area-inset-top)) 8px 2px;
+  gap: 3px;
   pointer-events: none;
 }
 
@@ -3989,7 +3991,7 @@ dialog#sheet.guide-sheet .sheet-body {
 
 .hud-float-top,
 .hud-float-sub {
-  gap: 6px;
+  gap: 5px;
 }
 
 .hud-center.hud-capsule {
@@ -4034,29 +4036,31 @@ dialog#sheet.guide-sheet .sheet-body {
 
 .time-bar-wrap {
   background: var(--navy);
-  border: 2px solid #FFFDF8;
-  border-radius: 11px;
-  padding: 2px 9px;
-  height: 24px;
-  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.34);
+  border: 1.5px solid #FFFDF8;
+  border-radius: 999px;
+  padding: 1px 9px;
+  height: 20px;
+  width: min(260px, 78%);
+  align-self: center;
+  box-shadow: 2px 2px 0 rgba(13, 25, 43, 0.34);
 }
 
 .time-track {
-  height: 7px;
+  height: 6px;
   background: #0D192B;
   border: 1px solid #355D7A;
   border-radius: 4px;
 }
 
 .time-tag {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
   color: #FFF5DC;
 }
 
 /* 2. Stage Zoom Buttons & Bubbles — Clear Below Floating HUD */
 #zoom {
-  top: calc(142px + env(safe-area-inset-top));
+  top: calc(124px + env(safe-area-inset-top));
   right: 10px;
   gap: 6px;
 }
@@ -4076,9 +4080,10 @@ dialog#sheet.guide-sheet .sheet-body {
 }
 
 #stage-bubbles {
-  top: calc(142px + env(safe-area-inset-top));
+  top: calc(124px + env(safe-area-inset-top));
   left: 10px;
   right: 160px;
+  contain: layout style;
 }
 
 .room-bubble-btn {
@@ -4112,6 +4117,7 @@ dialog#sheet.guide-sheet .sheet-body {
   right: 0;
   bottom: 0;
   z-index: 6;
+  contain: layout style;
   background-color: transparent;
   border-top: 0;
   box-shadow: none;
@@ -4976,10 +4982,10 @@ dialog#sheet.center {
   width: 72px;
   height: 100px;
   background-color: #FFFDF8;
-  border: 2.5px solid var(--navy);
+  border: 2px solid #D8CCB6;
   border-radius: 10px;
-  box-shadow: 3px 4px 0 rgba(10, 22, 36, 0.42);
-  padding: 5px 6px;
+  box-shadow: inset 0 0 0 3px #FFFDF8, inset 0 0 0 4px rgba(20, 35, 60, 0.14), 0 2px 0 #C7B89E, 3px 5px 0 rgba(10, 22, 36, 0.36);
+  padding: 6px 7px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
