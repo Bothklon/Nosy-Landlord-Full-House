@@ -143,6 +143,7 @@ export function normalizeState(raw) {
         sharePayout: Math.max(0, Math.round(safeNum(raw.majorEvent.sharePayout, 0))),
         shareForfeited: Boolean(raw.majorEvent.shareForfeited),
         sharePeekCaught: Boolean(raw.majorEvent.sharePeekCaught),
+        marketIncome: Math.max(0, Math.round(safeNum(raw.majorEvent.marketIncome, 0))),
         playerBet: raw.majorEvent.playerBet && typeof raw.majorEvent.playerBet === 'object' && typeof raw.majorEvent.playerBet.tierId === 'string'
           ? {
             tierId: String(raw.majorEvent.playerBet.tierId).slice(0, 24),
@@ -162,6 +163,9 @@ export function normalizeState(raw) {
     pokdengWeek: Math.max(0, Math.floor(safeNum(raw.pokdengWeek, 0))),
     pokdengHandsThisWeek: clamp(Math.floor(safeNum(raw.pokdengHandsThisWeek, 0)), 0, 3),
     pokdengSeq: Math.max(0, Math.floor(safeNum(raw.pokdengSeq, 0))),
+    mamaCupWeek: Math.max(0, Math.floor(safeNum(raw.mamaCupWeek, 0))),
+    mamaCupRoundsThisWeek: clamp(Math.floor(safeNum(raw.mamaCupRoundsThisWeek, 0)), 0, 2),
+    mamaCupSeq: Math.max(0, Math.floor(safeNum(raw.mamaCupSeq, 0))),
     viralWeeks: Math.max(0, Math.floor(safeNum(raw.viralWeeks, 0))),
     rentDiscountWeeks: Math.max(0, Math.floor(safeNum(raw.rentDiscountWeeks, 0))),
     staff: {
@@ -970,6 +974,7 @@ export function compactStateForSave(clean) {
     'bribePool', 'monthlyBribeIncome', 'monthlyF1Income', 'monthlyFineIncome',
     'heat', 'pageRisk', 'ratingPenaltyWeeks', 'zoneDramaCooldown', 'legacyEventCooldown',
     'majorEventCooldown', 'pokdengWeek', 'pokdengHandsThisWeek', 'pokdengSeq',
+    'mamaCupWeek', 'mamaCupRoundsThisWeek', 'mamaCupSeq',
     'viralWeeks', 'rentDiscountWeeks', 'eavesdropCount', 'lastEavesdropWeek',
     'eavesdropWeekCount', 'lastMoleEavesdropWeek', 'alleyPetWeek', 'alleyPetCount',
   ];

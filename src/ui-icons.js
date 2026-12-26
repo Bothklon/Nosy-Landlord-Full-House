@@ -390,6 +390,99 @@ const ICON_SHAPES = {
       sEl('circle', { cx: 12, cy: 12, r: 1.3, fill: '#F2C14E' })
     );
   },
+  // White Edition Trilogy (เซตขาวซอย 9) — 2-3 layer lineless paper-cut icons (zero blur/filter)
+  pha_pa: (g) => {
+    g.append(
+      sEl('ellipse', { cx: 12.6, cy: 20.8, rx: 6.2, ry: 1.8, fill: '#14233C', opacity: 0.18 }),
+      // Terracotta offering bowl/pot
+      sEl('polygon', { points: '8.2,14.5 15.8,14.5 14.4,20.5 9.6,20.5', fill: '#D95C66' }),
+      sEl('rect', { x: 7.4, y: 13.6, width: 9.2, height: 2.2, rx: 1, fill: '#F2C14E' }),
+      // Bamboo stem & branches
+      sEl('path', { d: 'M12 14 V4.5 M12 10.5 L7.5 7.5 M12 10.5 L16.5 7.5 M12 7.5 L8.8 5 M12 7.5 L15.2 5', fill: 'none', stroke: '#8B5A2B', 'stroke-width': 1.5, 'stroke-linecap': 'round' }),
+      // Banknote flags (mint 20B, coral 100B, cream gold top)
+      sEl('rect', { x: 4.4, y: 6.2, width: 4.2, height: 3.2, rx: 0.7, fill: '#4E9A7A', transform: 'rotate(-16 6.5 7.8)' }),
+      sEl('rect', { x: 15.4, y: 6.2, width: 4.2, height: 3.2, rx: 0.7, fill: '#D95C66', transform: 'rotate(16 17.5 7.8)' }),
+      sEl('rect', { x: 6.2, y: 3.4, width: 3.8, height: 2.8, rx: 0.6, fill: '#6DA8B0', transform: 'rotate(-10 8.1 4.8)' }),
+      sEl('rect', { x: 14, y: 3.4, width: 3.8, height: 2.8, rx: 0.6, fill: '#F2C14E', transform: 'rotate(10 15.9 4.8)' }),
+      // Golden Bodhi / marigold crown at top
+      sEl('polygon', { points: '12,1.8 14.2,4.4 12,6.6 9.8,4.4', fill: '#F2C14E' }),
+      sEl('circle', { cx: 12, cy: 4.3, r: 1, fill: '#FFFDF7' })
+    );
+  },
+  merit_envelope: (g) => {
+    g.append(
+      sEl('rect', { x: 4.2, y: 6.4, width: 17, height: 12.6, rx: 2.2, fill: '#14233C', opacity: 0.17 }),
+      sEl('rect', { x: 3.2, y: 5.4, width: 17, height: 12.6, rx: 2.2, fill: '#E8D8BA' }),
+      sEl('rect', { x: 3.2, y: 5.4, width: 17, height: 11.4, rx: 2, fill: '#FFFDF7' }),
+      sEl('polygon', { points: '3.6,6 11.7,12.4 19.8,6', fill: '#F6E6C2' }),
+      sEl('circle', { cx: 11.7, cy: 11.8, r: 2.8, fill: '#F2C14E' }),
+      sEl('circle', { cx: 11.7, cy: 11.8, r: 1.3, fill: '#FFFDF7' })
+    );
+  },
+  alley_market: (g) => {
+    g.append(
+      sEl('rect', { x: 4.2, y: 12.6, width: 17, height: 8.6, rx: 1.5, fill: '#14233C', opacity: 0.17 }),
+      // Market booth counter & wood posts
+      sEl('rect', { x: 4.8, y: 11, width: 1.8, height: 9.5, fill: '#8B5A2B' }),
+      sEl('rect', { x: 17.4, y: 11, width: 1.8, height: 9.5, fill: '#8B5A2B' }),
+      sEl('rect', { x: 3.6, y: 14.4, width: 16.8, height: 6.2, rx: 1.4, fill: '#B86E4B' }),
+      sEl('rect', { x: 3.6, y: 14.4, width: 16.8, height: 2.1, rx: 0.8, fill: '#FBF5E6' }),
+      // Striped mint & cream canopy awning
+      sEl('polygon', { points: '2.5,11.6 4.8,4.6 19.2,4.6 21.5,11.6', fill: '#2A727E' }),
+      sEl('polygon', { points: '6.8,11.6 8.2,4.6 11.2,4.6 10.6,11.6', fill: '#FFFDF7' }),
+      sEl('polygon', { points: '13.4,11.6 12.8,4.6 15.8,4.6 17.2,11.6', fill: '#FFFDF7' }),
+      // Warm marigold string lights under awning
+      sEl('circle', { cx: 7.4, cy: 12.5, r: 1.15, fill: '#F2C14E' }),
+      sEl('circle', { cx: 12, cy: 12.9, r: 1.15, fill: '#F2C14E' }),
+      sEl('circle', { cx: 16.6, cy: 12.5, r: 1.15, fill: '#F2C14E' })
+    );
+  },
+  mama_cup: (g) => {
+    g.append(
+      sEl('ellipse', { cx: 12.6, cy: 19.8, rx: 7.6, ry: 2, fill: '#14233C', opacity: 0.18 }),
+      // Paper-cut steam wisps
+      sEl('path', { d: 'M8.5 7.8 C7.6 6.2 9.4 5 8.5 3.4 M12 7.2 C11.1 5.6 12.9 4.4 12 2.8 M15.5 7.8 C14.6 6.2 16.4 5 15.5 3.4', fill: 'none', stroke: '#F2C14E', 'stroke-width': 1.5, 'stroke-linecap': 'round' }),
+      // Enamel noodle pot body & side handles
+      sEl('rect', { x: 2.4, y: 11.2, width: 3, height: 2.2, rx: 1, fill: '#8B5A2B' }),
+      sEl('rect', { x: 18.6, y: 11.2, width: 3, height: 2.2, rx: 1, fill: '#8B5A2B' }),
+      sEl('path', { d: 'M4.8 10.4 H19.2 V15.4 C19.2 18 16.8 19.8 12 19.8 C7.2 19.8 4.8 18 4.8 15.4 Z', fill: '#2A727E' }),
+      sEl('rect', { x: 4.2, y: 9.4, width: 15.6, height: 2.2, rx: 1.1, fill: '#FFFDF7' }),
+      // Wavy golden noodles peeking over rim
+      sEl('path', { d: 'M6.8 9.6 Q9 7.6 11.4 9.5 T16.8 9.5', fill: 'none', stroke: '#F2C14E', 'stroke-width': 2.1, 'stroke-linecap': 'round' }),
+      sEl('circle', { cx: 12, cy: 14.8, r: 2.2, fill: '#FBF5E6' }),
+      sEl('circle', { cx: 12, cy: 14.8, r: 1.1, fill: '#D95C66' })
+    );
+  },
+  recipe_egg: (g) => {
+    g.append(
+      sEl('path', { d: 'M12.6 5.2 C16.6 5.2 20 8.2 19.6 12.4 C19.2 16.4 16.2 19.4 12 19.4 C7.4 19.4 4.6 16.8 4.8 12.6 C5 8.4 8.6 5.2 12.6 5.2 Z', fill: '#14233C', opacity: 0.16, transform: 'translate(0.8 1)' }),
+      sEl('path', { d: 'M12.2 4.8 C16.2 4.8 19.6 7.8 19.2 12 C18.8 16 15.8 19 11.6 19 C7 19 4.2 16.4 4.4 12.2 C4.6 8 8.2 4.8 12.2 4.8 Z', fill: '#FFFDF7' }),
+      sEl('circle', { cx: 12, cy: 12.2, r: 4.1, fill: '#F2A93B' }),
+      sEl('circle', { cx: 11.6, cy: 11.7, r: 3.1, fill: '#F2C14E' }),
+      sEl('circle', { cx: 10.6, cy: 10.6, r: 1.1, fill: '#FFF8DF' })
+    );
+  },
+  recipe_cheese: (g) => {
+    g.append(
+      sEl('polygon', { points: '4.6,17.8 19.8,17.8 19.8,10.2 13.8,5.8 4.6,10.2', fill: '#14233C', opacity: 0.16, transform: 'translate(0.8 1)' }),
+      sEl('polygon', { points: '4,17.2 19.4,17.2 19.4,9.8 4,9.8', fill: '#E8A838' }),
+      sEl('polygon', { points: '4,9.8 13.4,5.4 19.4,9.8', fill: '#F6D063' }),
+      sEl('circle', { cx: 8.6, cy: 13.2, r: 1.6, fill: '#C77D20' }),
+      sEl('circle', { cx: 14.8, cy: 14.2, r: 1.3, fill: '#C77D20' }),
+      sEl('circle', { cx: 12.2, cy: 11.5, r: 0.9, fill: '#FFF5DC' })
+    );
+  },
+  recipe_tomyum: (g) => {
+    g.append(
+      sEl('circle', { cx: 15.2, cy: 14.2, r: 5.2, fill: '#14233C', opacity: 0.16 }),
+      // Lime slice
+      sEl('circle', { cx: 14.6, cy: 13.6, r: 5.1, fill: '#3E8E7E' }),
+      sEl('circle', { cx: 14.6, cy: 13.6, r: 3.7, fill: '#CBE8C8' }),
+      // Red Thai chili paper cut
+      sEl('path', { d: 'M5 17.8 C4.8 12.2 8.2 7.2 13.6 5.6 C12.4 9.8 10.6 14.2 6.8 18.2 C6 18.8 5 18.5 5 17.8 Z', fill: '#D95C66' }),
+      sEl('path', { d: 'M13.2 5.8 C14.4 4.2 16 3.8 17.2 4.6', fill: 'none', stroke: '#2A727E', 'stroke-width': 1.8, 'stroke-linecap': 'round' })
+    );
+  },
 };
 
 export function createUiIcon(name, size = 16, extraClass = '') {
@@ -910,6 +1003,144 @@ export function createTitleDioramaSvg() {
     sEl('path', { d: 'M396 656 Q362 608 324 632 Q354 654 396 656 Z', fill: '#09111F', opacity: 0.3, transform: 'translate(-4 4)' }),
     sEl('path', { d: 'M396 656 Q362 608 324 632 Q354 654 396 656 Z', fill: '#1D3C52' }),
     sEl('path', { d: 'M396 632 Q366 594 344 614 Q368 632 396 632 Z', fill: '#3E8E7E' })
+  );
+
+  return svg;
+}
+
+/**
+ * Layered Paper-Cut Shadow Box Noodle Pot SVG for `mama_cup` (ศึกต้มมาม่าชิงค่าน้ำฟรี).
+ * Pure SVG DOM, zero <filter>, zero blur, zero gradients; steam puffs animate via CSS transform.
+ * @param {'egg'|'cheese'|'tomyum'|string} recipeId
+ * @param {'idle'|'cooking'|'win_chef'|'draw_cozy'|'funny_fail'|string} stage
+ */
+export function createMamaPotSvg(recipeId = 'egg', stage = 'idle') {
+  const rawRecipe = String(recipeId || 'egg');
+  const recipe = rawRecipe === 'cheese_bomb' ? 'cheese'
+    : (rawRecipe === 'secret_broth' ? 'tomyum' : (rawRecipe === 'egg_lava' ? 'egg' : rawRecipe));
+  const isBoiling = stage === 'cooking' || stage === 'win_chef';
+  const isOvercooked = stage === 'funny_fail';
+
+  const svg = sEl('svg', {
+    viewBox: '0 0 180 140',
+    class: `mama-pot-svg is-stage-${stage} is-recipe-${recipe}`,
+    role: 'img',
+    'aria-label': 'หม้อต้มมาม่าสไตล์กระดาษตัดซ้อนชั้น',
+  });
+
+  // Tabletop shadow & warm coaster mat
+  svg.append(
+    sEl('ellipse', { cx: 92, cy: 122, rx: 66, ry: 12, fill: '#14233C', opacity: 0.2 }),
+    sEl('ellipse', { cx: 90, cy: 118, rx: 62, ry: 10, fill: '#E8D8BA' }),
+    sEl('ellipse', { cx: 90, cy: 117, rx: 56, ry: 8, fill: '#FBF5E6' })
+  );
+
+  // 3-Layer Stacked / Layered Billboard Cut-Paper Steam Puffs (staggered scale + rise, zero blur/filter)
+  const steamG = sEl('g', { class: isBoiling ? 'mama-steam-group is-fast' : 'mama-steam-group' });
+  const puffs = [
+    { x: 64, y: 34, r: 8.5, delay: 0 },
+    { x: 90, y: 26, r: 10.5, delay: -0.55 },
+    { x: 116, y: 35, r: 8, delay: -1.1 },
+  ];
+  const steamLayers = [
+    { cls: 'is-back', scale: 1.24, dy: 2.5, fill: '#B7D5D9', op: isBoiling ? 0.68 : 0.48, dt: 0 },
+    { cls: 'is-mid', scale: 0.96, dy: 0, fill: '#EEF4F2', op: isBoiling ? 0.86 : 0.68, dt: -0.28 },
+    { cls: 'is-front', scale: 0.66, dy: -2, fill: '#FFFDF7', op: isBoiling ? 0.96 : 0.82, dt: -0.56 },
+  ];
+  for (const p of puffs) {
+    for (const ly of steamLayers) {
+      const rx = p.r * ly.scale;
+      const ry = p.r * ly.scale * 0.72;
+      const cy = p.y + ly.dy;
+      steamG.appendChild(sEl('path', {
+        class: `mama-steam-puff ${ly.cls}`,
+        d: `M${p.x - rx} ${cy} Q${p.x - rx * 0.45} ${cy - ry * 1.45} ${p.x + rx * 0.15} ${cy - ry * 0.85} T${p.x + rx} ${cy} Q${p.x} ${cy + ry * 0.62} ${p.x - rx} ${cy} Z`,
+        fill: ly.fill,
+        opacity: ly.op,
+        style: `--steam-d:${(p.delay + ly.dt).toFixed(2)}s`,
+      }));
+    }
+  }
+  svg.appendChild(steamG);
+
+  // Wooden pot handles (left & right)
+  svg.append(
+    sEl('rect', { x: 20, y: 68, width: 22, height: 11, rx: 5, fill: '#8B5A2B' }),
+    sEl('rect', { x: 22, y: 69.5, width: 18, height: 4, rx: 2, fill: '#B86E4B' }),
+    sEl('rect', { x: 138, y: 68, width: 22, height: 11, rx: 5, fill: '#8B5A2B' }),
+    sEl('rect', { x: 140, y: 69.5, width: 18, height: 4, rx: 2, fill: '#B86E4B' })
+  );
+
+  // Enamel pot body (stacked 3-layer paper cut)
+  svg.append(
+    sEl('path', { d: 'M38 64 H146 V92 C146 111 124 121 92 121 C60 121 38 111 38 92 Z', fill: '#14233C', opacity: 0.2 }),
+    sEl('path', { d: 'M36 62 H144 V90 C144 109 122 119 90 119 C58 119 36 109 36 90 Z', fill: '#1D525C' }),
+    sEl('path', { d: 'M36 62 H144 V86 C144 103 122 113 90 113 C58 113 36 103 36 86 Z', fill: '#2A727E' }),
+    // Cream decorative stripe band on pot
+    sEl('rect', { x: 42, y: 84, width: 96, height: 8, rx: 4, fill: '#FBF5E6' }),
+    sEl('circle', { cx: 90, cy: 88, r: 5.5, fill: '#F2C14E' }),
+    sEl('circle', { cx: 90, cy: 88, r: 2.5, fill: '#D95C66' }),
+    // Pot rim
+    sEl('ellipse', { cx: 90, cy: 62, rx: 56, ry: 14, fill: '#FFFDF7' }),
+    sEl('ellipse', { cx: 90, cy: 62, rx: 50, ry: 10.5, fill: recipe === 'tomyum' ? '#D95C66' : '#E39D43' })
+  );
+
+  // Wavy cut-paper noodles inside broth (extra puffy if funny_fail!)
+  const noodleStroke = isOvercooked ? 5.2 : 3.4;
+  svg.append(
+    sEl('path', {
+      d: 'M48 63 Q58 54 68 63 T88 62 T108 63 T130 61',
+      fill: 'none',
+      stroke: '#F6D063',
+      'stroke-width': noodleStroke,
+      'stroke-linecap': 'round',
+    }),
+    sEl('path', {
+      d: 'M54 67 Q66 58 78 66 T102 65 T124 66',
+      fill: 'none',
+      stroke: '#FCE49E',
+      'stroke-width': noodleStroke - 0.6,
+      'stroke-linecap': 'round',
+    })
+  );
+
+  // Recipe-specific cut-paper toppings
+  const topG = sEl('g', { class: 'mama-topping-layer' });
+  if (recipe === 'cheese') {
+    topG.append(
+      sEl('path', { d: 'M62 56 L114 54 L120 67 Q108 72 96 66 Q84 73 72 67 Q62 71 58 64 Z', fill: '#F2C14E' }),
+      sEl('path', { d: 'M68 57 L108 56 L112 63 Q96 67 66 62 Z', fill: '#FFF0B8' }),
+      sEl('circle', { cx: 78, cy: 61, r: 2.2, fill: '#D98B2B' }),
+      sEl('circle', { cx: 102, cy: 62, r: 1.8, fill: '#D98B2B' })
+    );
+  } else if (recipe === 'tomyum') {
+    topG.append(
+      // Lime slice & shrimp curl + Thai chilies
+      sEl('circle', { cx: 112, cy: 60, r: 9, fill: '#3E8E7E' }),
+      sEl('circle', { cx: 112, cy: 60, r: 6.5, fill: '#CBE8C8' }),
+      sEl('path', { d: 'M66 64 C62 54 74 49 84 54 C90 57 88 65 81 66 C76 67 74 62 77 60', fill: 'none', stroke: '#F07167', 'stroke-width': 5.2, 'stroke-linecap': 'round' }),
+      sEl('ellipse', { cx: 94, cy: 64, rx: 6, ry: 2.4, fill: '#B8333E', transform: 'rotate(-18 94 64)' }),
+      sEl('circle', { cx: 88, cy: 56, r: 2.4, fill: '#4E9A7A' }),
+      sEl('circle', { cx: 98, cy: 55, r: 2, fill: '#4E9A7A' })
+    );
+  } else {
+    // Default: ไข่ลาวาเยิ้ม (soft-boiled lava egg + spring onion rings)
+    topG.append(
+      sEl('ellipse', { cx: 90, cy: 60, rx: 19, ry: 10, fill: '#FFFDF7' }),
+      sEl('circle', { cx: 90, cy: 59, r: 7.5, fill: '#F29F38' }),
+      sEl('circle', { cx: 89, cy: 58, r: 5.5, fill: '#F2C14E' }),
+      sEl('circle', { cx: 86.5, cy: 56, r: 1.8, fill: '#FFFDF7' }),
+      sEl('circle', { cx: 64, cy: 62, r: 2.8, fill: '#4E9A7A' }),
+      sEl('circle', { cx: 116, cy: 61, r: 2.8, fill: '#4E9A7A' }),
+      sEl('circle', { cx: 108, cy: 66, r: 2.2, fill: '#72B59A' })
+    );
+  }
+  svg.appendChild(topG);
+
+  // Pair of bamboo chopsticks resting across the right rim
+  svg.append(
+    sEl('path', { d: 'M116 44 L164 56', stroke: '#8B5A2B', 'stroke-width': 3.2, 'stroke-linecap': 'round' }),
+    sEl('path', { d: 'M114 49 L162 63', stroke: '#B86E4B', 'stroke-width': 3.2, 'stroke-linecap': 'round' })
   );
 
   return svg;

@@ -70,6 +70,12 @@ import {
   backupStateToLocalBak,
 } from '../src/save.js';
 import { detectInAppBrowser } from '../src/notices.js';
+import {
+  MAMA_CUP_RECIPES,
+  MAMA_CUP_MAX_ROUNDS_PER_WEEK,
+  getMamaCupQuota,
+  playMamaCupRound,
+} from '../src/mama-cup.js';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -337,7 +343,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.33');
+  assert.equal(GAME_VERSION, '0.3.34');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4667,7 +4673,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.33');
+  assert.equal(GAME_VERSION, '0.3.34');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5242,7 +5248,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.33';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.34';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5905,7 +5911,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.33'"), 'sw.js must use nlfh-v0.3.33');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.34'"), 'sw.js must use nlfh-v0.3.34');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6517,7 +6523,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.33';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.34';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -9073,4 +9079,297 @@ test('Viewport Culling & CSS Containment: actor-motion & vehicles cull off-scree
   assert.ok(/#stage\s*\{[^}]*contain:\s*layout paint style;/s.test(css), '#stage must have contain: layout paint style');
   assert.ok(/#dock\s*\{[^}]*contain:\s*layout style;/s.test(css), '#dock must have contain: layout style (no paint clip)');
   assert.ok(/#hud\s*\{[^}]*contain:\s*layout style;/s.test(css), '#hud must have contain: layout style');
+});
+
+test('White Edition [1/3]: pha_pa_unity (ทอดผ้าป่าสามัคคีซอย 9) choices, Stage-2 resolution, NLFH1 round-trip & 0 RNG drift', () => {
+  let s = createInitialState(34001);
+  s.cash = 20000;
+  s.heat = 40;
+  s.pageRisk = 35;
+  s = buildStairs(s, 2).state;
+  const r = buildRoom(s, 2, 0, 1); s = r.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r.roomId); s = acc.state;
+
+  const choices = getMajorEventChoices(s, 'pha_pa_unity');
+  assert.deepEqual(choices.map((c) => c.id), ['allow_phapa', 'join_phapa', 'lead_phapa']);
+
+  s.majorEvent = {
+    id: 'pha_pa_unity',
+    title: 'ทอดผ้าป่าสามัคคีซอย 9',
+    desc: 'ห้อง 201 ชวนตั้งพุ่มผ้าป่า',
+    stage: 1,
+    maxStages: 2,
+    startedWeek: s.week,
+    pendingChoice: true,
+    hostRoomId: r.roomId,
+    committedRoll: 20,
+    outcome: null,
+    summary: '',
+  };
+
+  const hr0 = s.hrRngState;
+  const rng0 = s.rngState;
+  const cashBefore = s.cash;
+  const res = resolveMajorEvent(s, 'lead_phapa');
+  assert.equal(res.ok, true);
+  assert.equal(res.state.hrRngState, hr0, 'pha_pa_unity choice must have 0 hrRngState drift');
+  assert.equal(res.state.rngState, rng0, 'pha_pa_unity choice must have 0 rngState drift');
+  assert.equal(res.state.cash, cashBefore - 2500, 'lead_phapa must deduct 2,500 cash');
+  assert.ok(res.state.heat < s.heat, 'lead_phapa must reduce heat');
+  assert.ok(res.state.pageRisk < s.pageRisk, 'lead_phapa must reduce pageRisk');
+  assert.equal(res.state.majorEvent.pendingChoice, false);
+  assert.equal(res.state.majorEvent.chosen, 'lead_phapa');
+
+  // NLFH1 round-trip mid-event
+  const loaded = importSaveCode(exportSaveCode(res.state));
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.majorEvent.id, 'pha_pa_unity');
+  assert.equal(loaded.state.majorEvent.hostRoomId, r.roomId);
+
+  // Advance to Stage 2 -> blessed outcome (committedRoll=20 < 65)
+  const ticked = tickWeek(loaded.state).state;
+  assert.equal(ticked.majorEvent.stage, 2);
+  assert.equal(ticked.majorEvent.outcome, 'phapa_blessed');
+  assert.ok(ticked.heat < res.state.heat, 'Stage 2 blessed outcome must reduce heat further');
+  assert.ok(ticked.pageRisk < res.state.pageRisk, 'Stage 2 blessed outcome must reduce pageRisk further');
+});
+
+test('White Edition [2/3]: alley_market (ตลาดนัดหน้าตึกซอย 9) choices, legal income (0 bribePool), NLFH1 round-trip & 0 RNG drift', () => {
+  let s = createInitialState(34002);
+  s.cash = 15000;
+  s.bribePool = 0;
+  s = buildStairs(s, 2).state;
+  const r = buildRoom(s, 2, 0, 1); s = r.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r.roomId); s = acc.state;
+
+  const choices = getMajorEventChoices(s, 'alley_market');
+  assert.deepEqual(choices.map((c) => c.id), ['decline_market', 'open_market', 'boost_market']);
+
+  s.majorEvent = {
+    id: 'alley_market',
+    title: 'ตลาดนัดหน้าตึกซอย 9',
+    desc: 'ลูกบ้านชวนเปิดตลาดนัดหน้าตึก',
+    stage: 1,
+    maxStages: 2,
+    startedWeek: s.week,
+    pendingChoice: true,
+    hostRoomId: r.roomId,
+    committedRoll: 15,
+    marketIncome: 0,
+    outcome: null,
+    summary: '',
+  };
+
+  const hr0 = s.hrRngState;
+  const rng0 = s.rngState;
+  const cashBefore = s.cash;
+  const res = resolveMajorEvent(s, 'boost_market');
+  assert.equal(res.ok, true);
+  assert.equal(res.state.hrRngState, hr0, 'alley_market choice must have 0 hrRngState drift');
+  assert.equal(res.state.rngState, rng0, 'alley_market choice must have 0 rngState drift');
+  assert.equal(res.state.cash, cashBefore - 450, 'boost_market must deduct 450 cash');
+  assert.ok(!String(res.state.majorEvent?.desc || '').includes('rm_'), 'alley_market desc must show real room number, not raw rm_ id');
+
+  const cashBeforeStage2 = res.state.cash;
+  const ticked = tickWeek(res.state).state;
+  assert.equal(ticked.majorEvent.stage, 2);
+  assert.equal(ticked.majorEvent.outcome, 'market_boom');
+  assert.ok(ticked.majorEvent.marketIncome > 0, 'market_boom must earn positive legal stall income');
+  assert.equal(ticked.bribePool, 0, 'alley_market income must be 100% legal (0 bribePool)');
+  assert.ok(ticked.cash > cashBeforeStage2, 'market income must be credited to cash');
+
+  // NLFH1 round-trip preserves marketIncome
+  const loaded = importSaveCode(exportSaveCode(ticked));
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(loaded.state.majorEvent.marketIncome, ticked.majorEvent.marketIncome);
+});
+
+test('White Edition [3/3]: mama_cup (ศึกต้มมาม่าชิงค่าน้ำฟรี) 3 recipes, weekly quota, 0 heat/RNG drift, NLFH1 round-trip & sw.js precache', () => {
+  assert.equal(MAMA_CUP_RECIPES.length, 3);
+  assert.equal(MAMA_CUP_MAX_ROUNDS_PER_WEEK, 2);
+
+  let s = createInitialState(34003);
+  s.cash = 10000;
+  s.heat = 25;
+  s.pageRisk = 20;
+  s = buildStairs(s, 2).state;
+  const r = buildRoom(s, 2, 0, 1); s = r.state;
+  const acc = acceptApplicant(s, s.applicants[0].id, r.roomId); s = acc.state;
+
+  const hr0 = s.hrRngState;
+  const rng0 = s.rngState;
+  const q0 = getMamaCupQuota(s);
+  assert.equal(q0.remaining, 2);
+
+  const r1 = playMamaCupRound(s, 'egg_lava');
+  assert.equal(r1.ok, true);
+  assert.equal(r1.state.hrRngState, hr0, 'mama_cup must have 0 hrRngState drift');
+  assert.equal(r1.state.rngState, rng0, 'mama_cup must have 0 rngState drift');
+  assert.ok(r1.state.heat <= s.heat, 'mama_cup must never increase heat');
+  assert.ok(r1.state.pageRisk <= s.pageRisk, 'mama_cup must never increase pageRisk');
+  assert.ok(['win_chef', 'draw_cozy', 'funny_fail'].includes(r1.session.outcome));
+
+  const r2 = playMamaCupRound(r1.state, 'secret_broth');
+  assert.equal(r2.ok, true);
+  assert.equal(getMamaCupQuota(r2.state).remaining, 0);
+
+  const r3 = playMamaCupRound(r2.state, 'cheese_bomb');
+  assert.equal(r3.ok, false);
+  assert.equal(r3.error, 'QUOTA_EXCEEDED');
+
+  // Empty dorm guard + risk-reward recipe differentiation + real room number
+  const emptyDorm = createInitialState(20261226);
+  const emptyRes = playMamaCupRound(emptyDorm, 'egg_lava');
+  assert.equal(emptyRes.ok, false);
+  assert.equal(emptyRes.error, 'NO_RESIDENTS');
+  assert.ok(!String(r1.session.hostName || '').includes('rm_'), 'mama_cup hostName must show real room number, not raw rm_ id');
+  assert.ok(MAMA_CUP_RECIPES[0].winWaterBonus < MAMA_CUP_RECIPES[1].winWaterBonus && MAMA_CUP_RECIPES[1].winWaterBonus < MAMA_CUP_RECIPES[2].winWaterBonus, 'Mama Cup recipes must scale reward with risk');
+
+  // NLFH1 round-trip preserves quota state with 0 NaN
+  const loaded = importSaveCode(exportSaveCode(r2.state));
+  assert.equal(loaded.ok, true);
+  assert.equal(hasAnyNaN(loaded.state), false);
+  assert.equal(getMamaCupQuota(loaded.state).used, 2);
+
+  // sw.js precaches ./src/mama-cup.js
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("'./src/mama-cup.js'"), 'sw.js PRECACHE_URLS must include ./src/mama-cup.js');
+});
+
+test('White Edition BGM: festive mood progression, priority rules, safety gate & zero RNG drift', () => {
+  assert.ok(BGM_PROGRESSIONS.festive, 'BGM_PROGRESSIONS must include festive mood');
+  assert.equal(BGM_PROGRESSIONS.festive.id, 'festive');
+  assert.ok(BGM_PROGRESSIONS.festive.chords.length === 8);
+  assert.ok(BGM_PROGRESSIONS.festive.bpm > BGM_PROGRESSIONS.cozy.bpm);
+
+  // White Edition active resolves to festive (even over rainy/cozy)
+  const festiveSummer = resolveBgmMood({ seasonInfo: getSeasonInfo(1), whiteEditionActive: true });
+  const festiveRainy = resolveBgmMood({ seasonInfo: getSeasonInfo(20), whiteEditionActive: true });
+  assert.equal(festiveSummer.id, 'festive');
+  assert.equal(festiveRainy.id, 'festive');
+
+  // Haunted mutator and high attention still take priority over festive
+  const hauntedOverride = resolveBgmMood({ seasonInfo: getSeasonInfo(1), mutator: 'haunted_dorm', whiteEditionActive: true });
+  const highAttnOverride = resolveBgmMood({ seasonInfo: getSeasonInfo(1), attentionLevel: 75, whiteEditionActive: true });
+  assert.equal(hauntedOverride.id, 'haunted');
+  assert.equal(highAttnOverride.id, 'tense');
+
+  // Node/headless updateContext with festive + night timeOfDay has 0 RNG drift
+  const state = createInitialState(20261226);
+  const rng0 = state.rngState;
+  const hr0 = state.hrRngState;
+  const sfx = createAudioSfx({ muted: false });
+  const bgm = createAudioBgm({ audioSfx: sfx, prefs: DEFAULT_AUDIO_PREFS });
+  bgm.updateContext({
+    seasonInfo: getSeasonInfo(state.week),
+    timeOfDay: 'night',
+    whiteEditionActive: true,
+    attentionLevel: 10,
+  });
+  assert.equal(bgm.getState().moodId, 'festive');
+  bgm.dispose();
+  assert.equal(state.rngState, rng0);
+  assert.equal(state.hrRngState, hr0);
+});
+
+test('Stacked Paper Billboard FX: 3-plane presets, Zero-Rebake layer, burst cap, reduced-motion & sw.js precache', async () => {
+  const {
+    BILLBOARD_PRESETS,
+    MAX_ACTIVE_BURSTS,
+    computeFxAnchor,
+    spawnBillboardBurst,
+    getActiveBurstCount,
+    clearBillboardFx,
+  } = await import('../src/billboard-fx.js');
+
+  for (const key of ['dust', 'dig', 'celebrate', 'steam', 'spark']) {
+    assert.ok(BILLBOARD_PRESETS[key], `Preset ${key} must exist`);
+    assert.equal(BILLBOARD_PRESETS[key].layers.length, 3, `Preset ${key} must have 3 stacked planes`);
+  }
+
+  // Minimal mock SVG DOM to verify Zero-Rebake #layer-live-fx targeting and cap
+  function makeMockNode(tag) {
+    const attrs = {};
+    const children = [];
+    const node = {
+      tagName: tag,
+      attrs,
+      children,
+      parentNode: null,
+      get firstChild() { return children[0] || null; },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k]; },
+      appendChild(child) {
+        child.parentNode = node;
+        children.push(child);
+        return child;
+      },
+      removeChild(child) {
+        const i = children.indexOf(child);
+        if (i >= 0) children.splice(i, 1);
+        child.parentNode = null;
+        return child;
+      },
+      remove() {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      },
+      querySelector(sel) {
+        const id = sel.startsWith('#') ? sel.slice(1) : null;
+        if (!id) return null;
+        if (attrs.id === id) return node;
+        for (const c of children) {
+          const hit = c.querySelector(sel);
+          if (hit) return hit;
+        }
+        return null;
+      },
+    };
+    return node;
+  }
+
+  const mockDoc = { createElementNS: (_ns, tag) => makeMockNode(tag) };
+  const worldEl = makeMockNode('g');
+  worldEl.ownerDocument = mockDoc;
+  const liveFx = makeMockNode('g');
+  liveFx.setAttribute('id', 'layer-live-fx');
+  worldEl.appendChild(liveFx);
+
+  // Reduced motion skips burst cleanly
+  assert.equal(spawnBillboardBurst(worldEl, 120, 200, 'dust', { reducedMotion: true }), null);
+  assert.equal(getActiveBurstCount(worldEl), 0);
+
+  // Spawn more than MAX_ACTIVE_BURSTS and verify cap is enforced
+  for (let i = 0; i < MAX_ACTIVE_BURSTS + 3; i += 1) {
+    const res = spawnBillboardBurst(worldEl, 100 + i * 10, 180, i % 2 === 0 ? 'dust' : 'celebrate', { reducedMotion: false });
+    assert.ok(res && res.layers === 3);
+  }
+  assert.equal(getActiveBurstCount(worldEl), MAX_ACTIVE_BURSTS, 'Active bursts must be capped at MAX_ACTIVE_BURSTS');
+  clearBillboardFx(worldEl);
+  assert.equal(getActiveBurstCount(worldEl), 0);
+
+  // Anchor coordinates are finite and produce 0 RNG drift
+  const state = createInitialState(20261226);
+  const rng0 = state.rngState;
+  const hr0 = state.hrRngState;
+  const helpers = { DIM: { slotW: 100, floorH: 92 }, floorTopY: (_s, f) => 500 - f * 92, slotLeftX: (s) => 40 + s * 100 };
+  for (const tgt of [
+    { kind: 'room', room: { floor: 2, slot: 1, width: 2 } },
+    { kind: 'slot', floor: 1, slot: 0, span: 1 },
+    { kind: 'basement', depth: 2 },
+    { kind: 'roof' },
+    { kind: 'lobby' },
+  ]) {
+    const pt = computeFxAnchor(state, tgt, helpers);
+    assert.ok(Number.isFinite(pt.x) && Number.isFinite(pt.y));
+  }
+  assert.equal(state.rngState, rng0);
+  assert.equal(state.hrRngState, hr0);
+
+  // Static guardrails & sw.js precache
+  const fxSrc = readFileSync(resolve(rootDir, 'src/billboard-fx.js'), 'utf8');
+  assert.equal(/<filter|blur\(|backdrop-filter|innerHTML|will-change/i.test(fxSrc), false, 'billboard-fx.js must stay free of filter/blur/innerHTML/will-change');
+  const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("'./src/billboard-fx.js'"), 'sw.js PRECACHE_URLS must include ./src/billboard-fx.js');
 });

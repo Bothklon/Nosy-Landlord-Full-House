@@ -8,8 +8,13 @@ import {
   startPokDengHand,
   resolvePokDengAction,
 } from './pokdeng.js';
+import {
+  MAMA_CUP_RECIPES,
+  playMamaCupRound,
+} from './mama-cup.js';
 import { loadDataInBrowser } from './data-store.js';
 import { spawnMascotPetFx } from './pets.js';
+import { computeFxAnchor, spawnBillboardBurst } from './billboard-fx.js';
 import { createVehicleController } from './vehicles.js';
 import {
   GAME_VERSION,
@@ -27,6 +32,7 @@ import {
   upgradeCommunalAmenity,
   demolishCommunalAmenity,
   digBasementFloor,
+  getBasementDepth,
   petAlleyMascot,
   getUnlockStatus,
   buildRoom,
@@ -723,15 +729,23 @@ function syncAudioContext() {
   if (!state) return;
   const snap = timeCtrl.getSnapshot();
   const seasonInfo = getSeasonInfo(state.week, state.mutator);
+  const activeMajorId = state.majorEvent?.id || null;
+  const isWhiteMajor = (activeMajorId === 'pha_pa_unity' || activeMajorId === 'alley_market')
+    && state.majorEvent?.outcome !== 'declined';
+  const mamaCupOpen = Boolean(uiState.modal && uiState.modal.kind === 'mamaCup');
+  const whiteEditionActive = Boolean(isWhiteMajor || mamaCupOpen);
   const majorEventOpen = Boolean(
-    (uiState.modal && uiState.modal.kind === 'majorEvent')
-    || (state.majorEvent && state.majorEvent.pendingChoice)
+    !isWhiteMajor && (
+      (uiState.modal && uiState.modal.kind === 'majorEvent')
+      || (state.majorEvent && state.majorEvent.pendingChoice)
+    )
   );
   const params = {
     seasonInfo,
     timeOfDay: snap.timeOfDay,
     mutator: state.mutator || null,
     majorEventOpen,
+    whiteEditionActive,
     attentionLevel: Number(state.heat || 0),
   };
   const mood = resolveBgmMood(params);
@@ -1331,13 +1345,22 @@ function handleAction(target) {
     return;
   }
   if (act === 'resolveMajorEvent') {
-    const res = resolveMajorEvent(state, target.dataset.choiceId);
+    const prevEventId = state?.majorEvent?.id || null;
+    const choiceId = target.dataset.choiceId;
+    const res = resolveMajorEvent(state, choiceId);
     if (!res.ok) {
       if (res.error === 'INSUFFICIENT_CASH') return showToast('เงินหอไม่พอสำหรับทางเลือกนี้');
       return showToast('ไม่สามารถดำเนินการเหตุการณ์ใหญ่ได้');
     }
     audioSfx.play('coin', { force: true });
     commit(res.state, res.summary || 'จัดการเหตุการณ์ใหญ่เรียบร้อย');
+    if (prevEventId === 'pha_pa_unity' && choiceId !== 'allow_phapa') {
+      const pt = computeFxAnchor(res.state, { kind: 'lobby' }, { DIM, floorTopY, slotLeftX });
+      spawnBillboardBurst(worldEl, pt.x, pt.y, 'celebrate');
+    } else if (prevEventId === 'alley_market' && choiceId !== 'decline_market') {
+      const pt = computeFxAnchor(res.state, { kind: 'lobby' }, { DIM, floorTopY, slotLeftX });
+      spawnBillboardBurst(worldEl, pt.x, pt.y, choiceId === 'boost_market' ? 'celebrate' : 'steam');
+    }
     return;
   }
   if (act === 'placeLotteryBet') {
@@ -1389,6 +1412,41 @@ function handleAction(target) {
     return;
   }
   if (act === 'pokDengClose') {
+    uiState.modal = null;
+    audioSfx.play('click', { force: true });
+    renderAll();
+    return;
+  }
+  if (act === 'openMamaCup') {
+    uiState.modal = { kind: 'mamaCup', recipeId: MAMA_CUP_RECIPES[0].id, session: null };
+    audioSfx.play('click', { force: true });
+    renderAll();
+    return;
+  }
+  if (act === 'mamaCupSelect') {
+    const rid = target.dataset.recipeId;
+    if (MAMA_CUP_RECIPES.some((r) => r.id === rid) && uiState.modal?.kind === 'mamaCup') {
+      uiState.modal = { ...uiState.modal, recipeId: rid };
+      renderAll();
+    }
+    return;
+  }
+  if (act === 'mamaCupCook') {
+    const rid = target.dataset.recipeId || uiState.modal?.recipeId || MAMA_CUP_RECIPES[0].id;
+    const res = playMamaCupRound(state, rid);
+    if (!res.ok) {
+      if (res.error === 'NO_RESIDENTS') return showToast('ยังไม่มีลูกบ้านเข้าพัก เปิดศึกต้มมาม่าไม่ได้');
+      if (res.error === 'QUOTA_EXCEEDED') return showToast('ครบโควตาศึกต้มมาม่า 2 รอบในสัปดาห์นี้แล้ว');
+      return showToast('ยังไม่พร้อมเปิดหม้อมาม่า');
+    }
+    uiState.modal = { kind: 'mamaCup', recipeId: rid, session: res.session };
+    audioSfx.play(res.session.outcome === 'win_chef' ? 'coin' : 'click', { force: true });
+    commit(res.state, `${res.session.stamp} (${res.session.dishName})`);
+    const pt = computeFxAnchor(res.state, { kind: 'lobby' }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, res.session.outcome === 'win_chef' ? 'celebrate' : 'steam');
+    return;
+  }
+  if (act === 'mamaCupClose') {
     uiState.modal = null;
     audioSfx.play('click', { force: true });
     renderAll();
@@ -2062,30 +2120,42 @@ function handleAction(target) {
   }
   if (act === 'confirmBuildRoom') {
     const prevUnlocked = ['room_lv2', 'room_lv3', 'zone_B1', 'zone_R'].filter((k) => getUnlockStatus(state, k).unlocked);
-    const res = buildRoom(state, Number(target.dataset.floor), Number(target.dataset.slot), Number(target.dataset.level));
+    const floor = Number(target.dataset.floor);
+    const slot = Number(target.dataset.slot);
+    const level = Number(target.dataset.level);
+    const res = buildRoom(state, floor, slot, level);
     if (!res.ok) return showToast(res.error === 'LOCKED' ? res.reason : 'สร้างห้องไม่ได้ (เช็กพื้นที่หรือเงินหอ)');
     uiState.modal = null;
     advanceTutorialIf('build_room', 'accept_tenant');
     const newlyUnlocked = ['room_lv2', 'room_lv3', 'zone_B1', 'zone_R'].some((k) => !prevUnlocked.includes(k) && getUnlockStatus(res.state, k).unlocked);
     audioSfx.play(newlyUnlocked ? 'unlock' : 'build', { force: true });
     commit(res.state, newlyUnlocked ? 'สร้างห้องพักเรียบร้อย · ปลดล็อกโซน/ระดับใหม่แล้ว!' : 'สร้างห้องพักเรียบร้อย มีใบสมัครเข้ามาแล้ว!');
+    const pt = computeFxAnchor(res.state, { kind: 'slot', floor, slot, span: level }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
+    if (newlyUnlocked) spawnBillboardBurst(worldEl, pt.x, pt.y - 16, 'celebrate');
     return;
   }
   if (act === 'confirmBuildF1') {
-    const res = buildF1Amenity(state, Number(target.dataset.slot), target.dataset.amenity);
+    const slot = Number(target.dataset.slot);
+    const res = buildF1Amenity(state, slot, target.dataset.amenity);
     if (!res.ok) return showToast(res.error === 'LOCKED' ? res.reason : 'เงินหอไม่พอติดตั้งสิ่งอำนวยความสะดวก');
     uiState.modal = null;
     advanceTutorialIf('build_f1', null);
     audioSfx.play('build', { force: true });
     commit(res.state, 'ติดตั้งโซนส่วนกลางชั้น 1 เรียบร้อย');
+    const pt = computeFxAnchor(res.state, { kind: 'slot', floor: 1, slot, span: 1 }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
     return;
   }
   if (act === 'demolishF1') {
-    const res = demolishF1Amenity(state, Number(target.dataset.slot));
+    const slot = Number(target.dataset.slot);
+    const res = demolishF1Amenity(state, slot);
     if (!res.ok) return showToast('รื้อร้านไม่สำเร็จ');
     uiState.modal = null;
     audioSfx.play('demolish', { force: true });
     commit(res.state, `รื้อร้านแล้ว คืนเงิน +${res.refund.toLocaleString()} บาท`);
+    const pt = computeFxAnchor(res.state, { kind: 'slot', floor: 1, slot, span: 1 }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
     return;
   }
   if (act === 'confirmBuildCommunal') {
@@ -2099,6 +2169,8 @@ function handleAction(target) {
     audioSfx.play('build', { force: true });
     commit(res.state, `ติดตั้ง ${res.amenity?.name || 'ส่วนกลาง'} ชั้น ${zone} เรียบร้อย!`);
     fitCamera(cameraMode);
+    const pt = computeFxAnchor(res.state, zone === 'R' ? { kind: 'roof' } : { kind: 'basement', depth: getBasementDepth(res.state) }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
     return;
   }
   if (act === 'confirmDigBasement') {
@@ -2112,6 +2184,8 @@ function handleAction(target) {
     audioSfx.play('build', { force: true });
     commit(res.state, `ขุดชั้น ${res.zone} สำเร็จ!`);
     fitCamera(cameraMode);
+    const pt = computeFxAnchor(res.state, { kind: 'basement', depth: getBasementDepth(res.state) }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, 'dig');
     return;
   }
   if (act === 'upgradeCommunal') {
@@ -2166,6 +2240,9 @@ function handleAction(target) {
     uiState.modal = null;
     commit(res.state, `ต่อเติมชั้น ${res.floor} สำเร็จ!`);
     fitCamera(cameraMode);
+    const pt = computeFxAnchor(res.state, { kind: 'roof' }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
+    spawnBillboardBurst(worldEl, pt.x, pt.y - 12, 'celebrate');
     return;
   }
   if (act === 'confirmExpandWidth') {
@@ -2174,15 +2251,23 @@ function handleAction(target) {
     uiState.modal = null;
     commit(res.state, `ขยายตึกเป็น ${res.buildingWidth} ช่อง/ชั้น สำเร็จ!`);
     applyCamera();
+    const pt = computeFxAnchor(res.state, { kind: 'slot', floor: 2, slot: Math.max(0, (res.buildingWidth || 5) - 1), span: 1 }, { DIM, floorTopY, slotLeftX });
+    spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
+    spawnBillboardBurst(worldEl, pt.x, pt.y - 14, 'celebrate');
     return;
   }
   if (act === 'confirmDemolishRoom') {
+    const prevRoom = state?.rooms?.[target.dataset.roomId] || null;
     const res = demolishRoom(state, target.dataset.roomId);
     if (!res.ok) return showToast(res.reason || 'ไม่สามารถรื้อห้องนี้ได้');
     audioSfx.play('build', { force: true });
     uiState.modal = null;
     commit(res.state, `รื้อห้องเรียบร้อย คืน ${res.freedCols} ช่อง · ได้รับเงินคืน ${res.refund.toLocaleString()} บาท`);
     applyCamera();
+    if (prevRoom) {
+      const pt = computeFxAnchor(res.state, { kind: 'room', room: prevRoom }, { DIM, floorTopY, slotLeftX });
+      spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
+    }
     return;
   }
   if (act === 'confirmUpgradeRoom') {
@@ -2190,6 +2275,11 @@ function handleAction(target) {
     if (!res.ok) return showToast(res.error === 'LOCKED' ? res.reason : 'ขยายห้องไม่ได้ (ช่องข้าง ๆ ไม่ว่างหรือเงินหอไม่พอ)');
     audioSfx.play('build', { force: true });
     commit(res.state, 'ขยายห้องเรียบร้อย!');
+    const upgradedRoom = res.state?.rooms?.[target.dataset.roomId] || null;
+    if (upgradedRoom) {
+      const pt = computeFxAnchor(res.state, { kind: 'room', room: upgradedRoom }, { DIM, floorTopY, slotLeftX });
+      spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
+    }
     return;
   }
   if (act === 'confirmBuyFurn') {
@@ -2204,6 +2294,10 @@ function handleAction(target) {
     audioSfx.play('knock', { force: true });
     if (target.dataset.roomId) highlightRoomInWorld(worldEl, res.state, target.dataset.roomId, 2200);
     commit(res.state, res.found ? 'จับโป๊ะได้แล้ว! เลือกจัดการในหน้าห้องได้เลย' : 'เคาะตรวจแล้ว ยังไม่พบหลักฐานผิดปกติ');
+    if (res.found && res.state?.rooms?.[target.dataset.roomId]) {
+      const pt = computeFxAnchor(res.state, { kind: 'room', room: res.state.rooms[target.dataset.roomId] }, { DIM, floorTopY, slotLeftX });
+      spawnBillboardBurst(worldEl, pt.x, pt.y, 'spark');
+    }
     return;
   }
   if (act === 'decideShady') {

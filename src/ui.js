@@ -18,6 +18,7 @@ import {
   canExpandBuildingWidth,
   getStairCost,
   getRoomRent,
+  formatRoomNumber,
   getRoomDemolishRefund,
   canDemolishRoom,
   getUpgradeRoomPlan,
@@ -80,7 +81,11 @@ import {
   POKDENG_RESERVE_MULT,
   getPokDengQuota,
 } from './pokdeng.js';
-import { createUiIcon, createFurnitureIcon, createTitleDioramaSvg } from './ui-icons.js';
+import {
+  MAMA_CUP_RECIPES,
+  getMamaCupQuota,
+} from './mama-cup.js';
+import { createUiIcon, createFurnitureIcon, createTitleDioramaSvg, createMamaPotSvg } from './ui-icons.js';
 import { IN_APP_CLOUD_BANNER_MSG } from './notices.js';
 import {
   GUIDE_TABS,
@@ -1480,6 +1485,88 @@ export function renderSheet(sheetEl, state, uiState) {
     }
     table.appendChild(actRow);
     body.appendChild(table);
+  } else if (activeKind === 'mamaCup') {
+    const quota = getMamaCupQuota(state);
+    const session = modal.session || null;
+    const selectedRecipeId = MAMA_CUP_RECIPES.some((r) => r.id === modal.recipeId)
+      ? modal.recipeId
+      : MAMA_CUP_RECIPES[0].id;
+    titleEl.textContent = 'ศึกต้มมาม่าชิงค่าน้ำฟรี';
+
+    const potRecipeMap = { egg_lava: 'egg', cheese_bomb: 'cheese', secret_broth: 'tomyum' };
+    const recipeIconMap = { egg_lava: 'recipe_egg', cheese_bomb: 'recipe_cheese', secret_broth: 'recipe_tomyum' };
+    const potRecipe = potRecipeMap[session?.recipeId || selectedRecipeId] || 'egg';
+    const potStage = session?.outcome || 'idle';
+
+    const wrap = h('div', { class: 'mama-shell mama-cup-table', 'data-mama-cup': 'true' });
+    const topBar = h('div', { class: 'card-top mama-cup-topbar' });
+    topBar.append(
+      hIcon('span', { class: 'card-title' }, 'mama_cup', 'เลือกสูตรลับลงหม้อ วัดฝีมือชาวซอย 9!', 18),
+      h('span', { class: 'tag sage white-edition-badge' }, `โควตาสัปดาห์นี้ ${quota.used}/${quota.max}`)
+    );
+    wrap.appendChild(topBar);
+
+    const stageBox = h('div', { class: 'mama-stage' });
+    const potWrap = h('div', { class: 'mama-pot-wrap' });
+    potWrap.appendChild(createMamaPotSvg(potRecipe, potStage));
+    stageBox.appendChild(potWrap);
+    if (session) {
+      stageBox.appendChild(h('span', { class: 'mama-stamp', 'data-mama-outcome': session.outcome }, session.stamp));
+    }
+    wrap.appendChild(stageBox);
+
+    if (session) {
+      const resBox = h('div', { class: 'card-item mama-cup-result', 'data-mama-outcome': session.outcome });
+      const rTop = h('div', { class: 'card-top' });
+      rTop.append(
+        h('span', { class: 'card-title' }, `${session.dishName} (${session.score}/100 แต้ม)`),
+        h('span', { class: session.outcome === 'win_chef' ? 'tag gold' : 'tag sage' }, session.stamp)
+      );
+      const rewardBits = [`อารมณ์ +${session.moodDelta} ทั้งตึก`];
+      if (session.pageRiskDelta < 0) rewardBits.push(`เพจแฉ ${session.pageRiskDelta}%`);
+      if (session.heatDelta < 0) rewardBits.push(`เพ่งเล็ง ${session.heatDelta}%`);
+      if (session.waterBonus > 0) rewardBits.push(`คูปองค่าน้ำ +${session.waterBonus} บ.`);
+      resBox.append(
+        rTop,
+        h('p', { class: 'card-desc' }, session.cookingLine),
+        h('p', { class: 'card-desc' }, session.desc),
+        h('p', { class: 'card-desc note-line' }, `ผลตอบแทนสายขาว: ${rewardBits.join(' · ')}`)
+      );
+      wrap.appendChild(resBox);
+    }
+
+    const recipeList = h('div', { class: 'mama-cup-recipes' });
+    for (const r of MAMA_CUP_RECIPES) {
+      const isSel = selectedRecipeId === r.id;
+      const btn = h('button', {
+        type: 'button',
+        class: `mama-recipe-btn card-item mama-cup-recipe-btn${isSel ? ' is-selected btn-primary' : ' btn-ghost'}`,
+        'data-act': 'mamaCupSelect',
+        'data-recipe-id': r.id,
+        'aria-pressed': String(isSel),
+      });
+      const iconKey = recipeIconMap[r.id] || 'mama_cup';
+      btn.append(
+        hIcon('strong', {}, iconKey, r.name, 20),
+        h('span', { class: 'card-desc' }, r.sub)
+      );
+      recipeList.appendChild(btn);
+    }
+    wrap.appendChild(recipeList);
+
+    const actRow = h('div', { class: 'major-event-actions mama-cup-actions' });
+    actRow.append(
+      h('button', {
+        type: 'button',
+        class: 'btn-primary',
+        'data-act': 'mamaCupCook',
+        'data-recipe-id': selectedRecipeId,
+        disabled: quota.remaining <= 0,
+      }, quota.remaining <= 0 ? 'ครบโควตาสัปดาห์นี้แล้ว' : 'เปิดเตาต้มเลย!'),
+      h('button', { type: 'button', class: 'btn-ghost', 'data-act': 'mamaCupClose' }, 'ปิดหม้อ')
+    );
+    wrap.appendChild(actRow);
+    body.appendChild(wrap);
   } else if (activeKind === 'chat') {
     const activeChatTab = modal.tab === 'records' ? 'records' : (modal.tab === 'dm' ? 'dm' : 'group');
     const list = Array.isArray(state.chats) ? state.chats : (state.chatNotices || []);
@@ -1494,16 +1581,19 @@ export function renderSheet(sheetEl, state, uiState) {
       const mev = state.majorEvent;
       const isLottery = mev.id === 'lottery_frenzy';
       const isShareCircle = mev.id === 'share_circle';
+      const isWhiteEvent = mev.id === 'pha_pa_unity' || mev.id === 'alley_market';
       const mCard = h('div', {
-        class: `card-item major-event-card${isLottery ? ' is-lottery-ticket' : ''}${isShareCircle ? ' is-share-circle' : ''}`,
+        class: `card-item major-event-card${isLottery ? ' is-lottery-ticket' : ''}${isShareCircle ? ' is-share-circle' : ''}${isWhiteEvent ? ' is-white-event is-white-edition' : ''}`,
         'data-major-event-id': mev.id,
         ...(isLottery && mev.outcome ? { 'data-lottery-outcome': mev.outcome } : {}),
         ...(isShareCircle && mev.outcome ? { 'data-share-outcome': mev.outcome } : {}),
+        ...(isWhiteEvent && mev.outcome ? { 'data-white-outcome': mev.outcome } : {}),
       });
-      const mTop = h('div', { class: 'card-top' });
+      const mTop = h('div', { class: `card-top${isWhiteEvent ? ' white-edition-ribbon' : ''}` });
+      const whiteIcon = mev.id === 'pha_pa_unity' ? 'pha_pa' : 'alley_market';
       mTop.append(
-        hIcon('span', { class: 'card-title' }, 'warn', `เหตุการณ์ใหญ่: ${mev.title}`, 16),
-        h('span', { class: 'tag shady' }, `สัปดาห์ ${mev.stage || 1}/${mev.maxStages || 2}`)
+        hIcon('span', { class: 'card-title' }, isWhiteEvent ? whiteIcon : 'warn', `เหตุการณ์ใหญ่: ${mev.title}`, 18),
+        h('span', { class: isWhiteEvent ? 'tag sage white-edition-badge' : 'tag shady' }, `สัปดาห์ ${mev.stage || 1}/${mev.maxStages || 2}`)
       );
       mCard.append(mTop);
       if (isLottery && (mev.luckyNumber || mev.drawNumber)) {
@@ -1524,6 +1614,16 @@ export function renderSheet(sheetEl, state, uiState) {
           shareStrip.appendChild(h('span', { class: 'tag' }, `นิติส่งแล้ว ${(mev.sharePaid || 0).toLocaleString()} บ.`));
         }
         mCard.appendChild(shareStrip);
+      } else if (isWhiteEvent && (mev.hostRoomId || (mev.marketIncome || 0) > 0)) {
+        const whiteStrip = h('div', { class: 'lottery-ticket-strip white-event-strip' });
+        if (mev.hostRoomId) {
+          const roomLabel = mev.hostRoomNo || formatRoomNumber(state, mev.hostRoomId);
+          whiteStrip.appendChild(h('span', { class: 'tag gold', 'data-white-host': mev.hostRoomId }, `เจ้าภาพ: ห้อง ${roomLabel}`));
+        }
+        if ((mev.marketIncome || 0) > 0) {
+          whiteStrip.appendChild(h('span', { class: 'tag sage' }, `ค่าแผงถูกกฎหมาย +${(mev.marketIncome || 0).toLocaleString()} บ.`));
+        }
+        mCard.appendChild(whiteStrip);
       }
       mCard.append(h('p', { class: 'card-desc' }, mev.desc || ''));
       if (mev.pendingChoice) {
@@ -1621,6 +1721,24 @@ export function renderSheet(sheetEl, state, uiState) {
         }, pdQuota.remaining > 0 ? 'แอบเข้าวงป็อกเด้ง (100/300/500 บ.)' : 'ครบโควตาวงไพ่สัปดาห์นี้แล้ว')
       );
       body.appendChild(pdStrip);
+
+      const mcQuota = getMamaCupQuota(state);
+      const mcStrip = h('div', { class: 'card-item mama-cup-invite-strip is-white-edition' });
+      const mcTop = h('div', { class: 'card-top' });
+      mcTop.append(
+        hIcon('span', { class: 'card-title' }, 'mama_cup', 'ศึกต้มมาม่าชิงค่าน้ำฟรี', 18),
+        h('span', { class: 'tag sage white-edition-badge' }, `โควตา ${mcQuota.used}/${mcQuota.max} รอบ`)
+      );
+      mcStrip.append(
+        mcTop,
+        h('button', {
+          type: 'button',
+          class: 'btn-sage',
+          'data-act': 'openMamaCup',
+          disabled: mcQuota.remaining <= 0,
+        }, mcQuota.remaining > 0 ? 'ไปชิมมาม่า (สายขาว · อารมณ์บวกทั้งหอ)' : 'ครบโควตาต้มมาม่าสัปดาห์นี้แล้ว')
+      );
+      body.appendChild(mcStrip);
     }
 
     const resolveSenderInfo = (m) => {

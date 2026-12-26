@@ -5546,3 +5546,355 @@ dialog#sheet.center {
     animation: none !important;
   }
 }
+
+/* 17. White Edition Trilogy (เซตขาวซอย 9) — Warm Cream, Marigold & Teal Paper-Cut Theme */
+.major-event-card.is-white-edition {
+  background-color: #FBF5E6;
+  border: 2.5px solid #2A727E;
+  border-radius: 14px;
+  box-shadow: inset 0 5px 0 #F2C14E, 2px 4px 0 rgba(13, 25, 43, 0.18);
+}
+
+.white-edition-ribbon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  background-color: #F2C14E;
+  color: #14233C;
+  border: 1.5px solid #FFFDF7;
+  box-shadow: 2px 2px 0 rgba(13, 25, 43, 0.16);
+  font-size: 14px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.white-edition-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background-color: #2A727E;
+  color: #FFFDF7;
+  border: 1.5px solid #FFFDF7;
+  box-shadow: 1px 2px 0 rgba(13, 25, 43, 0.16);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+/* Zero-Rebake Pha Pa tree subtle paper sway (GPU transform only) */
+@keyframes phapaSway {
+  0%, 100% { transform: rotate(-1.8deg); }
+  50% { transform: rotate(1.8deg); }
+}
+
+.fx-phapa-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: phapaSway 3.4s ease-in-out infinite;
+}
+
+/* Mama Cup Minigame (ศึกต้มมาม่าชิงค่าน้ำฟรี) — Layered Paper-Cut Modal */
+.mama-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mama-stage {
+  position: relative;
+  background-color: #2A727E;
+  border: 3px solid #FFFDF7;
+  border-radius: 15px;
+  padding: 10px 12px 9px;
+  box-shadow: inset 0 4px 0 #1D525C, 2px 4px 0 rgba(13, 25, 43, 0.22);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.mama-pot-wrap {
+  width: 100%;
+  max-width: 176px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.mama-pot-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+@keyframes mamaSteamRise {
+  0% { transform: translateY(5px) scale(0.84); opacity: 0.22; }
+  45% { transform: translateY(-4px) scale(1.08); opacity: 0.94; }
+  100% { transform: translateY(-13px) scale(0.92); opacity: 0.08; }
+}
+
+.mama-steam-puff {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: mamaSteamRise 2.1s ease-in-out var(--steam-d, 0s) infinite;
+}
+
+.mama-steam-puff.is-back {
+  animation-duration: 2.45s;
+}
+
+.mama-steam-puff.is-front {
+  animation-duration: 1.85s;
+}
+
+.mama-steam-group.is-fast .mama-steam-puff {
+  animation-duration: 1.05s;
+}
+
+/* 18. Stacked / Layered Billboard 3-Layer Cut-Paper FX (Zero blur/filter, GPU transform/opacity only) */
+@keyframes bbPuffFloat {
+  0% { transform: translateY(4px) scale(0.76); opacity: 0.14; }
+  40% { transform: translateY(-4px) scale(1.06); opacity: 0.92; }
+  100% { transform: translateY(-14px) scale(1.18); opacity: 0; }
+}
+
+.fx-bb-layer {
+  transform-box: fill-box;
+  transform-origin: 50% 60%;
+  animation: bbPuffFloat 2.3s ease-out var(--bb-d, 0s) infinite;
+}
+
+.fx-bb-layer.is-back {
+  animation-duration: 2.7s;
+}
+
+.fx-bb-layer.is-front {
+  animation-duration: 1.95s;
+}
+
+@keyframes bbBurstPop {
+  0% { transform: scale(0.32) translateY(5px); opacity: 0.95; }
+  45% { transform: scale(1.14) translateY(-5px); opacity: 0.9; }
+  100% { transform: scale(1.42) translateY(-14px); opacity: 0; }
+}
+
+.fx-bb-burst-layer {
+  transform-box: fill-box;
+  transform-origin: 50% 60%;
+  animation: bbBurstPop 0.72s cubic-bezier(0.22, 1, 0.36, 1) var(--burst-d, 0s) both;
+}
+
+.mama-status-line {
+  width: 100%;
+  background-color: #FBF5E6;
+  color: #14233C;
+  border: 2px solid #FFFDF7;
+  border-radius: 10px;
+  padding: 6px 10px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.35;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.22);
+}
+
+.mama-score-bar {
+  width: 100%;
+  height: 14px;
+  border-radius: 8px;
+  background-color: #14233C;
+  border: 2px solid #FFFDF7;
+  overflow: hidden;
+  box-shadow: inset 0 2px 0 rgba(9, 17, 31, 0.45);
+}
+
+.mama-score-fill {
+  height: 100%;
+  background-color: #F2C14E;
+  border-right: 2px solid #FFFDF7;
+  transition: width 0.25s ease-out;
+}
+
+.mama-meter-track {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  border-radius: 11px;
+  background-color: #14233C;
+  border: 2px solid #FFFDF7;
+  overflow: hidden;
+  box-shadow: inset 0 2px 0 rgba(9, 17, 31, 0.45);
+}
+
+.mama-meter-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background-color: #F2C14E;
+  border-left: 2px solid #FFFDF7;
+  border-right: 2px solid #FFFDF7;
+}
+
+.mama-meter-needle {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 8px;
+  border-radius: 4px;
+  background-color: #D95C66;
+  border: 1.5px solid #FFFDF7;
+  transform: translateX(-50%);
+}
+
+.mama-recipes,
+.mama-cup-recipes {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+
+.mama-recipe-btn,
+.mama-cup-recipe-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 11px;
+  text-align: left;
+  background-color: #FBF5E6;
+  color: #14233C;
+  border: 2px solid #FFFDF7;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 #C7B494, 2px 4px 0 rgba(13, 25, 43, 0.16);
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.mama-recipe-btn .ui-svg-icon,
+.mama-cup-recipe-btn .ui-svg-icon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.mama-recipe-btn:active,
+.mama-cup-recipe-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #C7B494, 1px 2px 0 rgba(13, 25, 43, 0.16);
+}
+
+.mama-recipe-btn.is-selected,
+.mama-cup-recipe-btn.is-selected {
+  background-color: #FFFDF7;
+  border-color: #F2C14E;
+  box-shadow: 0 3px 0 #C78C1C, 2px 4px 0 rgba(13, 25, 43, 0.2);
+}
+
+.mama-cup-result {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background-color: #FFFDF7;
+  border: 2px solid #E8D8BA;
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.14);
+}
+
+.mama-cup-invite-strip.is-white-edition {
+  background-color: #FBF5E6;
+  border: 2px solid #2A727E;
+  border-radius: 12px;
+  box-shadow: inset 0 4px 0 #F2C14E, 2px 3px 0 rgba(13, 25, 43, 0.15);
+}
+
+.mama-recipe-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background-color: #E8F2F3;
+  border: 1.5px solid #FFFDF7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mama-recipe-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mama-recipe-title {
+  font-size: 14px;
+  font-weight: 900;
+  color: #14233C;
+  line-height: 1.25;
+}
+
+.mama-recipe-sub {
+  font-size: 14px;
+  color: #2A545E;
+  line-height: 1.25;
+}
+
+.mama-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.mama-actions button {
+  min-height: 46px;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.mama-stamp {
+  display: inline-block;
+  padding: 4px 13px;
+  border-radius: 10px;
+  border: 2.5px solid #FFFDF7;
+  font-size: 15px;
+  font-weight: 900;
+  transform: rotate(-3deg);
+  box-shadow: 2px 3px 0 rgba(13, 25, 43, 0.26);
+}
+
+.mama-stamp[data-mama-outcome="win_chef"] {
+  background-color: #F2C14E;
+  color: #14233C;
+}
+
+.mama-stamp[data-mama-outcome="draw_cozy"] {
+  background-color: #3E8E7E;
+  color: #FFFDF7;
+}
+
+.mama-stamp[data-mama-outcome="funny_fail"] {
+  background-color: #D95C66;
+  color: #FFFDF7;
+}
+
+@media (max-height: 700px) {
+  .mama-pot-wrap {
+    max-width: 146px;
+  }
+  .mama-stage {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-phapa-sway,
+  .mama-steam-puff,
+  .fx-bb-layer,
+  .fx-bb-burst-layer {
+    animation: none !important;
+  }
+}

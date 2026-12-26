@@ -885,10 +885,243 @@ export function buildLiveFxLayer(bounds, streetY, bX, state, slotLeftX, floorTop
   lotteryStall.appendChild(thaiLabel(18, -40.5, 'สลาก', { size: 12, fill: P.paperWhite, weight: 900 }));
   fx.appendChild(lotteryStall);
 
+  // Helper: 3-Layer Stacked / Layered Billboard Cut-Paper Cloud (Zero blur/filter, GPU transform only)
+  const buildStackedBillboardPuff = (cx, cy, r, colors, phaseDelay = 0, extraClass = '') => {
+    const g = el('g', {
+      class: extraClass ? `fx-billboard-puff ${extraClass}` : 'fx-billboard-puff',
+      transform: `translate(${cx} ${cy})`,
+    });
+    const layers = [
+      { cls: 'is-back', rx: r * 1.18, ry: r * 0.82, dy: 2, fill: colors[0], op: 0.72, d: phaseDelay },
+      { cls: 'is-mid', rx: r * 0.92, ry: r * 0.68, dy: 0, fill: colors[1], op: 0.88, d: phaseDelay - 0.35 },
+      { cls: 'is-front', rx: r * 0.64, ry: r * 0.48, dy: -2, fill: colors[2], op: 0.96, d: phaseDelay - 0.7 },
+    ];
+    for (const ly of layers) {
+      const puff = el('path', {
+        class: `fx-bb-layer ${ly.cls}`,
+        d: `M${-ly.rx} ${ly.dy} Q${-ly.rx * 0.55} ${ly.dy - ly.ry * 1.35} ${ly.rx * 0.08} ${ly.dy - ly.ry * 0.88} T${ly.rx} ${ly.dy} Q0 ${ly.dy + ly.ry * 0.62} ${-ly.rx} ${ly.dy} Z`,
+        fill: ly.fill,
+        opacity: ly.op,
+        style: `--bb-d:${ly.d.toFixed(2)}s`,
+      });
+      g.appendChild(puff);
+    }
+    return g;
+  };
+
+  // 4c. White Edition FX #1: Paper-Cut Pha Pa Merit Tree + F1 Gold-Cream Garland (Zero Rebake!)
+  const isPhaPaNow = state?.majorEvent?.id === 'pha_pa_unity';
+  const phaPaTree = el('g', {
+    id: 'fx-phapa-tree',
+    display: isPhaPaNow ? 'inline' : 'none',
+    'pointer-events': 'none',
+  });
+  // Gold & cream triangular bunting strung across F1 front overhang
+  const phapaSpan = Math.min(bounds.buildingW, 280);
+  const phapaRopeY = streetY - 78;
+  phaPaTree.appendChild(el('path', {
+    d: `M${bX + 4} ${phapaRopeY} Q${bX + phapaSpan * 0.5} ${phapaRopeY + 12} ${bX + phapaSpan - 4} ${phapaRopeY}`,
+    fill: 'none',
+    stroke: P.paperWhite,
+    'stroke-width': 1.4,
+  }));
+  const phapaFlagCols = [P.mustard, P.paperWhite, '#F6D063', P.tealSoft];
+  const phapaFlagCount = Math.max(7, Math.floor(phapaSpan / 30));
+  for (let pi = 0; pi < phapaFlagCount; pi += 1) {
+    const t = (pi + 0.5) / phapaFlagCount;
+    const px = Math.round(bX + 6 + t * (phapaSpan - 12));
+    const sag = Math.round(Math.sin(t * Math.PI) * 6);
+    const py = phapaRopeY + 2 + sag;
+    phaPaTree.appendChild(el('polygon', {
+      class: 'fx-bunting-flag',
+      points: `${px - 5.5},${py} ${px + 5.5},${py} ${px},${py + 10}`,
+      fill: phapaFlagCols[pi % phapaFlagCols.length],
+      style: `--bunt-d:${(-0.18 * (pi % 4)).toFixed(2)}s`,
+    }));
+  }
+  // Merit tree pot & money branches centered on front sidewalk (in front of F1 slot 1, clear of 99/1 door & road!)
+  const treeG = el('g', { transform: `translate(${bX + 76} ${streetY + 18})` });
+  treeG.appendChild(el('ellipse', { cx: 18, cy: 2, rx: 16, ry: 3.8, fill: P.shadowSoft, opacity: 0.24 }));
+  // Stacked terracotta merit pot + gold rim
+  treeG.appendChild(paperShape('M8 -16 H28 L25 0 H11 Z', P.coral, { shadow: 1.5, rim: true, rimColor: P.paperWhite }));
+  treeG.appendChild(paperShape(RR(6, -20, 24, 5, 2), P.mustard, { shadow: 1, rim: true, rimColor: P.paperWhite }));
+  // Bamboo stem + branches + swaying banknotes
+  const branchG = el('g', { class: 'fx-phapa-sway' });
+  branchG.appendChild(l('M18 -19 V-50 M18 -30 L7 -39 M18 -30 L29 -39 M18 -40 L9 -47 M18 -40 L27 -47', P.woodDark, 2.2));
+  const bills = [
+    { x: 2, y: -44, rot: -16, fill: '#4E9A7A' },
+    { x: 25, y: -44, rot: 16, fill: P.coral },
+    { x: 4, y: -53, rot: -10, fill: '#6DA8B0' },
+    { x: 23, y: -53, rot: 10, fill: P.mustard },
+    { x: 13, y: -46, rot: -6, fill: '#4E9A7A' },
+  ];
+  for (const b of bills) {
+    branchG.appendChild(el('rect', {
+      x: b.x,
+      y: b.y,
+      width: 9,
+      height: 6,
+      rx: 1,
+      fill: b.fill,
+      stroke: P.paperWhite,
+      'stroke-width': 0.9,
+      transform: `rotate(${b.rot} ${b.x + 4.5} ${b.y + 3})`,
+    }));
+  }
+  // Golden Bodhi/marigold top finial
+  branchG.appendChild(el('polygon', { points: '18,-62 24,-54 18,-47 12,-54', fill: P.mustard }));
+  branchG.appendChild(el('circle', { cx: 18, cy: -54, r: 2.2, fill: P.paperWhite }));
+  treeG.appendChild(branchG);
+  // 3-Layer Stacked Billboard festive marigold sparkle puffs drifting above the merit tree
+  treeG.appendChild(buildStackedBillboardPuff(18, -68, 6.2, ['#F2C14E', '#FCE49E', '#FFFDF7'], 0, 'is-festive'));
+  // Crisp paper tag on pot
+  treeG.appendChild(paperShape(RR(2, -13, 32, 11, 2.5), P.paperWhite, { shadow: 1 }));
+  treeG.appendChild(thaiLabel(18, -5.5, 'ผ้าป่า', { size: 12, fill: P.coral, weight: 900 }));
+  phaPaTree.appendChild(treeG);
+  fx.appendChild(phaPaTree);
+
+  // 4d. White Edition FX #2: Soi 9 Sidewalk Market Booths, Fairy Lights & 3-Layer Grill Smoke (Zero Rebake!)
+  const isMarketNow = state?.majorEvent?.id === 'alley_market' && state?.majorEvent?.outcome !== 'declined';
+  const alleyMarket = el('g', {
+    id: 'fx-alley-market',
+    display: isMarketNow ? 'inline' : 'none',
+    'pointer-events': 'none',
+  });
+  const drawMarketBooth = (mx, my, tagText, accentCol, withGrillSmoke = false) => {
+    const booth = el('g', { transform: `translate(${mx} ${my})` });
+    booth.appendChild(el('ellipse', { cx: 28, cy: 2, rx: 30, ry: 4.5, fill: P.shadowSoft, opacity: 0.24 }));
+    // Wood poles + warm paper counter
+    booth.appendChild(l('M6 0 V-38 M50 0 V-38', P.woodDark, 2.6));
+    booth.appendChild(paperShape(RR(2, -20, 52, 20, 2.5), P.woodWarm, { shadow: 1.5, rim: true, rimColor: P.woodLight }));
+    booth.appendChild(el('rect', { x: 2, y: -20, width: 52, height: 5, rx: 1.5, fill: P.paperWhite }));
+    // Skewer tray & longan drink jar on counter
+    booth.appendChild(el('rect', { x: 8, y: -28, width: 16, height: 8, rx: 2, fill: accentCol }));
+    booth.appendChild(el('circle', { cx: 12, cy: -25, r: 2, fill: P.mustard }));
+    booth.appendChild(el('circle', { cx: 16, cy: -25, r: 2, fill: P.mustard }));
+    booth.appendChild(el('circle', { cx: 20, cy: -25, r: 2, fill: P.mustard }));
+    booth.appendChild(el('rect', { x: 34, y: -30, width: 11, height: 10, rx: 2.5, fill: '#F6D063', stroke: P.paperWhite, 'stroke-width': 1 }));
+    // 3-Layer Stacked Billboard meatball grill smoke puff (zero blur!)
+    if (withGrillSmoke) {
+      booth.appendChild(buildStackedBillboardPuff(16, -33, 6.8, ['#C8DCE0', '#E9F2F3', '#FFFDF7'], -0.2, 'is-smoke'));
+    }
+    // Mint & cream striped canopy awning
+    booth.appendChild(paperShape('M-2 -34 L5 -48 H51 L58 -34 Z', '#2A727E', { shadow: 1.5, rim: true, rimColor: P.paperWhite }));
+    booth.appendChild(el('polygon', { points: '10,-34 14,-48 23,-48 21,-34', fill: P.paperWhite }));
+    booth.appendChild(el('polygon', { points: '35,-34 33,-48 42,-48 46,-34', fill: P.paperWhite }));
+    // Warm fairy bulbs under awning
+    for (let bi = 0; bi < 4; bi += 1) {
+      booth.appendChild(el('circle', {
+        class: 'fx-neon-bulb',
+        cx: 10 + bi * 12,
+        cy: -31.5,
+        r: 2.2,
+        fill: '#FFE594',
+        style: `--bulb-d:${(-0.35 * bi).toFixed(2)}s`,
+      }));
+    }
+    // Sign tag on counter front
+    booth.appendChild(paperShape(RR(9, -14, 38, 11, 2.5), P.paperWhite, { shadow: 1 }));
+    booth.appendChild(thaiLabel(28, -6.5, tagText, { size: 12, fill: '#1D3C52', weight: 900 }));
+    return booth;
+  };
+  // Front-and-center on F1 sidewalk (slots 1-2, clear of 99/1 door & asphalt road at streetY + 40!)
+  const mBooth1X = bX + 82;
+  const mBooth2X = bX + 182;
+  const mBoothY = streetY + 19;
+  // Warm catenary fairy-light garland connecting the two striped booths
+  alleyMarket.appendChild(el('path', {
+    d: `M${mBooth1X + 52} ${mBoothY - 38} Q${mBooth1X + 76} ${mBoothY - 26} ${mBooth2X + 4} ${mBoothY - 38}`,
+    fill: 'none',
+    stroke: P.paperWhite,
+    'stroke-width': 1.3,
+  }));
+  for (let li = 0; li < 4; li += 1) {
+    const lt = (li + 1) / 5;
+    const lx = Math.round(mBooth1X + 52 + lt * (mBooth2X + 4 - (mBooth1X + 52)));
+    const ly = Math.round(mBoothY - 38 + Math.sin(lt * Math.PI) * 6.5);
+    alleyMarket.appendChild(el('circle', {
+      class: 'fx-neon-bulb',
+      cx: lx,
+      cy: ly + 2,
+      r: 2.4,
+      fill: li % 2 === 0 ? '#FFE594' : P.coral,
+      style: `--bulb-d:${(-0.28 * li).toFixed(2)}s`,
+    }));
+  }
+  alleyMarket.appendChild(drawMarketBooth(mBooth1X, mBoothY, 'ลูกชิ้น', P.coral, true));
+  alleyMarket.appendChild(drawMarketBooth(mBooth2X, mBoothY, 'ตลาดนัด', '#3E8E7E', false));
+  fx.appendChild(alleyMarket);
+
+  // 4e. White Edition FX #3: Late-Night Mama Cup Mini Banner + 3-Layer Stacked Steam over F1 (Zero Rebake!)
+  const isMamaNow = Boolean(state?.mamaCupActive);
+  const mamaFx = el('g', {
+    id: 'fx-mama-cup',
+    transform: `translate(${bX + 94} ${streetY - 64})`,
+    display: isMamaNow ? 'inline' : 'none',
+    'pointer-events': 'none',
+  });
+  // 3-Layer Stacked Billboard steam puffs rising above the F1 noodle banner
+  mamaFx.appendChild(buildStackedBillboardPuff(16, -12, 6.4, ['#D5E6E8', '#F2EFE6', '#FFFDF7'], 0, 'is-steam'));
+  mamaFx.appendChild(buildStackedBillboardPuff(40, -14, 5.8, ['#D5E6E8', '#F2EFE6', '#FFFDF7'], -0.65, 'is-steam'));
+  mamaFx.appendChild(paperShape(RR(0, -4, 56, 16, 4), P.mustard, { shadow: 1.5, rim: true, rimColor: P.paperWhite }));
+  mamaFx.appendChild(thaiLabel(28, 7.5, 'ศึกมาม่า', { size: 12, fill: '#14233C', weight: 900 }));
+  fx.appendChild(mamaFx);
+
   // 5. Live SVG Juice & Room Highlight container (never invalidates Baked Canvas @2x)
   fx.appendChild(el('g', { id: 'fx-juice-layer', 'pointer-events': 'none' }));
 
   return fx;
+}
+
+/**
+ * Spawns a reusable Zero-Rebake 3-Layer Stacked / Layered Billboard paper-cut burst
+ * inside `#fx-juice-layer` (for room build/expand dust, underground dig, emergency smoke, or Pha Pa confetti).
+ * Pure SVG DOM, zero <filter>, zero blur, GPU transform/opacity only, auto-cleans after 850ms.
+ * @param {Element} worldEl
+ * @param {number} x
+ * @param {number} y
+ * @param {'dust'|'smoke'|'confetti'|'steam'} preset
+ */
+export function spawnStackedBillboardBurst(worldEl, x, y, preset = 'dust') {
+  if (!worldEl || typeof worldEl.querySelector !== 'function') return null;
+  const juiceLayer = worldEl.querySelector('#fx-juice-layer');
+  if (!juiceLayer) return null;
+
+  const palettes = {
+    dust: ['#C9B799', '#E8D8BA', '#FFFDF7'],
+    smoke: ['#6A7D8E', '#A8BCC5', '#E8F0F2'],
+    confetti: ['#D95C66', '#F2C14E', '#FFFDF7'],
+    steam: ['#C8DCE0', '#EFEBE0', '#FFFDF7'],
+  };
+  const cols = palettes[preset] || palettes.dust;
+
+  const burst = el('g', {
+    class: `fx-billboard-burst is-${preset}`,
+    transform: `translate(${Math.round(x)} ${Math.round(y)})`,
+    'pointer-events': 'none',
+  });
+
+  const clouds = [
+    { cls: 'is-back', dx: -14, dy: 4, r: 16, fill: cols[0], delay: '0s' },
+    { cls: 'is-mid', dx: 12, dy: -2, r: 14, fill: cols[1], delay: '0.07s' },
+    { cls: 'is-front', dx: 0, dy: -8, r: 11.5, fill: cols[2], delay: '0.14s' },
+  ];
+  for (const c of clouds) {
+    burst.appendChild(el('path', {
+      class: `fx-bb-burst-layer ${c.cls}`,
+      d: `M${c.dx - c.r} ${c.dy} Q${c.dx - c.r * 0.55} ${c.dy - c.r * 1.25} ${c.dx + c.r * 0.1} ${c.dy - c.r * 0.8} T${c.dx + c.r} ${c.dy} Q${c.dx} ${c.dy + c.r * 0.65} ${c.dx - c.r} ${c.dy} Z`,
+      fill: c.fill,
+      style: `--burst-d:${c.delay}`,
+    }));
+  }
+
+  juiceLayer.appendChild(burst);
+  if (typeof setTimeout === 'function') {
+    setTimeout(() => {
+      if (burst.parentNode) burst.parentNode.removeChild(burst);
+    }, 850);
+  }
+  return burst;
 }
 
 /** Toggles #fx-lottery-stall visibility on Live FX without rebuilding or rebaking #world */
@@ -896,6 +1129,40 @@ export function syncLotteryStallFx(worldEl, isLotteryActive) {
   if (!worldEl || typeof worldEl.querySelector !== 'function') return;
   const stall = worldEl.querySelector('#fx-lottery-stall');
   if (stall) stall.setAttribute('display', isLotteryActive ? 'inline' : 'none');
+}
+
+/** Toggles #fx-phapa-tree visibility on Live FX without rebuilding or rebaking #world */
+export function syncPhaPaTreeFx(worldEl, isActive) {
+  if (!worldEl || typeof worldEl.querySelector !== 'function') return;
+  const node = worldEl.querySelector('#fx-phapa-tree');
+  if (node) node.setAttribute('display', isActive ? 'inline' : 'none');
+}
+
+/** Toggles #fx-alley-market visibility on Live FX without rebuilding or rebaking #world */
+export function syncAlleyMarketFx(worldEl, isActive) {
+  if (!worldEl || typeof worldEl.querySelector !== 'function') return;
+  const node = worldEl.querySelector('#fx-alley-market');
+  if (node) node.setAttribute('display', isActive ? 'inline' : 'none');
+}
+
+/** Toggles #fx-mama-cup visibility on Live FX without rebuilding or rebaking #world */
+export function syncMamaCupFx(worldEl, isActive) {
+  if (!worldEl || typeof worldEl.querySelector !== 'function') return;
+  const node = worldEl.querySelector('#fx-mama-cup');
+  if (node) node.setAttribute('display', isActive ? 'inline' : 'none');
+}
+
+/** Convenience helper to sync all White Edition Zero-Rebake props from game state */
+export function syncWhiteEditionFx(worldEl, state) {
+  const majorId = state?.majorEvent?.id || '';
+  const declined = state?.majorEvent?.outcome === 'declined';
+  const mamaActive = Boolean(
+    state?.mamaCupActive
+    || (state?.mamaCupWeek > 0 && state?.mamaCupWeek === state?.week && state?.mamaCupRoundsThisWeek > 0),
+  );
+  syncPhaPaTreeFx(worldEl, majorId === 'pha_pa_unity');
+  syncAlleyMarketFx(worldEl, majorId === 'alley_market' && !declined);
+  syncMamaCupFx(worldEl, mamaActive);
 }
 
 /**

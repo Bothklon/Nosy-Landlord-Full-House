@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.33';
+export const GAME_VERSION = '0.3.34';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -1092,7 +1092,7 @@ export function createInitialState(seedOrOpts = 20261221) {
   };
 }
 
-function pushLog(state, text, kind = 'info') {
+export function pushLog(state, text, kind = 'info') {
   state.logs = [{ week: state.week, kind, text: String(text || '') }, ...(state.logs || [])].slice(0, 40);
 }
 
@@ -1554,7 +1554,7 @@ export function canReplyJuristicChat(msg) {
   return getChatActionProfile(msg) !== 'none';
 }
 
-function pushChat(state, opts) {
+export function pushChat(state, opts) {
   const kind = String(opts?.kind || 'info');
   const isSysNotice = isSystemChatNotice({
     kind,
@@ -4530,6 +4530,19 @@ export function dismissPendingEvent(state) {
   return { ok: true, state: next };
 }
 
+export function formatRoomNumber(roomOrState, roomId = null) {
+  let rm = roomOrState;
+  if (roomOrState && typeof roomOrState === 'object' && roomOrState.rooms && roomId) {
+    rm = roomOrState.rooms[roomId] || null;
+  }
+  if (rm && typeof rm === 'object' && Number.isFinite(Number(rm.floor))) {
+    const fl = Math.max(1, Math.floor(Number(rm.floor)));
+    const sl = Math.max(0, Math.floor(Number(rm.slot) || 0)) + 1;
+    return `${fl}${String(sl).padStart(2, '0')}`;
+  }
+  return 'ซอย 9';
+}
+
 function formatRoomTag(room) {
   return room ? `F${room.floor}-ช่อง ${room.slot + 1}` : 'ข้างห้อง';
 }
@@ -5892,7 +5905,278 @@ const DEFAULT_MAJOR_EVENTS = [
     desc: 'ลูกบ้านตั้งวงแชร์ 3 สัปดาห์ในแชทกลุ่ม ต้นวงหวานเจี๊ยบแต่ต้องจับตาดูว่าท้าวแชร์จะจ่ายครบหรือหอบเงินหนีตอนตีสาม!',
     maxStages: 3,
   },
+  {
+    id: 'pha_pa_unity',
+    title: 'ทอดผ้าป่าสามัคคีซอย 9',
+    desc: 'ลูกบ้านชวนตั้งพุ่มผ้าป่าหน้าหอ 2 สัปดาห์ หวังทำบุญเสริมดวงทั้งตึก แถมช่วยให้ภาพลักษณ์หอดูใสสะอาดขึ้นทันตา',
+    maxStages: 2,
+  },
+  {
+    id: 'alley_market',
+    title: 'ตลาดนัดหน้าตึกซอย 9',
+    desc: 'ลูกบ้านชวนเปิดลานหน้าหอตั้งแผงขายของวันหยุด ทั้งลูกชิ้นปิ้ง ยำมาม่า เสื้อผ้ามือสอง เก็บค่าแผงถูกกฎหมายแถมคึกคักทั้งซอย',
+    maxStages: 2,
+  },
 ];
+
+export const PHAPA_JOIN_COST = 800;
+export const PHAPA_LEAD_COST = 2500;
+export const ALLEY_MARKET_BOOST_COST = 450;
+
+function pickWhiteEventHost(next, tag) {
+  const occupied = Object.values(next.rooms || {})
+    .filter((r) => r && r.householdId && isShareHostRoomActive(next, r.id))
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (occupied.length === 0) return { roomId: null, roomNo: null, name: 'ลูกบ้านซอย 9' };
+  const h = chatStableHash(`${next.seed}:${next.week}:${tag}`);
+  const rm = occupied[h % occupied.length];
+  const roomNo = formatRoomNumber(rm);
+  const hh = next.households?.[rm.householdId];
+  const lead = hh?.memberIds?.map((pid) => next.persons?.[pid]).find((p) => p && p.status === 'active') || null;
+  return {
+    roomId: rm.id,
+    roomNo,
+    name: lead ? `${lead.name} (ห้อง ${roomNo})` : `ลูกบ้านห้อง ${roomNo}`,
+  };
+}
+
+function initPhaPaUnityStage1(next, majorObj) {
+  const host = pickWhiteEventHost(next, 'phapa_init');
+  majorObj.hostRoomId = host.roomId;
+  majorObj.hostRoomNo = host.roomNo;
+  majorObj.outcome = null;
+  majorObj.committedRoll = chatStableHash(`${next.seed}:${next.week}:phapa_commit`) % 100;
+  majorObj.desc = host.roomNo
+    ? `ห้อง ${host.roomNo} ชวนลูกบ้านตั้งพุ่มผ้าป่าหน้าหอ 2 สัปดาห์ หวังทำบุญเสริมดวงทั้งตึก แถมช่วยให้ภาพลักษณ์หอดูใสสะอาดขึ้นทันตา`
+    : 'ลูกบ้านชวนตั้งพุ่มผ้าป่าหน้าหอ 2 สัปดาห์ หวังทำบุญเสริมดวงทั้งตึก แถมช่วยให้ภาพลักษณ์หอดูใสสะอาดขึ้นทันตา';
+
+  pushChat(next, {
+    channel: 'group',
+    kind: 'praise',
+    senderName: host.name,
+    roomId: host.roomId,
+    text: 'ชวนชาวซอย 9 ร่วมบุญผ้าป่าสามัคคีจ้า ตั้งพุ่มไว้โถงชั้น 1 แล้ว แบงก์ยี่สิบ แบงก์ร้อย เสียบได้หมดตามกำลังศรัทธาเลย',
+    threadStatus: null,
+    meta: { whiteEdition: true, eventId: 'pha_pa_unity', stage: 1 },
+  });
+  const neighborLines = [
+    'ขอเสียบแบงก์แดงก่อนเลย สาธุ ขอให้งวดนี้ไม่ค้างค่าเช่า',
+    'นิติร่วมด้วยไหม เผื่อหอเราจะได้ดูเป็นหอสายบุญกับเขาบ้าง',
+  ];
+  const nIdx = chatStableHash(`${next.seed}:${next.week}:phapa_nb`) % neighborLines.length;
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: 'ลูกบ้านซอย 9',
+    roomId: null,
+    text: neighborLines[nIdx],
+    threadStatus: null,
+    meta: { whiteEdition: true, eventId: 'pha_pa_unity', stage: 1 },
+  });
+}
+
+function resolvePhaPaUnityStage2(next) {
+  const ev = next.majorEvent;
+  if (!ev || ev.id !== 'pha_pa_unity') return;
+  const chosen = ev.chosen || 'allow_phapa';
+  const roll = Number.isInteger(ev.committedRoll)
+    ? ev.committedRoll
+    : (chatStableHash(`${next.seed}:${next.week}:phapa_commit_fb`) % 100);
+  const activePersons = Object.values(next.persons || {}).filter((p) => p && p.status === 'active');
+  const hostRoomLabel = ev.hostRoomNo || (ev.hostRoomId ? formatRoomNumber(next, ev.hostRoomId) : 'ซอย 9');
+
+  let outcome = 'phapa_warm';
+  let summary = '';
+  let chatText = '';
+
+  if (chosen === 'lead_phapa') {
+    if (roll < 65) {
+      outcome = 'phapa_blessed';
+      next.heat = clamp(safeNum(next.heat, 0) - 5, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 5, 0, 100);
+      next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.15, next);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 5, 0, 100);
+      summary = 'ยอดผ้าป่าซอย 9 ทะลุเป้า! ทั้งซอยชื่นชมหอพักใจบุญ ตำรวจและนักข่าวลดความเพ่งเล็งลงฮวบ (เพ่งเล็ง -5%, เพจแฉ -5%, อารมณ์ +5, เรตติ้ง +0.15)';
+      chatText = 'แห่พุ่มสนุกมาก! ชาวบ้านแถวนี้ชมใหญ่เลยว่าหอเราสามัคคี';
+    } else {
+      outcome = 'phapa_chaotic';
+      next.heat = clamp(safeNum(next.heat, 0) - 3, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 3, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 8, 0, 100);
+      summary = 'ขบวนกลองยาวคึกเกินเบอร์จนแมวหน้าหอตกใจวิ่งหนี แต่ชาวซอยหัวเราะชอบใจ จบงานแบบอิ่มบุญแถมขำทั้งตึก (เพ่งเล็ง -3%, เพจแฉ -3%, อารมณ์ +8)';
+      chatText = `ขำไม่ไหว พี่ห้อง ${hostRoomLabel} รำเพลินจนรองเท้าแตะหลุดไปข้างนึง`;
+    }
+  } else if (chosen === 'join_phapa') {
+    if (roll < 55) {
+      outcome = 'phapa_blessed';
+      next.heat = clamp(safeNum(next.heat, 0) - 4, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 4, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 4, 0, 100);
+      summary = 'ยอดผ้าป่าซอย 9 ทะลุเป้า! ทั้งซอยชื่นชมหอพักใจบุญ ตำรวจและนักข่าวลดความเพ่งเล็งลงฮวบ (เพ่งเล็ง -4%, เพจแฉ -4%, อารมณ์ +4)';
+      chatText = 'ทำบุญเสร็จรู้สึกดวงดีขึ้นเยอะเลย เดี๋ยวโอนค่าเช่าตรงเวลาให้เลยนะ';
+    } else {
+      outcome = 'phapa_warm';
+      next.heat = clamp(safeNum(next.heat, 0) - 2, 0, 100);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 4, 0, 100);
+      summary = 'ส่งมอบพุ่มผ้าป่าเรียบร้อย บรรยากาศในหออบอุ่นและเป็นกันเองมากขึ้น (เพ่งเล็ง -2%, เพจแฉ -2%, อารมณ์ +4)';
+      chatText = 'ส่งพุ่มเรียบร้อยจ้า อนุโมทนาบุญกับทุกห้องนะ';
+    }
+  } else {
+    outcome = 'phapa_warm';
+    next.heat = clamp(safeNum(next.heat, 0) - 1, 0, 100);
+    next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+    for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 3, 0, 100);
+    summary = 'ส่งมอบพุ่มผ้าป่าเรียบร้อย บรรยากาศในหออบอุ่นและเป็นกันเองมากขึ้น (เพ่งเล็ง -1%, เพจแฉ -2%, อารมณ์ +3)';
+    chatText = 'ส่งพุ่มเรียบร้อยจ้า อนุโมทนาบุญกับทุกห้องนะ';
+  }
+
+  next.majorEvent = {
+    ...ev,
+    stage: 2,
+    pendingChoice: false,
+    outcome,
+    desc: summary,
+    summary,
+  };
+  pushChat(next, {
+    channel: 'group',
+    kind: 'praise',
+    senderName: ev.hostRoomNo ? `ห้อง ${ev.hostRoomNo}` : (ev.hostRoomId ? `ห้อง ${formatRoomNumber(next, ev.hostRoomId)}` : 'ลูกบ้านซอย 9'),
+    roomId: ev.hostRoomId || null,
+    text: chatText,
+    threadStatus: null,
+    meta: { whiteEdition: true, eventId: 'pha_pa_unity', stage: 2, outcome },
+  });
+  pushLog(next, `หอซอย 9 น้ำใจงาม! จัดทอดผ้าป่าสามัคคีสุดคึกคัก: ${summary}`, 'event');
+}
+
+function initAlleyMarketStage1(next, majorObj) {
+  const host = pickWhiteEventHost(next, 'market_init');
+  majorObj.hostRoomId = host.roomId;
+  majorObj.hostRoomNo = host.roomNo;
+  majorObj.outcome = null;
+  majorObj.marketIncome = 0;
+  majorObj.committedRoll = chatStableHash(`${next.seed}:${next.week}:market_commit`) % 100;
+  majorObj.desc = host.roomNo
+    ? `ลูกบ้านห้อง ${host.roomNo} ชวนเปิดลานหน้าหอตั้งแผงขายของวันหยุด ทั้งลูกชิ้นปิ้ง ยำมาม่า เสื้อผ้ามือสอง เก็บค่าแผงถูกกฎหมายแถมคึกคักทั้งซอย`
+    : 'ลูกบ้านชวนเปิดลานหน้าหอตั้งแผงขายของวันหยุด ทั้งลูกชิ้นปิ้ง ยำมาม่า เสื้อผ้ามือสอง เก็บค่าแผงถูกกฎหมายแถมคึกคักทั้งซอย';
+
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: host.name,
+    roomId: host.roomId,
+    text: 'นิติ! เสาร์-อาทิตย์นี้ขอเปิดตลาดนัดเล็กๆ หน้าตึกได้ไหม มีคนอยากขายลูกชิ้นปิ้ง น้ำลำไย กับเสื้อผ้ามือสองเพียบเลย',
+    threadStatus: null,
+    meta: { whiteEdition: true, eventId: 'alley_market', stage: 1 },
+  });
+  const neighborLines = [
+    'ขอจอง 1 ล็อกจ้า จะเอายำวุ้นเส้นสูตรเด็ดมาขาย หารายได้เสริมจ่ายค่าเช่า',
+    'ดีเลย ไม่ต้องเดินไกลไปปากซอย ของกินหน้าหอคือสวรรค์',
+  ];
+  const nIdx = chatStableHash(`${next.seed}:${next.week}:market_nb`) % neighborLines.length;
+  pushChat(next, {
+    channel: 'group',
+    kind: 'note',
+    senderName: 'ลูกบ้านซอย 9',
+    roomId: null,
+    text: neighborLines[nIdx],
+    threadStatus: null,
+    meta: { whiteEdition: true, eventId: 'alley_market', stage: 1 },
+  });
+}
+
+function resolveAlleyMarketStage2(next) {
+  const ev = next.majorEvent;
+  if (!ev || ev.id !== 'alley_market') return;
+  const chosen = ev.chosen || 'open_market';
+  if (chosen === 'decline_market') {
+    next.majorEvent = null;
+    next.majorEventCooldown = Math.max(8, Math.floor(safeNum(next.majorEventCooldown, 0)));
+    return;
+  }
+
+  const roll = Number.isInteger(ev.committedRoll)
+    ? ev.committedRoll
+    : (chatStableHash(`${next.seed}:${next.week}:market_commit_fb`) % 100);
+  const activePersons = Object.values(next.persons || {}).filter((p) => p && p.status === 'active');
+  const occupiedCount = Object.values(next.rooms || {}).filter((r) => r && r.householdId).length;
+  const baseFee = Math.min(2400, Math.max(800, occupiedCount * 240));
+
+  let outcome = 'market_chill';
+  let income = baseFee;
+  let summary = '';
+  let chatText = '';
+
+  if (chosen === 'boost_market') {
+    if (roll < 65) {
+      outcome = 'market_boom';
+      income = Math.round(baseFee * 2.1);
+      next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.15, next);
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 6, 0, 100);
+      summary = `ตลาดนัดหน้าตึกคนแน่นซอย! ลูกบ้านขายเกลี้ยงแผง นิติรับส่วนแบ่งค่าแผงถูกกฎหมาย ${income.toLocaleString()} บาท แถมมีคนแอบปิ๊งกันหน้าแผงลูกชิ้น (อารมณ์ +6, เพจแฉ -2%, เรตติ้ง +0.15)`;
+      chatText = 'ลูกชิ้นหมดตั้งแต่สองทุ่ม! ขอบคุณนิติมาก เดือนนี้มีเงินจ่ายค่าเช่าสบายเลย';
+    } else if (roll < 85) {
+      outcome = 'market_chill';
+      income = Math.round(baseFee * 1.4);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 4, 0, 100);
+      summary = `ขายได้เรื่อยๆ บรรยากาศเป็นกันเอง นิติรับค่าแผง ${income.toLocaleString()} บาท และทุกคนแฮปปี้กับของกินหน้าหอ (อารมณ์ +4)`;
+      chatText = 'ไฟราวหน้าตึกสวยมาก คนซอยข้างๆ ยังมาเดินเลย';
+    } else {
+      outcome = 'market_rain';
+      income = Math.round(baseFee * 0.8);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 9, 0, 100);
+      summary = `ฝนดันตกตอนทุ่มตรง! ทุกคนรีบช่วยกันขนแผงหลบเข้าโถงชั้น 1 กลายเป็นวงกินลูกชิ้นกับน้ำลำไยร่วมกัน (รับค่าแผง ${income.toLocaleString()} บ., อารมณ์ +9 ทั้งตึก)`;
+      chatText = 'เปียกหมดเลยแต่โคตรสนุก! นั่งกินยำมาม่าหน้าโถงชั้น 1 กันทั้งหอ อบอุ่นเฉย';
+    }
+  } else {
+    if (roll < 30) {
+      outcome = 'market_boom';
+      income = Math.round(baseFee * 1.35);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 5, 0, 100);
+      summary = `ตลาดนัดหน้าตึกคนแน่นซอย! ลูกบ้านขายเกลี้ยงแผง นิติรับส่วนแบ่งค่าแผงถูกกฎหมาย ${income.toLocaleString()} บาท (อารมณ์ +5)`;
+      chatText = 'ลูกชิ้นหมดตั้งแต่สองทุ่ม! ขอบคุณนิติมาก เดือนนี้มีเงินจ่ายค่าเช่าสบายเลย';
+    } else if (roll < 80) {
+      outcome = 'market_chill';
+      income = baseFee;
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 3, 0, 100);
+      summary = `ขายได้เรื่อยๆ บรรยากาศเป็นกันเอง นิติรับค่าแผง ${income.toLocaleString()} บาท และทุกคนแฮปปี้กับของกินหน้าหอ (อารมณ์ +3)`;
+      chatText = 'ได้ค่าขนมกรุบกริบ แถมได้นั่งเม้าท์กับข้างห้อง สนุกดี';
+    } else {
+      outcome = 'market_rain';
+      income = Math.round(baseFee * 0.5);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 7, 0, 100);
+      summary = `ฝนดันตกตอนทุ่มตรง! ทุกคนรีบช่วยกันขนแผงหลบเข้าโถงชั้น 1 กลายเป็นวงกินลูกชิ้นกับน้ำลำไยร่วมกัน (รับค่าแผง ${income.toLocaleString()} บ., อารมณ์ +7 ทั้งตึก)`;
+      chatText = 'เปียกหมดเลยแต่โคตรสนุก! นั่งกินยำมาม่าหน้าโถงชั้น 1 กันทั้งหอ อบอุ่นเฉย';
+    }
+  }
+
+  // Legal stall rent income (never touches bribePool)
+  next.cash = Math.round(safeNum(next.cash, 0) + income);
+  next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + income);
+
+  next.majorEvent = {
+    ...ev,
+    stage: 2,
+    pendingChoice: false,
+    outcome,
+    marketIncome: income,
+    desc: summary,
+    summary,
+  };
+  pushChat(next, {
+    channel: 'group',
+    kind: 'praise',
+    senderName: ev.hostRoomNo ? `ห้อง ${ev.hostRoomNo}` : (ev.hostRoomId ? `ห้อง ${formatRoomNumber(next, ev.hostRoomId)}` : 'ลูกบ้านซอย 9'),
+    roomId: ev.hostRoomId || null,
+    text: chatText,
+    threadStatus: null,
+    meta: { whiteEdition: true, eventId: 'alley_market', stage: 2, outcome, income },
+  });
+  pushLog(next, `คึกคักทั้งซอย! ตลาดนัดหน้าหอพักซอย 9: ${summary}`, 'event');
+}
 
 const SHARE_CIRCLE_INSTALLMENT = 600;
 const SHARE_CIRCLE_PAYOUT = 2400;
@@ -6703,6 +6987,20 @@ export function getMajorEventChoices(state, eventId) {
       { id: 'join_hand', label: `นิติลงร่วมวง 1 มือ (งวดแรก ${inst.toLocaleString()} บ. · รวม 2 งวด ลุ้นเปีย ${pay.toLocaleString()} บ.)`, cost: inst, cls: 'btn-ghost' },
     ];
   }
+  if (eventId === 'pha_pa_unity') {
+    return [
+      { id: 'allow_phapa', label: 'ให้ตั้งพุ่มเฉยๆ (ฟรี · ได้ภาพลักษณ์ดีเบาๆ)', cost: 0, cls: 'btn-ghost' },
+      { id: 'join_phapa', label: `ร่วมสมทบทุนสร้างบุญ (${PHAPA_JOIN_COST.toLocaleString()} บ. · ลดสายตาตำรวจและนักข่าว)`, cost: PHAPA_JOIN_COST, cls: 'btn-sage' },
+      { id: 'lead_phapa', label: `เป็นเจ้าภาพ + กลองยาว (${PHAPA_LEAD_COST.toLocaleString()} บ. · ล้างสายตาตำรวจแรง + อารมณ์พุ่ง)`, cost: PHAPA_LEAD_COST, cls: 'btn-primary' },
+    ];
+  }
+  if (eventId === 'alley_market') {
+    return [
+      { id: 'decline_market', label: 'งดจัด กลัวขวางทางรถ (ฟรี · ถนนโล่ง แต่ลูกบ้านเสียดายนิดหน่อย)', cost: 0, cls: 'btn-ghost' },
+      { id: 'open_market', label: 'อนุมัติ เก็บค่าแผงเบาๆ (ฟรี · รับค่าแผงถูกกฎหมาย + อารมณ์ลูกบ้านเพิ่ม)', cost: 0, cls: 'btn-sage' },
+      { id: 'boost_market', label: `ติดไฟราว + โปรโมทซอย (${ALLEY_MARKET_BOOST_COST.toLocaleString()} บ. · ลุ้นค่าแผงก้อนโต + สปาร์กคู่รัก)`, cost: ALLEY_MARKET_BOOST_COST, cls: 'btn-primary' },
+    ];
+  }
   return [];
 }
 
@@ -6857,6 +7155,45 @@ export function resolveMajorEvent(state, choiceId) {
       next.majorEvent = { ...next.majorEvent, stage: safeNum(next.majorEvent.maxStages, 3), outcome: 'frozen_saved' };
     } else if (choiceId === 'let_run') {
       summary = 'นิติเลือกรอดูท่าทีต่อจนถึงวันปิดวงสัปดาห์หน้า';
+    }
+  } else if (ev.id === 'pha_pa_unity') {
+    const replySender = ev.hostRoomId ? `ห้อง ${ev.hostRoomId}` : 'ลูกบ้านซอย 9';
+    if (choiceId === 'allow_phapa') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) - 1, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 2, 0, 100);
+      summary = 'อนุญาตให้ตั้งพุ่มผ้าป่าตรงโถงชั้น 1 (เพจแฉ -2%, เพ่งเล็ง -1%, อารมณ์ +2) รอสรุปยอดบุญสัปดาห์หน้า';
+      pushChat(next, { channel: 'group', kind: 'praise', senderName: replySender, roomId: ev.hostRoomId || null, text: 'รับทราบจ้า เดี๋ยวจัดวางพุ่มให้เรียบร้อยไม่บังทางเดินเลย', threadStatus: null, meta: { whiteEdition: true, eventId: 'pha_pa_unity', choiceId } });
+    } else if (choiceId === 'join_phapa') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 5, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) - 4, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 5, 0, 100);
+      summary = `นิติร่วมสมทบทุนผ้าป่า ${cost.toLocaleString()} บาท พุ่มแน่นขึ้นทันตา (เพจแฉ -5%, เพ่งเล็ง -4%, อารมณ์ +5)`;
+      pushChat(next, { channel: 'group', kind: 'praise', senderName: replySender, roomId: ev.hostRoomId || null, text: 'อนุโมทนาบุญกับนิติด้วย! พุ่มดูแน่นขึ้นทันตาเลย', threadStatus: null, meta: { whiteEdition: true, eventId: 'pha_pa_unity', choiceId } });
+    } else if (choiceId === 'lead_phapa') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 8, 0, 100);
+      next.heat = clamp(safeNum(next.heat, 0) - 7, 0, 100);
+      next.mapRating = clampMapRating(safeNum(next.mapRating, 4.2) + 0.15, next);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 8, 0, 100);
+      summary = `นิติเป็นเจ้าภาพพุ่มใหญ่ + กลองยาว (${cost.toLocaleString()} บาท) ทั้งซอยฮือฮา (เพจแฉ -8%, เพ่งเล็ง -7%, อารมณ์ +8, เรตติ้ง +0.15)`;
+      pushChat(next, { channel: 'group', kind: 'praise', senderName: replySender, roomId: ev.hostRoomId || null, text: 'โอ้โห นิติสายเปย์สายบุญ! เดี๋ยวเตรียมผ้าขาวม้าออกมารำหน้าพุ่มเลย', threadStatus: null, meta: { whiteEdition: true, eventId: 'pha_pa_unity', choiceId } });
+    }
+  } else if (ev.id === 'alley_market') {
+    const replySender = ev.hostRoomId ? `ห้อง ${ev.hostRoomId}` : 'ลูกบ้านซอย 9';
+    if (choiceId === 'decline_market') {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) - 2, 0, 100);
+      summary = 'งดจัดตลาดนัดหน้าตึกรอบนี้ ถนนหน้าหอโล่งแต่ลูกบ้านแอบเสียดาย (อารมณ์ -2)';
+      next.majorEvent = { ...next.majorEvent, stage: safeNum(next.majorEvent.maxStages, 2), outcome: 'declined' };
+      pushChat(next, { channel: 'group', kind: 'note', senderName: replySender, roomId: ev.hostRoomId || null, text: 'เสียดายจัง ไว้รอบหน้าค่อยขอใหม่นะนิติ', threadStatus: null, meta: { whiteEdition: true, eventId: 'alley_market', choiceId } });
+    } else if (choiceId === 'open_market') {
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 3, 0, 100);
+      summary = 'อนุมัติเปิดตลาดนัดหน้าตึก เก็บค่าแผงเบาๆ (อารมณ์ +3) รอสรุปยอดค่าแผงสัปดาห์หน้า';
+      pushChat(next, { channel: 'group', kind: 'praise', senderName: replySender, roomId: ev.hostRoomId || null, text: 'เย้! ขอบคุณนิติ เดี๋ยวแถมลูกชิ้นปิ้งให้ไม้หนึ่งเลย', threadStatus: null, meta: { whiteEdition: true, eventId: 'alley_market', choiceId } });
+    } else if (choiceId === 'boost_market') {
+      next.pageRisk = clamp(safeNum(next.pageRisk, 0) - 2, 0, 100);
+      for (const p of activePersons) p.mood = clamp(safeNum(p.mood, 50) + 5, 0, 100);
+      summary = `นิติลงทุนติดไฟราว + โปรโมทซอย (${cost.toLocaleString()} บาท · อารมณ์ +5, เพจแฉ -2%) รอลุ้นยอดขายเกลี้ยงแผงสัปดาห์หน้า!`;
+      pushChat(next, { channel: 'group', kind: 'praise', senderName: replySender, roomId: ev.hostRoomId || null, text: 'โห นิติมืออาชีพมาก! อย่างนี้ขายดีเทน้ำเทท่าแน่', threadStatus: null, meta: { whiteEdition: true, eventId: 'alley_market', choiceId } });
     }
   }
 
@@ -9173,6 +9510,10 @@ export function tickWeek(state) {
     } else if (next.majorEvent.id === 'share_circle' && curStage < maxStages) {
       if (curStage === 1) advanceShareCircleStage2(next);
       else resolveShareCircleStage3(next);
+    } else if (next.majorEvent.id === 'pha_pa_unity' && curStage < maxStages) {
+      resolvePhaPaUnityStage2(next);
+    } else if (next.majorEvent.id === 'alley_market' && curStage < maxStages) {
+      resolveAlleyMarketStage2(next);
     } else if (curStage >= maxStages || !next.majorEvent.pendingChoice) {
       next.majorEvent = null;
       next.majorEventCooldown = Math.max(8, Math.floor(safeNum(next.majorEventCooldown, 0)));
@@ -9221,6 +9562,10 @@ export function tickWeek(state) {
         initLotteryFrenzyStage1(next, next.majorEvent);
       } else if (pickedMajor.id === 'share_circle') {
         initShareCircleStage1(next, next.majorEvent);
+      } else if (pickedMajor.id === 'pha_pa_unity') {
+        initPhaPaUnityStage1(next, next.majorEvent);
+      } else if (pickedMajor.id === 'alley_market') {
+        initAlleyMarketStage1(next, next.majorEvent);
       }
       if (!next.stats || typeof next.stats !== 'object') next.stats = {};
       next.stats.majorEventsTriggered = safeNum(next.stats.majorEventsTriggered, 0) + 1;

@@ -11,7 +11,7 @@ import { getUnlockStatus, getCollectionProgress, getBasementDepth, getBasementIt
 import { syncActorAnimVisuals } from './anim.js';
 import { syncRoomPetsLayer } from './pets.js';
 import { syncVehiclesLayer } from './vehicles.js';
-import { B1_GROUND_GAP, syncLotteryStallFx } from './theme/dorm-scenes.js';
+import { B1_GROUND_GAP, syncLotteryStallFx, syncWhiteEditionFx } from './theme/dorm-scenes.js';
 import {
   DIM,
   floorTopY,
@@ -114,6 +114,9 @@ export function createRedrawController(worldEl, { actorMotion = null, layerBaker
     syncRoomPrivacyLayer(worldEl, state, timeOfDay);
     if (typeof syncLotteryStallFx === 'function') {
       syncLotteryStallFx(worldEl, state?.majorEvent?.id === 'lottery_frenzy');
+    }
+    if (typeof syncWhiteEditionFx === 'function') {
+      syncWhiteEditionFx(worldEl, state);
     }
 
     // 1c. Sync live SVG vehicles (B1 parked, curb overflow + hitboxes, commute trips) with zero rebake delta

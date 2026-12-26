@@ -90,6 +90,27 @@ export const BGM_PROGRESSIONS = Object.freeze({
     // D minor pentatonic with soft upper notes
     pluckScale: Object.freeze([62, 65, 67, 69, 72, 74]),
   }),
+  festive: Object.freeze({
+    id: 'festive',
+    label: 'ซอย 9 งานบุญ-ตลาดนัด',
+    bpm: 84,
+    filterCutoff: 1620,
+    bassCutoff: 290,
+    swing: 0.11,
+    // 8-bar bright warm progression: Gmaj7 - Em9 - Cmaj7 - D9sus - Gmaj7 - Bm7 - Am9 - D13sus
+    chords: Object.freeze([
+      Object.freeze({ name: 'Gmaj7', bass: 43, notes: [55, 59, 62, 66] }),
+      Object.freeze({ name: 'Em9', bass: 40, notes: [52, 55, 59, 62, 66] }),
+      Object.freeze({ name: 'Cmaj7', bass: 36, notes: [48, 52, 55, 59, 64] }),
+      Object.freeze({ name: 'D9sus', bass: 38, notes: [50, 55, 57, 60, 64] }),
+      Object.freeze({ name: 'Gmaj7', bass: 43, notes: [55, 59, 62, 66] }),
+      Object.freeze({ name: 'Bm7', bass: 47, notes: [54, 57, 59, 62] }),
+      Object.freeze({ name: 'Am9', bass: 45, notes: [52, 55, 59, 60, 64] }),
+      Object.freeze({ name: 'D13sus', bass: 38, notes: [50, 55, 57, 60, 66] }),
+    ]),
+    // Warm G major pentatonic with gentle festive sparkle
+    pluckScale: Object.freeze([67, 69, 71, 74, 76, 79, 81]),
+  }),
   tense: Object.freeze({
     id: 'tense',
     label: 'ช่วงลุ้นระทึก',
@@ -179,13 +200,20 @@ export function resolveBgmMood({
   seasonInfo = null,
   mutator = null,
   majorEventOpen = false,
+  whiteEditionActive = false,
   attentionLevel = 0,
 } = {}) {
   const isRainy = Boolean(seasonInfo?.isRainy || seasonInfo?.id === 'rainy' || mutator === 'permanent_flood');
   if (mutator === 'haunted_dorm') {
     return BGM_PROGRESSIONS.haunted;
   }
-  if (majorEventOpen || Number(attentionLevel) >= 70) {
+  if (Number(attentionLevel) >= 70) {
+    return BGM_PROGRESSIONS.tense;
+  }
+  if (whiteEditionActive) {
+    return BGM_PROGRESSIONS.festive;
+  }
+  if (majorEventOpen) {
     return BGM_PROGRESSIONS.tense;
   }
   if (isRainy) {
@@ -279,11 +307,14 @@ export function createAudioBgm({
   let hidden = false;
   let currentMood = BGM_PROGRESSIONS.cozy;
   let currentScene = resolveAmbientScene({});
+  let currentTimeOfDay = 'morning';
   let barIndex = 0;
   let beatInBar = 0;
+  let lastPluckIdx = 2;
   let nextBeatTime = 0;
   let schedulerId = null;
   let ambientNodes = null;
+  let brushBuffer = null;
   let nextCricketAt = 0;
   let nextBirdAt = 0;
   let disposed = false;
@@ -385,18 +416,19 @@ export function createAudioBgm({
     } catch {}
   }
 
-  function playRhodesChord(ctx, bus, chord, startTime, durationSec, mood) {
+  function playRhodesChord(ctx, bus, chord, startTime, durationSec, mood, isNight = false) {
     try {
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(mood.filterCutoff, startTime);
+      const cutoff = isNight ? Math.round(mood.filterCutoff * 0.84) : mood.filterCutoff;
+      lp.frequency.setValueAtTime(cutoff, startTime);
       lp.Q.value = 0.7;
 
       const env = ctx.createGain();
       const peak = 0.22;
       env.gain.setValueAtTime(0.0001, startTime);
-      env.gain.linearRampToValueAtTime(peak, startTime + 0.055);
-      env.gain.exponentialRampToValueAtTime(peak * 0.42, startTime + Math.min(0.6, durationSec * 0.38));
+      env.gain.linearRampToValueAtTime(peak, startTime + 0.065);
+      env.gain.exponentialRampToValueAtTime(peak * 0.42, startTime + Math.min(0.62, durationSec * 0.38));
       env.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
 
       lp.connect(env);
@@ -409,15 +441,63 @@ export function createAudioBgm({
         osc.type = idx === chord.notes.length - 1 ? 'triangle' : 'sine';
         const freq = midiToFreq(midi);
         const detune = (idx % 2 === 0 ? -1 : 1) * 2.2;
-        osc.frequency.setValueAtTime(freq, startTime);
-        if (osc.detune) osc.detune.setValueAtTime(detune, startTime);
+        const noteStart = startTime + idx * 0.012;
+        osc.frequency.setValueAtTime(freq, noteStart);
+        if (osc.detune) osc.detune.setValueAtTime(detune, noteStart);
         noteGain.gain.value = (idx === chord.notes.length - 1 ? 0.14 : 0.24) / Math.max(1, Math.sqrt(chord.notes.length));
         osc.connect(noteGain);
         noteGain.connect(lp);
-        osc.start(startTime);
-        osc.stop(startTime + durationSec + 0.05);
+        osc.start(noteStart);
+        osc.stop(startTime + durationSec + 0.06);
       });
     } catch {}
+  }
+
+  function playSoftPulse(ctx, bus, startTime, vol = 0.1) {
+    try {
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(108, startTime);
+      osc.frequency.exponentialRampToValueAtTime(48, startTime + 0.075);
+      env.gain.setValueAtTime(0.0001, startTime);
+      env.gain.linearRampToValueAtTime(vol, startTime + 0.008);
+      env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.09);
+      osc.connect(env);
+      env.connect(bus);
+      osc.start(startTime);
+      osc.stop(startTime + 0.11);
+    } catch {}
+  }
+
+  function playSoftBrush(ctx, bus, startTime, vol = 0.032) {
+    try {
+      if (!brushBuffer) {
+        brushBuffer = createPinkNoiseBuffer(ctx, 0.18);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = brushBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2400, startTime);
+      bp.Q.value = 1.1;
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, startTime);
+      env.gain.linearRampToValueAtTime(vol, startTime + 0.006);
+      env.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.042);
+      src.connect(bp);
+      bp.connect(env);
+      env.connect(bus);
+      src.start(startTime, Math.random() * 0.08, 0.06);
+    } catch {}
+  }
+
+  function pickStepwisePluckNote(scale) {
+    if (!scale || scale.length === 0) return 67;
+    const step = Math.floor(Math.random() * 5) - 2; // -2..+2 smooth melodic motion
+    const rawIdx = lastPluckIdx + (step === 0 ? (Math.random() < 0.5 ? 1 : -1) : step);
+    lastPluckIdx = Math.max(0, Math.min(scale.length - 1, rawIdx));
+    return scale[lastPluckIdx];
   }
 
   function playSoftBass(ctx, bus, midi, startTime, durationSec, cutoff = 260) {
@@ -533,6 +613,9 @@ export function createAudioBgm({
           nextBeatTime = now + 0.06;
         }
         let guard = 0;
+        const isNight = currentTimeOfDay === 'night';
+        const isFestive = currentMood.id === 'festive';
+        const isTense = currentMood.id === 'tense';
         while (nextBeatTime < now + lookahead && guard < 8) {
           guard += 1;
           const chord = currentMood.chords[barIndex % currentMood.chords.length];
@@ -540,18 +623,32 @@ export function createAudioBgm({
           const hitTime = nextBeatTime + swingOffset;
 
           if (beatInBar === 0) {
-            playRhodesChord(ctx, bgmBus, chord, hitTime, beatSec * 3.85, currentMood);
+            playRhodesChord(ctx, bgmBus, chord, hitTime, beatSec * 3.85, currentMood, isNight);
             playSoftBass(ctx, bgmBus, chord.bass, hitTime, beatSec * 1.9, currentMood.bassCutoff);
+            if (!isTense) {
+              playSoftPulse(ctx, bgmBus, hitTime, isFestive ? 0.115 : 0.09);
+            }
           } else if (beatInBar === 2) {
             // Soft fifth bass pulse on beat 3
             playSoftBass(ctx, bgmBus, chord.bass + 7, hitTime, beatSec * 1.5, currentMood.bassCutoff);
+            if (isFestive) {
+              playSoftPulse(ctx, bgmBus, hitTime + beatSec * 0.5, 0.065);
+            }
+          } else if ((beatInBar === 1 || beatInBar === 3) && !isTense) {
+            playSoftBrush(ctx, bgmBus, hitTime, isFestive ? 0.036 : 0.026);
           }
 
-          // Sparse warm pentatonic pluck on gentle beats
-          if ((beatInBar === 1 && Math.random() < 0.58) || (beatInBar === 3 && Math.random() < 0.46)) {
-            const scale = currentMood.pluckScale;
-            const note = scale[Math.floor(Math.random() * scale.length)];
+          // Smooth stepwise pentatonic pluck on gentle beats
+          const pluckChance = isFestive
+            ? (beatInBar === 1 ? 0.72 : beatInBar === 3 ? 0.62 : 0)
+            : (beatInBar === 1 ? 0.58 : beatInBar === 3 ? 0.46 : 0);
+          if (pluckChance > 0 && Math.random() < pluckChance) {
+            const note = pickStepwisePluckNote(currentMood.pluckScale);
             playSoftPluck(ctx, bgmBus, note, hitTime, beatSec * 1.15);
+            if (isFestive && beatInBar === 3 && Math.random() < 0.45) {
+              const answer = pickStepwisePluckNote(currentMood.pluckScale);
+              playSoftPluck(ctx, bgmBus, answer, hitTime + beatSec * 0.5, beatSec * 0.85);
+            }
           }
 
           nextBeatTime += beatSec;
@@ -630,9 +727,15 @@ export function createAudioBgm({
     const sceneChanged = nextScene.id !== currentScene.id;
     currentMood = nextMood;
     currentScene = nextScene;
+    if (params.timeOfDay) {
+      currentTimeOfDay = params.timeOfDay;
+    }
 
-    if (moodChanged && barIndex >= currentMood.chords.length) {
-      barIndex = 0;
+    if (moodChanged) {
+      if (barIndex >= currentMood.chords.length) {
+        barIndex = 0;
+      }
+      lastPluckIdx = Math.min(2, Math.max(0, (currentMood.pluckScale?.length || 1) - 1));
     }
     if (sceneChanged && unlocked && !hidden) {
       applyAmbientLayerTargets(0.9);
