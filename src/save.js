@@ -41,6 +41,10 @@ export const SAVE_BAK_KEY = `${STORAGE_PREFIX}save_bak_v1`;
 export const META_KEY = `${STORAGE_PREFIX}meta_v1`;
 export const TUTORIAL_KEY = `${STORAGE_PREFIX}tutorial_seen`;
 export const TRANSFER_PREFIX = 'NLFH1.';
+export const MAX_ACTIVE_RELATIVES = 120;
+export const MAX_ACTIVE_RELATIVE_HOPS = 6;
+export const MAX_EXTINCT_TREES = 10;
+export const MAX_EXTINCT_PERSONS = 40;
 export const SAVE_STORAGE_WARNING_MSG = 'บันทึกเซฟลงเครื่องไม่สำเร็จ (พื้นที่จัดเก็บเต็มหรือถูกปิดไว้) แนะนำให้คัดลอกรหัสย้ายเครื่องเก็บสำรองไว้ก่อน';
 export const SAVE_BACKUP_RESTORED_MSG = 'กู้เซฟล่าสุดจากข้อมูลสำรองในเครื่องเรียบร้อย';
 
@@ -556,15 +560,6 @@ export function normalizeState(raw) {
     out.endingReached = null;
   }
 
-  // Sanitize orphan partnerId / parentIds references inside out.persons
-  const validPersonIds = new Set(Object.keys(out.persons));
-  for (const p of Object.values(out.persons)) {
-    if (p.partnerId && !validPersonIds.has(p.partnerId)) p.partnerId = null;
-    if (Array.isArray(p.parentIds)) {
-      p.parentIds = p.parentIds.filter((id) => id && id !== p.id && validPersonIds.has(id));
-    }
-  }
-
   out.alumni = Array.isArray(raw.alumni) ? raw.alumni.slice(0, 120).map((a) => ({
     personId: String(a?.personId || ''),
     name: String(a?.name || 'อดีตลูกบ้าน'),
@@ -741,14 +736,406 @@ export function normalizeState(raw) {
     curbRisk: clamp(Number(safeNum(rawPark.curbRisk, 0).toFixed(1)), 0, 100),
     curbActionWeekByPerson: cleanActWeeks,
   };
+  // Prune orphaned households & unbounded historical alumni/passed persons (after applicants/quests are normalized)
+  pruneHistoricalRecords(out);
   pruneParkingAssignments(out);
 
   return out;
 }
 
-export function exportSaveCode(state) {
+/**
+ * Prunes orphaned households and unbounded historical (alumni/passed) persons while preserving:
+ * - 100% of active, waiting_room, household-member, applicant-linked, and quest-linked persons
+ * - Multi-generation family relatives of active/protected persons (up to MAX_ACTIVE_RELATIVE_HOPS / MAX_ACTIVE_RELATIVES)
+ * - Up to MAX_EXTINCT_TREES most recent extinct family trees (capped at MAX_EXTINCT_PERSONS)
+ * Also strips transient gameplay-only fields from retained alumni/passed persons.
+ * Idempotent and zero RNG mutation.
+ */
+function pruneHistoricalRecords(out) {
+  const persons = out.persons || {};
+  const households = out.households || {};
+  const rooms = out.rooms || {};
+
+  // 1. Prune orphaned households not referenced by any room, active/waiting person, or applicant
+  const referencedHhIds = new Set();
+  for (const r of Object.values(rooms)) {
+    if (r?.householdId) referencedHhIds.add(r.householdId);
+  }
+  for (const p of Object.values(persons)) {
+    if ((p?.status === 'active' || p?.status === 'waiting_room') && p.householdId) {
+      referencedHhIds.add(p.householdId);
+    }
+  }
+  for (const a of out.applicants || []) {
+    if (a?.originHouseholdId) referencedHhIds.add(a.originHouseholdId);
+  }
+  for (const hid of Object.keys(households)) {
+    if (!referencedHhIds.has(hid)) {
+      delete households[hid];
+    }
+  }
+
+  // 2. Sanitize partnerId / parentIds before graph traversal
+  const initialIds = new Set(Object.keys(persons));
+  for (const p of Object.values(persons)) {
+    if (p.partnerId && (!initialIds.has(p.partnerId) || p.partnerId === p.id)) p.partnerId = null;
+    if (Array.isArray(p.parentIds)) {
+      p.parentIds = p.parentIds.filter((id) => id && id !== p.id && initialIds.has(id));
+    }
+  }
+
+  // 3. Identify protected person IDs
+  const protectedIds = new Set();
+  for (const [pid, p] of Object.entries(persons)) {
+    if (p.status === 'active' || p.status === 'waiting_room') protectedIds.add(pid);
+  }
+  for (const h of Object.values(households)) {
+    for (const mid of h.memberIds || []) {
+      if (initialIds.has(mid)) protectedIds.add(mid);
+    }
+  }
+  for (const a of out.applicants || []) {
+    if (a?.existingPersonId && initialIds.has(a.existingPersonId)) protectedIds.add(a.existingPersonId);
+    if (a?.referredBy?.personId && initialIds.has(a.referredBy.personId)) protectedIds.add(a.referredBy.personId);
+    for (const parId of a?.parentIds || []) {
+      if (initialIds.has(parId)) protectedIds.add(parId);
+    }
+  }
+  for (const q of out.activeQuests || []) {
+    if (q?.personId && initialIds.has(q.personId)) protectedIds.add(q.personId);
+  }
+
+  // 4. Build undirected family adjacency graph (partnerId + parentIds)
+  const adj = new Map();
+  const ensureAdj = (id) => {
+    let set = adj.get(id);
+    if (!set) {
+      set = new Set();
+      adj.set(id, set);
+    }
+    return set;
+  };
+  for (const [pid, p] of Object.entries(persons)) {
+    ensureAdj(pid);
+    if (p.partnerId && initialIds.has(p.partnerId)) {
+      ensureAdj(pid).add(p.partnerId);
+      ensureAdj(p.partnerId).add(pid);
+    }
+    for (const parId of p.parentIds || []) {
+      if (!initialIds.has(parId)) continue;
+      ensureAdj(pid).add(parId);
+      ensureAdj(parId).add(pid);
+    }
+  }
+
+  // 5. Partition into connected components
+  const keepIds = new Set(protectedIds);
+  const visited = new Set();
+  const activeRelativeCandidates = [];
+  const extinctTrees = [];
+
+  for (const seedId of Object.keys(persons)) {
+    if (visited.has(seedId)) continue;
+    const comp = [];
+    const queue = [seedId];
+    visited.add(seedId);
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      comp.push(cur);
+      for (const nb of adj.get(cur) || []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          queue.push(nb);
+        }
+      }
+    }
+
+    const protectedInComp = comp.filter((id) => protectedIds.has(id));
+    if (protectedInComp.length > 0) {
+      // Multi-source BFS from all protected persons in this component
+      const dist = new Map();
+      const bfs = [];
+      for (const pid of protectedInComp) {
+        dist.set(pid, 0);
+        bfs.push(pid);
+      }
+      while (bfs.length > 0) {
+        const cur = bfs.shift();
+        const d = dist.get(cur);
+        if (d >= MAX_ACTIVE_RELATIVE_HOPS) continue;
+        for (const nb of adj.get(cur) || []) {
+          if (!dist.has(nb)) {
+            dist.set(nb, d + 1);
+            bfs.push(nb);
+          }
+        }
+      }
+      for (const [id, d] of dist.entries()) {
+        if (d > 0 && !protectedIds.has(id)) {
+          const p = persons[id];
+          const recency = Math.max(safeNum(p?.moveInWeek, 0), safeNum(p?.birthWeek, 0));
+          activeRelativeCandidates.push({ id, dist: d, recency });
+        }
+      }
+    } else if (comp.length >= 2) {
+      let maxRecency = -Infinity;
+      let maxId = '';
+      for (const id of comp) {
+        const p = persons[id];
+        const rec = Math.max(safeNum(p?.moveInWeek, 0), safeNum(p?.birthWeek, 0));
+        if (rec > maxRecency) maxRecency = rec;
+        if (id > maxId) maxId = id;
+      }
+      extinctTrees.push({ comp, maxRecency, maxId });
+    }
+    // Isolated single alumni/passed persons (comp.length === 1, not protected) are pruned here.
+  }
+
+  // Keep closest/most-recent relatives of active tenants up to MAX_ACTIVE_RELATIVES
+  activeRelativeCandidates.sort((a, b) => (a.dist - b.dist) || (b.recency - a.recency) || (a.id < b.id ? -1 : 1));
+  for (let i = 0; i < Math.min(activeRelativeCandidates.length, MAX_ACTIVE_RELATIVES); i += 1) {
+    keepIds.add(activeRelativeCandidates[i].id);
+  }
+
+  // Keep most recent extinct family trees up to MAX_EXTINCT_TREES / MAX_EXTINCT_PERSONS
+  extinctTrees.sort((a, b) => (b.maxRecency - a.maxRecency) || (b.maxId < a.maxId ? -1 : 1));
+  let keptExtinctTrees = 0;
+  let keptExtinctPersons = 0;
+  for (const tree of extinctTrees) {
+    if (keptExtinctTrees >= MAX_EXTINCT_TREES) break;
+    if (keptExtinctTrees > 0 && keptExtinctPersons + tree.comp.length > MAX_EXTINCT_PERSONS) continue;
+    for (const id of tree.comp) keepIds.add(id);
+    keptExtinctTrees += 1;
+    keptExtinctPersons += tree.comp.length;
+  }
+
+  // 6. Delete pruned persons & trim transient fields on retained alumni/passed persons
+  for (const pid of Object.keys(persons)) {
+    if (!keepIds.has(pid)) {
+      delete persons[pid];
+      continue;
+    }
+    const p = persons[pid];
+    if (!protectedIds.has(pid) && (p.status === 'alumni' || p.status === 'passed')) {
+      p.householdId = null;
+      p.interviewNotes = [];
+      p.traits = [];
+      p.revealedTraits = [];
+      p.secretTrait = null;
+      p.hiddenRevealed = false;
+      p.vehicleType = null;
+      p.depositPaid = 0;
+      p.moveInProp = null;
+      p.vipId = null;
+      p.vipTag = null;
+      p.vipRentBonus = 0;
+      p.ageWeeks = 0;
+      p.mood = 70;
+      p.jobId = null;
+      p.shift = 'morning';
+      p.relationToHead = 'head';
+    }
+  }
+
+  // 7. Final pass: strip any partnerId/parentIds pointing to pruned persons
+  const finalIds = new Set(Object.keys(persons));
+  for (const p of Object.values(persons)) {
+    if (p.partnerId && !finalIds.has(p.partnerId)) p.partnerId = null;
+    if (Array.isArray(p.parentIds)) {
+      p.parentIds = p.parentIds.filter((id) => id && id !== p.id && finalIds.has(id));
+    }
+  }
+}
+
+/**
+ * Produces a lossless compact JSON-ready object from a normalized state by:
+ * - Omitting duplicate `chatNotices` (restored from `chats` by normalizeState)
+ * - Omitting default/null/empty fields that normalizeState restores identically
+ * Output remains 100% compatible with normalizeState() and NLFH1. transfer codes.
+ */
+export function compactStateForSave(clean) {
+  const s = { ...clean };
+  // Never serialize duplicate chatNotices alongside chats
+  delete s.chatNotices;
+
+  // Compact top-level optional nulls, false booleans, zero counters, and empty arrays
+  const nullDefaults = [
+    'majorEvent', 'endingReached', 'mutator', 'equippedTitleId', 'moleRoomId',
+    'lastMajorEventId', 'activeArc', 'pendingEvent', 'lastBuildingEventId', 'lastMonthlyReport',
+  ];
+  for (const k of nullDefaults) {
+    if (s[k] === null) delete s[k];
+  }
+  const zeroDefaults = [
+    'bribePool', 'monthlyBribeIncome', 'monthlyF1Income', 'monthlyFineIncome',
+    'heat', 'pageRisk', 'ratingPenaltyWeeks', 'zoneDramaCooldown', 'legacyEventCooldown',
+    'majorEventCooldown', 'pokdengWeek', 'pokdengHandsThisWeek', 'pokdengSeq',
+    'viralWeeks', 'rentDiscountWeeks', 'eavesdropCount', 'lastEavesdropWeek',
+    'eavesdropWeekCount', 'lastMoleEavesdropWeek', 'alleyPetWeek', 'alleyPetCount',
+  ];
+  for (const k of zeroDefaults) {
+    if (s[k] === 0) delete s[k];
+  }
+  if (s.endlessMode === false) delete s.endlessMode;
+  const emptyArrayDefaults = [
+    'decadeMilestonesSeen', 'decadeReports', 'equippedRelics', 'activeQuests',
+    'annualAwards', 'recentBuildingEvents', 'recentZoneDramas', 'alumni',
+    'applicants', 'completedArcs', 'recentBubbles', 'discoveredChemistries',
+    'redeemedCodes', 'commemorativeBadges', 'logs',
+  ];
+  for (const k of emptyArrayDefaults) {
+    if (Array.isArray(s[k]) && s[k].length === 0) delete s[k];
+  }
+
+  // Compact rooms
+  if (clean.rooms && typeof clean.rooms === 'object') {
+    const roomsOut = {};
+    for (const [rid, r] of Object.entries(clean.rooms)) {
+      const furnOut = {};
+      for (const [slot, val] of Object.entries(r.furniture || {})) {
+        if (val) furnOut[slot] = val;
+      }
+      const ro = {
+        floor: r.floor,
+        slot: r.slot,
+        level: r.level,
+      };
+      if (r.id !== rid) ro.id = r.id;
+      if (r.width !== r.level) ro.width = r.width;
+      if (r.householdId) ro.householdId = r.householdId;
+      if (Object.keys(furnOut).length > 0) ro.furniture = furnOut;
+      const upOut = {};
+      if (r.upgrades?.thick_wall) upOut.thick_wall = true;
+      if (r.upgrades?.seal_door) upOut.seal_door = true;
+      if (r.upgrades?.sound_floor) upOut.sound_floor = true;
+      if (Object.keys(upOut).length > 0) ro.upgrades = upOut;
+      if (r.complaintStreak && Object.keys(r.complaintStreak).length > 0) ro.complaintStreak = r.complaintStreak;
+      if (r.lastClueWeek) ro.lastClueWeek = r.lastClueWeek;
+      if (r.lastInspectedWeek) ro.lastInspectedWeek = r.lastInspectedWeek;
+      if (r.wearScore) ro.wearScore = r.wearScore;
+      if (r.legacy) ro.legacy = r.legacy;
+      if (r.hadPriorTenant) ro.hadPriorTenant = true;
+      if (r.blessedEvents) ro.blessedEvents = r.blessedEvents;
+      if (r.questRentBonus) ro.questRentBonus = r.questRentBonus;
+      roomsOut[rid] = ro;
+    }
+    s.rooms = roomsOut;
+  }
+
+  // Compact households
+  if (clean.households && typeof clean.households === 'object') {
+    const hhOut = {};
+    for (const [hid, h] of Object.entries(clean.households)) {
+      const ho = {
+        memberIds: h.memberIds,
+        createdWeek: h.createdWeek,
+      };
+      if (h.id !== hid) ho.id = h.id;
+      if (h.roomId) ho.roomId = h.roomId;
+      if (h.rentArrears) ho.rentArrears = h.rentArrears;
+      if (h.shadyDealActive) ho.shadyDealActive = true;
+      if (h.shadyDecision) ho.shadyDecision = h.shadyDecision;
+      if (h.shadyFined) ho.shadyFined = true;
+      if (h.shadyDealCooldownUntil) ho.shadyDealCooldownUntil = h.shadyDealCooldownUntil;
+      if (h.moveLockUntil) ho.moveLockUntil = h.moveLockUntil;
+      if (h.pendingRentDefer) ho.pendingRentDefer = h.pendingRentDefer;
+      hhOut[hid] = ho;
+    }
+    s.households = hhOut;
+  }
+
+  // Compact persons
+  if (clean.persons && typeof clean.persons === 'object') {
+    const pOut = {};
+    for (const [pid, p] of Object.entries(clean.persons)) {
+      const po = {
+        name: p.name,
+        gender: p.gender,
+        age: p.age,
+        birthWeek: p.birthWeek,
+      };
+      if (p.id !== pid) po.id = p.id;
+      if (p.status !== 'active') po.status = p.status;
+      if (p.ageWeeks) po.ageWeeks = p.ageWeeks;
+      if (p.jobId) po.jobId = p.jobId;
+      if (p.shift !== 'morning') po.shift = p.shift;
+      // Preserve explicit null vehicleType for active persons so normalizeState does not re-derive
+      if (p.status === 'active') {
+        po.vehicleType = p.vehicleType;
+      } else if (p.vehicleType) {
+        po.vehicleType = p.vehicleType;
+      }
+      if (p.look) po.look = p.look;
+      if (p.traits?.length) po.traits = p.traits;
+      if (p.revealedTraits?.length) po.revealedTraits = p.revealedTraits;
+      if (p.interviewNotes?.length) po.interviewNotes = p.interviewNotes;
+      if (p.depositPaid) po.depositPaid = p.depositPaid;
+      if (p.secretTrait) po.secretTrait = p.secretTrait;
+      if (p.hiddenRevealed) po.hiddenRevealed = true;
+      if (p.mood !== 70) po.mood = p.mood;
+      if (p.relationToHead !== 'head') po.relationToHead = p.relationToHead;
+      if (p.householdId) po.householdId = p.householdId;
+      if (p.partnerId) po.partnerId = p.partnerId;
+      if (p.parentIds?.length) po.parentIds = p.parentIds;
+      if (p.age20Resolved) po.age20Resolved = true;
+      if (p.moveInWeek) po.moveInWeek = p.moveInWeek;
+      if (p.moveInProp) po.moveInProp = p.moveInProp;
+      if (p.vipId) po.vipId = p.vipId;
+      if (p.vipTag) po.vipTag = p.vipTag;
+      if (p.vipRentBonus) po.vipRentBonus = p.vipRentBonus;
+      pOut[pid] = po;
+    }
+    s.persons = pOut;
+  }
+
+  // Compact chats
+  if (Array.isArray(clean.chats)) {
+    s.chats = clean.chats.map((m) => {
+      const mo = {
+        id: m.id,
+        week: m.week,
+        kind: m.kind,
+        text: m.text,
+        channel: m.channel,
+      };
+      if (m.zoneId) mo.zoneId = m.zoneId;
+      if (m.senderName) mo.senderName = m.senderName;
+      if (m.roomId) mo.roomId = m.roomId;
+      if (m.sourceRoomId) mo.sourceRoomId = m.sourceRoomId;
+      if (m.chemId) mo.chemId = m.chemId;
+      if (m.read) mo.read = true;
+      if (m.escalated) mo.escalated = true;
+      if (m.actionState) mo.actionState = m.actionState;
+      if (m.threadStatus !== null) mo.threadStatus = m.threadStatus;
+      if (m.replyTurns) mo.replyTurns = m.replyTurns;
+      if (m.replies?.length) {
+        mo.replies = m.replies.map((r) => {
+          const ro = { id: r.id, text: r.text, week: r.week };
+          if (r.senderRole !== 'tenant') ro.senderRole = r.senderRole;
+          if (r.senderName) ro.senderName = r.senderName;
+          if (r.personId) ro.personId = r.personId;
+          if (r.roomId) ro.roomId = r.roomId;
+          if (r.badge) ro.badge = r.badge;
+          if (r.tone !== 'accept') ro.tone = r.tone;
+          if (r.effectNote) ro.effectNote = r.effectNote;
+          return ro;
+        });
+      }
+      if (m.meta) mo.meta = m.meta;
+      return mo;
+    });
+  }
+
+  return s;
+}
+
+export function serializeSaveJson(state) {
   const clean = normalizeState(state);
-  const json = JSON.stringify(clean);
+  return JSON.stringify(compactStateForSave(clean));
+}
+
+export function exportSaveCode(state) {
+  const json = serializeSaveJson(state);
   const hash = fnv1aHex(json);
   const b64 = utf8ToBase64(json);
   return `${TRANSFER_PREFIX}${hash}.${b64}`;
@@ -808,7 +1195,7 @@ export function backupStateToLocalBak(state, customStorage = null) {
   const store = getStorage(customStorage);
   if (!store || !state || typeof state !== 'object') return false;
   try {
-    store.setItem(SAVE_BAK_KEY, JSON.stringify(normalizeState(state)));
+    store.setItem(SAVE_BAK_KEY, serializeSaveJson(state));
     return true;
   } catch {
     // Skip backup silently on QuotaExceededError or restricted storage
@@ -828,7 +1215,7 @@ export function saveLocal(state, customStorage = null) {
   } catch {
     prevValidRaw = null;
   }
-  const nextJson = JSON.stringify(normalizeState(state));
+  const nextJson = serializeSaveJson(state);
   try {
     store.setItem(SAVE_KEY, nextJson);
   } catch {
@@ -862,7 +1249,7 @@ export function loadLocalWithRecovery(customStorage = null) {
     if (parsedBak) {
       const recovered = normalizeState(parsedBak);
       try {
-        store.setItem(SAVE_KEY, JSON.stringify(recovered));
+        store.setItem(SAVE_KEY, serializeSaveJson(recovered));
       } catch {
         // best-effort restore write
       }

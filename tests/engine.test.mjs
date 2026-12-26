@@ -266,6 +266,7 @@ import {
   saveLocal,
   loadLocal,
 } from '../src/save.js';
+import { fnv1aHex } from '../src/rng.js';
 import {
   SKIN_PALETTES,
   HEAD_SHAPES,
@@ -336,7 +337,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.30');
+  assert.equal(GAME_VERSION, '0.3.31');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4666,7 +4667,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.30');
+  assert.equal(GAME_VERSION, '0.3.31');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5241,7 +5242,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.30';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.31';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5904,7 +5905,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.30'"), 'sw.js must use nlfh-v0.3.30');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.31'"), 'sw.js must use nlfh-v0.3.31');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6516,7 +6517,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.30';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.31';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -8817,4 +8818,151 @@ test('pokdeng minigame: 52 unique cards, Thai hand scoring, 3x reserve, 3/wk quo
   assert.equal(loaded.state.pokdengWeek, 12);
   assert.equal(loaded.state.pokdengHandsThisWeek, 3);
   assert.equal(loaded.state.pokdengSeq, 3);
+});
+
+test('Year-70 save compaction: prunes isolated alumni/passed & orphan households, drops duplicate chatNotices, stays well under 600K cloud limit with 0 RNG drift', () => {
+  const s = createInitialState(70070);
+  s.week = 2800; // Year 70
+  s.cash = 1250000;
+  s.buildingWidth = 10;
+
+  // Build 6 residential floors with 30 rooms and 60 active tenants
+  const sampleLook = {
+    gender: 'm', skin: '#F2C9A0', hair: 'short_tidy', hairColor: '#2B221E',
+    eye: 'round', mouth: 'smile', outfit: 'shirt', outfitColor: '#3A7D8C',
+    accent: '#D95C66', glasses: false, hat: null,
+  };
+  for (let f = 2; f <= 7; f += 1) {
+    s.floors.push({ floor: f, kind: 'residential', hasStairs: true, hasElevator: true, hasKeycard: true, slots: 10 });
+    for (let slot = 0; slot < 5; slot += 1) {
+      const rid = `r_${f}_${slot}`;
+      const hid = `hh_${f}_${slot}`;
+      const p1 = `p_act_${f}_${slot}_a`;
+      const p2 = `p_act_${f}_${slot}_b`;
+      s.rooms[rid] = {
+        id: rid, floor: f, slot: slot * 2, width: 2, level: 2, householdId: hid,
+        furniture: { bed: 'bed_comfy', cooling: 'cool_ac', window: 'cool_blinds', desk: null, security: 'sec_peephole', decor: null },
+        upgrades: { thick_wall: false, seal_door: false, sound_floor: false },
+        complaintStreak: {}, lastClueWeek: 0, lastInspectedWeek: 0, wearScore: 0,
+        legacy: null, hadPriorTenant: true, blessedEvents: 0, questRentBonus: 0,
+      };
+      s.households[hid] = {
+        id: hid, roomId: rid, memberIds: [p1, p2], rentArrears: 0,
+        shadyDealActive: false, shadyDecision: null, shadyFined: false,
+        shadyDealCooldownUntil: 0, moveLockUntil: 0, pendingRentDefer: null, createdWeek: 2700,
+      };
+      s.persons[p1] = {
+        id: p1, name: `ต้นไม้ รุ่น${f}${slot}`, gender: 'm', age: 28, ageWeeks: 1, birthWeek: 2688,
+        jobId: 'office', shift: 'morning', vehicleType: 'sedan', look: { ...sampleLook },
+        traits: ['tidy', 'cheerful'], revealedTraits: ['tidy'], interviewNotes: ['ไม่เลี้ยงสัตว์'],
+        depositPaid: 2000, secretTrait: null, hiddenRevealed: false, mood: 82,
+        relationToHead: 'head', householdId: hid, partnerId: p2, parentIds: [],
+        age20Resolved: true, status: 'active', moveInWeek: 2700, moveInProp: null,
+        vipId: null, vipTag: null, vipRentBonus: 0,
+      };
+      s.persons[p2] = {
+        id: p2, name: `มะลิ รุ่น${f}${slot}`, gender: 'f', age: 26, ageWeeks: 0, birthWeek: 2696,
+        jobId: 'barista', shift: 'evening', vehicleType: null, look: { ...sampleLook, gender: 'f' },
+        traits: ['neat'], revealedTraits: [], interviewNotes: [],
+        depositPaid: 0, secretTrait: null, hiddenRevealed: false, mood: 78,
+        relationToHead: 'partner', householdId: hid, partnerId: p1, parentIds: [],
+        age20Resolved: true, status: 'active', moveInWeek: 2700, moveInProp: null,
+        vipId: null, vipTag: null, vipRentBonus: 0,
+      };
+    }
+  }
+
+  // Attach a 3-generation ancestor lineage (deceased grandparents + alumni parents) to an active tenant
+  s.persons.p_gp1 = { id: 'p_gp1', name: 'ปู่สมชาย ซอยเก้า', gender: 'm', age: 70, birthWeek: 200, look: { ...sampleLook }, status: 'passed', partnerId: 'p_gp2', parentIds: [], moveInWeek: 280 };
+  s.persons.p_gp2 = { id: 'p_gp2', name: 'ย่าสมศรี ซอยเก้า', gender: 'f', age: 70, birthWeek: 204, look: { ...sampleLook, gender: 'f' }, status: 'passed', partnerId: 'p_gp1', parentIds: [], moveInWeek: 280 };
+  s.persons.p_par1 = { id: 'p_par1', name: 'พ่อสมศักดิ์ ซอยเก้า', gender: 'm', age: 58, birthWeek: 1200, look: { ...sampleLook }, status: 'alumni', partnerId: null, parentIds: ['p_gp1', 'p_gp2'], moveInWeek: 1280 };
+  s.persons.p_act_2_0_a.parentIds = ['p_par1'];
+
+  // Simulate 1,200 isolated historical alumni/passed persons + 25 extinct couples + 200 orphaned households
+  for (let i = 0; i < 1200; i += 1) {
+    const pid = `p_old_${i}`;
+    s.persons[pid] = {
+      id: pid, name: `ศิษย์เก่า คนที่${i}`, gender: i % 2 === 0 ? 'm' : 'f',
+      age: 35 + (i % 35), ageWeeks: 2, birthWeek: 100 + i,
+      jobId: 'freelance', shift: 'night', vehicleType: 'scooter', look: { ...sampleLook },
+      traits: ['night_owl', 'tidy'], revealedTraits: ['night_owl'],
+      interviewNotes: ['เคยสัมภาษณ์เมื่อนานมาแล้ว ข้อมูลยาวเพื่อจำลองเซฟจริง'],
+      depositPaid: 2000, secretTrait: null, hiddenRevealed: false, mood: 65,
+      relationToHead: 'head', householdId: null, partnerId: null, parentIds: [],
+      age20Resolved: true, status: i % 3 === 0 ? 'passed' : 'alumni', moveInWeek: 120 + i,
+    };
+  }
+  for (let t = 0; t < 25; t += 1) {
+    const a = `p_ext_${t}_a`;
+    const b = `p_ext_${t}_b`;
+    s.persons[a] = { id: a, name: `คู่เก่าเอ ${t}`, gender: 'm', age: 65, birthWeek: 300 + t * 80, look: { ...sampleLook }, status: 'passed', partnerId: b, parentIds: [], moveInWeek: 340 + t * 80 };
+    s.persons[b] = { id: b, name: `คู่เก่าบี ${t}`, gender: 'f', age: 63, birthWeek: 304 + t * 80, look: { ...sampleLook, gender: 'f' }, status: 'passed', partnerId: a, parentIds: [], moveInWeek: 340 + t * 80 };
+  }
+  for (let h = 0; h < 200; h += 1) {
+    s.households[`hh_orphan_${h}`] = { id: `hh_orphan_${h}`, roomId: null, memberIds: [`p_old_${h}`], createdWeek: 100 + h };
+  }
+
+  // Fill 40 chats (20 group + 20 dm) + duplicate chatNotices + 120 alumni entries
+  s.chats = [];
+  for (let c = 0; c < 40; c += 1) {
+    s.chats.push({
+      id: `msg_y70_${c}`, week: 2760 + c, kind: c % 2 === 0 ? 'complaint' : 'rent_chase',
+      channel: c % 2 === 0 ? 'group' : 'dm', senderName: `ลูกบ้าน ${c}`, roomId: 'r_2_0',
+      text: `ข้อความแจ้งปัญหาประจำสัปดาห์ที่ ${2760 + c} รายละเอียดเพิ่มเติมสำหรับทดสอบขนาดไฟล์เซฟ`,
+      read: true, threadStatus: 'resolved', replyTurns: 1,
+      replies: [{ id: `rep_${c}`, senderRole: 'juristic', senderName: 'นิติหอซอย 9', text: 'รับทราบครับ เดี๋ยวจัดการให้', week: 2760 + c }],
+    });
+  }
+  s.chatNotices = s.chats;
+  for (let al = 0; al < 120; al += 1) {
+    s.alumni.push({ personId: `p_old_${al}`, name: `ศิษย์เก่า คนที่${al}`, ageAtExit: 40, reason: 'move_out', week: 2600 + al, lastFloor: 3, summary: 'ย้ายออกด้วยดี' });
+  }
+
+  // Raw uncompacted legacy-style NLFH1 would be > 1,000,000 chars (exceeding 600K cloud cap)
+  const rawLegacyJson = JSON.stringify(s);
+  const rawLegacyB64Len = Buffer.from(rawLegacyJson, 'utf8').toString('base64').length + 15;
+  assert.ok(rawLegacyB64Len > 600000, `uncompacted Year-70 save (${rawLegacyB64Len}) should exceed 600K cloud cap`);
+
+  const hrBefore = s.hrRngState;
+  const rngBefore = s.rngState;
+  const code = exportSaveCode(s);
+  assert.equal(s.hrRngState, hrBefore, 'exportSaveCode must not mutate hrRngState');
+  assert.equal(s.rngState, rngBefore, 'exportSaveCode must not mutate rngState');
+  assert.ok(code.startsWith('NLFH1.'), 'must keep NLFH1. prefix');
+  assert.ok(code.length < 150000, `compacted Year-70 save (${code.length} chars) must stay far below 600,000 cloud limit`);
+
+  // Decoded JSON must NOT serialize duplicate chatNotices
+  const b64Part = code.slice(code.indexOf('.', 'NLFH1.'.length) + 1);
+  const parsedCompact = JSON.parse(Buffer.from(b64Part, 'base64').toString('utf8'));
+  assert.equal('chatNotices' in parsedCompact, false, 'serialized save must not duplicate chatNotices');
+
+  // Round-trip import must be lossless w.r.t. normalizeState and preserve active tenants + active lineage
+  const imp = importSaveCode(code);
+  assert.equal(imp.ok, true);
+  assert.equal(hasAnyNaN(imp.state), false);
+  assert.deepEqual(imp.state, normalizeState(s));
+  assert.equal(imp.state.chatNotices, imp.state.chats, 'normalizeState must restore chatNotices alias');
+
+  // All 60 active tenants + 3-gen ancestors of active tenant survive
+  const activeCount = Object.values(imp.state.persons).filter((p) => p.status === 'active').length;
+  assert.equal(activeCount, 60);
+  assert.ok(imp.state.persons.p_gp1 && imp.state.persons.p_gp2 && imp.state.persons.p_par1, 'active tenant ancestors must be preserved');
+  assert.equal(imp.state.persons.p_old_0, undefined, 'isolated single alumni/passed must be pruned');
+  assert.equal(imp.state.households.hh_orphan_0, undefined, 'orphaned households must be pruned');
+  assert.ok(imp.state.alumni.length === 120, 'alumni summary list must stay intact');
+
+  // Family tree builder works cleanly on compacted state and preserves multi-gen lineage
+  const fam = buildFamilyTrees(imp.state);
+  assert.ok(fam.trees.some((t) => t.generationCount >= 3), '3-generation family tree must survive compaction');
+
+  // Legacy uncompacted NLFH1 import (e.g. Year-70 player pasting old code) imports & shrinks cleanly
+  const legacyHash = fnv1aHex(rawLegacyJson);
+  const legacyCode = `NLFH1.${legacyHash}.${Buffer.from(rawLegacyJson, 'utf8').toString('base64')}`;
+  const legacyImp = importSaveCode(legacyCode);
+  assert.equal(legacyImp.ok, true);
+  assert.equal(hasAnyNaN(legacyImp.state), false);
+  assert.equal(legacyImp.state.week, 2800);
+  assert.equal(legacyImp.state.cash, 1250000);
+  const reExported = exportSaveCode(legacyImp.state);
+  assert.ok(reExported.length < 150000, `re-exported legacy Year-70 save (${reExported.length}) must shrink below 150K`);
 });
