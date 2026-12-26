@@ -645,3 +645,272 @@ export function createFurnitureIcon(itemId, size = 48, extraClass = '') {
   svg.appendChild(g);
   return svg;
 }
+
+/**
+ * Full-Bleed Layered Paper-Cut Shadow Box Scene for the Title Screen (9:16 Portrait Panorama)
+ * - Pure SVG DOM (zero <filter>, zero blur, zero gradients, zero .innerHTML)
+ * - Designed for full-bleed mobile (390x844 / 390x660) and desktop 16:9 slice framing:
+ *   Upper sky (y 0..250) frames floating game logo;
+ *   Center hero 3-story dorm (y 250..590) sits unobstructed in middle;
+ *   Deep-navy underground strata (y 625..844) forms a clean dark anchor for the bottom Play CTA.
+ */
+export function createTitleDioramaSvg() {
+  const svg = sEl('svg', {
+    viewBox: '0 0 390 844',
+    preserveAspectRatio: 'xMidYMid slice',
+    class: 'title-diorama-svg',
+    role: 'img',
+    'aria-label': 'ฉากหอพักซอย 9 เต็มจอสไตล์กระดาษตัดซ้อนชั้น',
+  });
+
+  // ── LAYER 1: Deep-to-Pastel Layered Paper-Cut Sky Waves & 3-Layer Golden Sun ──
+  svg.append(
+    sEl('rect', { x: 0, y: 0, width: 390, height: 844, fill: '#1E5B66' }),
+    // Sky wave 1 (mid teal)
+    sEl('path', { d: 'M-10 105 Q95 72 198 98 T400 84 L400 660 L-10 660 Z', fill: '#0E1A2B', opacity: 0.16, transform: 'translate(0 5)' }),
+    sEl('path', { d: 'M-10 105 Q95 72 198 98 T400 84 L400 660 L-10 660 Z', fill: '#3A8692' }),
+    sEl('path', { d: 'M-10 105 Q95 72 198 98 T400 84', fill: 'none', stroke: '#FFFDF7', 'stroke-width': 1.4, opacity: 0.3 }),
+    // Sky wave 2 (soft aqua-mint)
+    sEl('path', { d: 'M-10 198 Q110 164 214 190 T400 172 L400 660 L-10 660 Z', fill: '#0E1A2B', opacity: 0.14, transform: 'translate(0 5)' }),
+    sEl('path', { d: 'M-10 198 Q110 164 214 190 T400 172 L400 660 L-10 660 Z', fill: '#79B6BD' }),
+    sEl('path', { d: 'M-10 198 Q110 164 214 190 T400 172', fill: 'none', stroke: '#FFFDF7', 'stroke-width': 1.4, opacity: 0.4 }),
+    // Concentric 3-layer cut-paper sun (upper-right sky)
+    sEl('circle', { cx: 322, cy: 130, r: 44, fill: '#0E1A2B', opacity: 0.14 }),
+    sEl('circle', { cx: 318, cy: 126, r: 43, fill: '#FBF1D4' }),
+    sEl('circle', { cx: 320.5, cy: 128.5, r: 31.5, fill: '#0E1A2B', opacity: 0.12 }),
+    sEl('circle', { cx: 318, cy: 126, r: 31, fill: '#FCE49E' }),
+    sEl('circle', { cx: 320, cy: 128, r: 20.5, fill: '#0E1A2B', opacity: 0.12 }),
+    sEl('circle', { cx: 318, cy: 126, r: 20, fill: '#F2C14E' }),
+    // Sky wave 3 (warm cream horizon behind buildings)
+    sEl('path', { d: 'M-10 296 Q104 268 206 290 T400 274 L400 660 L-10 660 Z', fill: '#0E1A2B', opacity: 0.12, transform: 'translate(0 5)' }),
+    sEl('path', { d: 'M-10 296 Q104 268 206 290 T400 274 L400 660 L-10 660 Z', fill: '#CFE5E3' }),
+    sEl('path', { d: 'M-10 296 Q104 268 206 290 T400 274', fill: 'none', stroke: '#FFFDF7', 'stroke-width': 1.4, opacity: 0.55 }),
+    // Puffy 2-layer cut-paper clouds
+    sEl('path', { d: 'M18 112 q7-18 24-13 10-19 31-6 19-2 17 19 z', fill: '#0E1A2B', opacity: 0.15, transform: 'translate(3 4)' }),
+    sEl('path', { d: 'M18 112 q7-18 24-13 10-19 31-6 19-2 17 19 z', fill: '#F3ECE0' }),
+    sEl('path', { d: 'M25 110 q5-12 19-9 8-13 24-4 14-1 12 13 z', fill: '#FFFDF7' }),
+    sEl('path', { d: 'M292 222 q6-15 20-11 8-15 25-5 15-1 13 16 z', fill: '#0E1A2B', opacity: 0.13, transform: 'translate(3 3)' }),
+    sEl('path', { d: 'M292 222 q6-15 20-11 8-15 25-5 15-1 13 16 z', fill: '#FFFDF7', opacity: 0.94 }),
+    sEl('path', { d: 'M26 244 q5-11 16-8 6-12 20-4 12-1 11 12 z', fill: '#FFFDF7', opacity: 0.88 })
+  );
+
+  // ── LAYER 2: Distant Soi 9 Thai Neighborhood Skyline & Teal Hills ──
+  svg.append(
+    // Left & right distant Thai shophouses
+    sEl('path', {
+      d: 'M-4 585 V365 H34 V345 H62 V585 Z M326 585 V358 L350 338 L374 358 V585 Z M368 585 V378 H396 V585 Z',
+      fill: '#5D9CA4',
+      opacity: 0.78,
+    }),
+    // Soft lit distant windows
+    sEl('path', {
+      d: 'M8 380 h8 v10 h-8 z M22 380 h8 v10 h-8 z M8 400 h8 v10 h-8 z M22 400 h8 v10 h-8 z M342 374 h8 v10 h-8 z M356 374 h8 v10 h-8 z M342 396 h8 v10 h-8 z M356 396 h8 v10 h-8 z',
+      fill: '#FFF5DC',
+      opacity: 0.58,
+    }),
+    // Midground layered cut-paper hills
+    sEl('path', { d: 'M-10 472 Q98 442 198 468 T400 452 L400 660 L-10 660 Z', fill: '#0E1A2B', opacity: 0.16, transform: 'translate(0 -4)' }),
+    sEl('path', { d: 'M-10 472 Q98 442 198 468 T400 452 L400 660 L-10 660 Z', fill: '#357A82' }),
+    sEl('path', { d: 'M-10 472 Q98 442 198 468 T400 452', fill: 'none', stroke: '#8CC4C8', 'stroke-width': 1.3, opacity: 0.55 })
+  );
+
+  // ── LAYER 3: Centerpiece 3-Story Cut-Paper Dormitory "หอพักซอย 9" (x: 72..318, y: 274..582) ──
+  const dorm = sEl('g', { class: 'title-diorama-dorm' });
+  // Deep offset cast shadow behind building
+  dorm.appendChild(sEl('rect', { x: 79, y: 282, width: 246, height: 300, rx: 6, fill: '#09111F', opacity: 0.34 }));
+
+  // Rooftop props: Water tank (left), Clothesline (center), Potted bushes + Orange Tabby Cat (right)
+  dorm.append(
+    // Water tank & steel legs
+    sEl('path', { d: 'M98 276 v-12 M124 276 v-12 M98 271 L124 265', stroke: '#1D3C52', 'stroke-width': 2.2 }),
+    sEl('rect', { x: 94, y: 244, width: 34, height: 24, rx: 4, fill: '#2A727E' }),
+    sEl('rect', { x: 98, y: 247, width: 7, height: 18, rx: 1.5, fill: '#6DA8B0', opacity: 0.55 }),
+    sEl('rect', { x: 105, y: 240, width: 12, height: 5, rx: 1.5, fill: '#1D3C52' }),
+    // Rooftop clothesline with swaying laundry
+    sEl('path', { d: 'M154 276 v-20 M216 276 v-20 M154 259 Q185 264 216 259', fill: 'none', stroke: '#1D3C52', 'stroke-width': 1.8 }),
+    sEl('rect', { x: 164, y: 261, width: 12, height: 12, rx: 1.5, fill: '#F2C14E' }),
+    sEl('rect', { x: 180, y: 262, width: 11, height: 11, rx: 1.5, fill: '#FFFDF7' }),
+    sEl('rect', { x: 195, y: 261, width: 11, height: 12, rx: 1.5, fill: '#F0A58E' }),
+    // Cute rooftop bush & orange tabby cat
+    sEl('circle', { cx: 246, cy: 270, r: 9, fill: '#3E8E7E' }),
+    sEl('circle', { cx: 256, cy: 272, r: 7, fill: '#57A48E' }),
+    sEl('ellipse', { cx: 280, cy: 269, rx: 10.5, ry: 8, fill: '#E38B47' }),
+    sEl('circle', { cx: 278, cy: 258.5, r: 7.8, fill: '#E38B47' }),
+    sEl('path', { d: 'M271.5 254 L270 246.5 L276.5 251 Z M284.5 254 L286 246.5 L279.5 251 Z', fill: '#E38B47' }),
+    sEl('circle', { cx: 275.2, cy: 258, r: 1.4, fill: '#14233C' }),
+    sEl('circle', { cx: 280.8, cy: 258, r: 1.4, fill: '#14233C' }),
+    sEl('path', { d: 'M289 270 q9-2 9-11', fill: 'none', stroke: '#C96D2E', 'stroke-width': 3, 'stroke-linecap': 'round' })
+  );
+
+  // Coral-red roof overhang cornice
+  dorm.append(
+    sEl('rect', { x: 64, y: 278, width: 262, height: 13, rx: 3.5, fill: '#A83F49', transform: 'translate(0 3)' }),
+    sEl('rect', { x: 64, y: 275, width: 262, height: 13, rx: 3.5, fill: '#D95C66' }),
+    sEl('rect', { x: 68, y: 277, width: 254, height: 2.4, rx: 1.2, fill: '#FFF8EB', opacity: 0.5 })
+  );
+
+  // Main Deep Navy Shadow Box Building Shell
+  dorm.append(
+    sEl('rect', { x: 72, y: 288, width: 246, height: 294, fill: '#14233C' }),
+    // Floor divider trim lines
+    sEl('rect', { x: 72, y: 382, width: 246, height: 3, fill: '#3A647A', opacity: 0.78 }),
+    sEl('rect', { x: 72, y: 478, width: 246, height: 3, fill: '#3A647A', opacity: 0.78 })
+  );
+
+  // ── F3 LEFT ROOM (x: 82..191, y: 297..376) — Warm Cream + Smiling Bun-Hair Tenant ──
+  dorm.append(
+    sEl('rect', { x: 82, y: 297, width: 109, height: 79, rx: 3, fill: '#FFF5DC' }),
+    sEl('rect', { x: 82, y: 297, width: 109, height: 7, fill: '#14233C', opacity: 0.14 }),
+    // Soft coral curtains
+    sEl('path', { d: 'M82 297 h17 q-2 28-9 36 l5 43 h-13 z', fill: '#F0A58E', opacity: 0.85 }),
+    sEl('path', { d: 'M174 297 h17 v79 h-13 l5-43 q-7-8-9-36 z', fill: '#F0A58E', opacity: 0.85 }),
+    // Pendant lamp
+    sEl('path', { d: 'M136 297 v11', stroke: '#14233C', 'stroke-width': 1.6 }),
+    sEl('path', { d: 'M126 311 q10-9 20 0 z', fill: '#F2C14E' }),
+    // Framed art on wall
+    sEl('rect', { x: 104, y: 316, width: 16, height: 14, rx: 1.5, fill: '#FFFDF7', stroke: '#C7B494', 'stroke-width': 1.2 }),
+    sEl('path', { d: 'M106 328 l4-6 3 4 3-3 2 5 z', fill: '#57A48E' }),
+    // Cute tenant 1 (coral sweater, top bun, cheerful eyes)
+    sEl('path', { d: 'M121 376 q15-22 30 0 z', fill: '#D95C66' }),
+    sEl('circle', { cx: 136, cy: 342, r: 7, fill: '#2C221E' }),
+    sEl('circle', { cx: 136, cy: 354, r: 11, fill: '#F7D9C4' }),
+    sEl('path', { d: 'M125 354 q0-13 11-13 t11 13 q-6-6-22 0 z', fill: '#2C221E' }),
+    sEl('path', { d: 'M130.5 354.5 q2.2-3 4.5 0 M137 354.5 q2.2-3 4.5 0', fill: 'none', stroke: '#14233C', 'stroke-width': 1.6, 'stroke-linecap': 'round' }),
+    sEl('circle', { cx: 129.5, cy: 358, r: 2.2, fill: '#F08A8A', opacity: 0.65 }),
+    sEl('circle', { cx: 142.5, cy: 358, r: 2.2, fill: '#F08A8A', opacity: 0.65 })
+  );
+
+  // ── F3 RIGHT ROOM (x: 199..308, y: 297..376) — Warm Honey + Glasses Tenant + Plant ──
+  dorm.append(
+    sEl('rect', { x: 199, y: 297, width: 109, height: 79, rx: 3, fill: '#FFECC2' }),
+    sEl('rect', { x: 199, y: 297, width: 109, height: 7, fill: '#14233C', opacity: 0.14 }),
+    sEl('path', { d: 'M199 297 h15 q-1 28-8 36 l4 43 h-11 z', fill: '#6DA8B0', opacity: 0.8 }),
+    sEl('path', { d: 'M293 297 h15 v79 h-11 l4-43 q-7-8-8-36 z', fill: '#6DA8B0', opacity: 0.8 }),
+    sEl('path', { d: 'M254 297 v11', stroke: '#14233C', 'stroke-width': 1.6 }),
+    sEl('path', { d: 'M244 311 q10-9 20 0 z', fill: '#F2C14E' }),
+    // Tenant 2 (teal shirt, glasses, warm smile)
+    sEl('path', { d: 'M236 376 q15-22 30 0 z', fill: '#2A727E' }),
+    sEl('circle', { cx: 251, cy: 354, r: 11, fill: '#EAC09E' }),
+    sEl('path', { d: 'M240 353 q1-13 11-13 t11 13 q-8-5-22 0 z', fill: '#4A3428' }),
+    sEl('circle', { cx: 247, cy: 354, r: 3.3, fill: 'none', stroke: '#1D3C52', 'stroke-width': 1.4 }),
+    sEl('circle', { cx: 255, cy: 354, r: 3.3, fill: 'none', stroke: '#1D3C52', 'stroke-width': 1.4 }),
+    sEl('path', { d: 'M248 360.5 q3 2.5 6 0', fill: 'none', stroke: '#A84B4B', 'stroke-width': 1.4, 'stroke-linecap': 'round' }),
+    // Potted plant on sill
+    sEl('path', { d: 'M278 364 h12 l-2 12 h-8 z', fill: '#D95C66' }),
+    sEl('circle', { cx: 284, cy: 359, r: 6.5, fill: '#3E8E7E' })
+  );
+
+  // ── F2 LEFT ROOM (x: 82..191, y: 391..472) — Mint Pastel + Cozy Bunk/Desk + Tenant 3 ──
+  dorm.append(
+    sEl('rect', { x: 82, y: 391, width: 109, height: 81, rx: 3, fill: '#E5F2EA' }),
+    sEl('rect', { x: 82, y: 391, width: 109, height: 7, fill: '#14233C', opacity: 0.13 }),
+    // Mini bunk / cozy bed on left
+    sEl('rect', { x: 88, y: 446, width: 42, height: 26, rx: 2, fill: '#B86E4B' }),
+    sEl('rect', { x: 91, y: 448, width: 36, height: 10, rx: 2, fill: '#F2C14E' }),
+    sEl('rect', { x: 92, y: 443, width: 12, height: 6, rx: 2, fill: '#FFFDF7' }),
+    // Wall clock
+    sEl('circle', { cx: 112, cy: 416, r: 7, fill: '#FFFDF7', stroke: '#2A727E', 'stroke-width': 1.5 }),
+    sEl('path', { d: 'M112 416 v-4 M112 416 l3 2', stroke: '#14233C', 'stroke-width': 1.3, 'stroke-linecap': 'round' }),
+    // Tenant 3 (mustard hoodie, waving)
+    sEl('path', { d: 'M140 472 q15-22 30 0 z', fill: '#E8A838' }),
+    sEl('circle', { cx: 155, cy: 450, r: 10.5, fill: '#F5D0B5' }),
+    sEl('path', { d: 'M144 449 q2-12 11-12 t11 12 q-8-4-22 0 z', fill: '#3A2A22' }),
+    sEl('circle', { cx: 151.5, cy: 450.5, r: 1.6, fill: '#14233C' }),
+    sEl('circle', { cx: 158.5, cy: 450.5, r: 1.6, fill: '#14233C' }),
+    sEl('path', { d: 'M152.5 455 q2.5 2 5 0', fill: 'none', stroke: '#A84B4B', 'stroke-width': 1.4, 'stroke-linecap': 'round' })
+  );
+
+  // ── F2 RIGHT ROOM (x: 199..308, y: 391..472) — Warm Peach + Study Desk & Lamp + Cat Tree ──
+  dorm.append(
+    sEl('rect', { x: 199, y: 391, width: 109, height: 81, rx: 3, fill: '#FDECD6' }),
+    sEl('rect', { x: 199, y: 391, width: 109, height: 7, fill: '#14233C', opacity: 0.13 }),
+    // Study desk & glowing laptop
+    sEl('rect', { x: 212, y: 448, width: 46, height: 24, rx: 2, fill: '#9E6240' }),
+    sEl('rect', { x: 222, y: 438, width: 22, height: 11, rx: 1.5, fill: '#1D3C52' }),
+    sEl('rect', { x: 224, y: 440, width: 18, height: 7, rx: 1, fill: '#A8E4EC' }),
+    // Bookshelf
+    sEl('rect', { x: 266, y: 422, width: 32, height: 50, rx: 2, fill: '#C98A5B' }),
+    sEl('rect', { x: 270, y: 428, width: 6, height: 12, fill: '#D95C66' }),
+    sEl('rect', { x: 277, y: 430, width: 6, height: 10, fill: '#2A727E' }),
+    sEl('rect', { x: 285, y: 427, width: 6, height: 13, fill: '#F2C14E' }),
+    sEl('rect', { x: 270, y: 448, width: 24, height: 4, fill: '#82472C' }),
+    // Warm hanging bulb
+    sEl('path', { d: 'M246 391 v14', stroke: '#14233C', 'stroke-width': 1.4 }),
+    sEl('circle', { cx: 246, cy: 408, r: 5, fill: '#F2C14E' })
+  );
+
+  // ── F1 ENTRANCE 99/1 + SOCIAL HUB (x: 82..308, y: 488..576) ──
+  dorm.append(
+    // Entrance bay (x: 82..152, y: 488..576)
+    sEl('rect', { x: 82, y: 488, width: 70, height: 88, rx: 2, fill: '#FFF5DC' }),
+    // Plaque 99/1
+    sEl('rect', { x: 99, y: 493, width: 36, height: 14, rx: 3, fill: '#FFFDF7', stroke: '#D95C66', 'stroke-width': 1.5 }),
+    sEl('path', { d: 'M105 500 h24', stroke: '#A83F49', 'stroke-width': 2.2, 'stroke-dasharray': '6 3 6' }),
+    // Striped coral & cream awning
+    sEl('rect', { x: 86, y: 513, width: 62, height: 11, rx: 2.5, fill: '#D95C66' }),
+    sEl('rect', { x: 96, y: 513, width: 9, height: 11, fill: '#FFF5DC' }),
+    sEl('rect', { x: 114, y: 513, width: 9, height: 11, fill: '#FFF5DC' }),
+    sEl('rect', { x: 132, y: 513, width: 9, height: 11, fill: '#FFF5DC' }),
+    // Warm double glass doors
+    sEl('rect', { x: 94, y: 524, width: 46, height: 52, rx: 1.5, fill: '#82472C' }),
+    sEl('rect', { x: 98, y: 528, width: 17, height: 34, fill: '#FFE4A0' }),
+    sEl('rect', { x: 119, y: 528, width: 17, height: 34, fill: '#FFE4A0' }),
+    // F1 Right Social Hub (Laundry & Noodle bar, x: 160..308, y: 488..576)
+    sEl('rect', { x: 160, y: 488, width: 148, height: 88, rx: 2, fill: '#DCEEE5' }),
+    sEl('rect', { x: 160, y: 488, width: 148, height: 7, fill: '#14233C', opacity: 0.12 }),
+    // Coin laundry machines
+    sEl('rect', { x: 172, y: 526, width: 30, height: 48, rx: 3, fill: '#FFFDF7' }),
+    sEl('circle', { cx: 187, cy: 550, r: 10, fill: '#64C4D4', stroke: '#2A727E', 'stroke-width': 2 }),
+    sEl('rect', { x: 208, y: 526, width: 30, height: 48, rx: 3, fill: '#FFFDF7' }),
+    sEl('circle', { cx: 223, cy: 550, r: 10, fill: '#64C4D4', stroke: '#2A727E', 'stroke-width': 2 }),
+    // Noodle & vending corner
+    sEl('rect', { x: 248, y: 504, width: 50, height: 10, rx: 2.5, fill: '#F2C14E' }),
+    sEl('rect', { x: 250, y: 538, width: 46, height: 36, rx: 2, fill: '#B86E4B' }),
+    sEl('rect', { x: 256, y: 524, width: 16, height: 14, rx: 3, fill: '#FFFDF7' }),
+    sEl('circle', { cx: 283, cy: 529, r: 6, fill: '#D95C66' })
+  );
+  svg.appendChild(dorm);
+
+  // ── LAYER 4: Sidewalk, Soi 9 Street, Postbox, Scooter & Street Trees (y: 580..650) ──
+  svg.append(
+    // Curb & sidewalk
+    sEl('rect', { x: 0, y: 580, width: 390, height: 22, fill: '#E3DAC6' }),
+    sEl('rect', { x: 0, y: 598, width: 390, height: 4, fill: '#C4B69B' }),
+    // Asphalt road & dashed mustard line
+    sEl('rect', { x: 0, y: 602, width: 390, height: 36, fill: '#2B3A4D' }),
+    sEl('path', { d: 'M14 620 H376', stroke: '#F2C14E', 'stroke-width': 3.5, 'stroke-dasharray': '24 18' }),
+    // Thai red postbox on right sidewalk
+    sEl('rect', { x: 330, y: 554, width: 14, height: 28, rx: 3, fill: '#D95C66' }),
+    sEl('rect', { x: 328, y: 551, width: 18, height: 5, rx: 1.5, fill: '#A83F49' }),
+    sEl('rect', { x: 333, y: 560, width: 8, height: 2.2, fill: '#14233C' }),
+    // Parked mint scooter on left sidewalk
+    sEl('circle', { cx: 34, cy: 586, r: 6, fill: '#14233C' }),
+    sEl('circle', { cx: 60, cy: 586, r: 6, fill: '#14233C' }),
+    sEl('path', { d: 'M29 583 h28 l5-14 h-6 l-3 8 h-17 z', fill: '#57A48E' }),
+    sEl('rect', { x: 34, y: 575, width: 14, height: 4, rx: 1.5, fill: '#82472C' }),
+    // Cozy street trees flanking the dorm
+    sEl('rect', { x: 24, y: 526, width: 6, height: 54, fill: '#6E4934' }),
+    sEl('circle', { cx: 27, cy: 516, r: 22, fill: '#2A727E' }),
+    sEl('circle', { cx: 34, cy: 506, r: 16, fill: '#3E8E7E' }),
+    sEl('rect', { x: 358, y: 530, width: 6, height: 50, fill: '#6E4934' }),
+    sEl('circle', { cx: 361, cy: 518, r: 21, fill: '#2A727E' }),
+    sEl('circle', { cx: 353, cy: 508, r: 15, fill: '#3E8E7E' })
+  );
+
+  // ── LAYER 5: Deep Navy Layered Underground Earth Strata (y: 636..844) — High-Contrast Anchor for Bottom Play Dock ──
+  svg.append(
+    sEl('rect', { x: 0, y: 636, width: 390, height: 208, fill: '#14233C' }),
+    sEl('path', { d: 'M-10 644 Q98 630 198 644 T400 638 L400 850 L-10 850 Z', fill: '#101D33' }),
+    sEl('path', { d: 'M-10 698 Q114 684 218 700 T400 690 L400 850 L-10 850 Z', fill: '#0C1729' }),
+    sEl('path', { d: 'M-10 762 Q96 748 208 764 T400 756 L400 850 L-10 850 Z', fill: '#09111F' }),
+    // Foreground shadow-box botanical cutout leaves framing left & right edges
+    sEl('path', { d: 'M-6 656 Q28 608 66 632 Q36 654 -6 656 Z', fill: '#09111F', opacity: 0.3, transform: 'translate(4 4)' }),
+    sEl('path', { d: 'M-6 656 Q28 608 66 632 Q36 654 -6 656 Z', fill: '#1D3C52' }),
+    sEl('path', { d: 'M-6 632 Q24 594 46 614 Q22 632 -6 632 Z', fill: '#3E8E7E' }),
+    sEl('path', { d: 'M396 656 Q362 608 324 632 Q354 654 396 656 Z', fill: '#09111F', opacity: 0.3, transform: 'translate(-4 4)' }),
+    sEl('path', { d: 'M396 656 Q362 608 324 632 Q354 654 396 656 Z', fill: '#1D3C52' }),
+    sEl('path', { d: 'M396 632 Q366 594 344 614 Q368 632 396 632 Z', fill: '#3E8E7E' })
+  );
+
+  return svg;
+}

@@ -337,7 +337,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.32');
+  assert.equal(GAME_VERSION, '0.3.33');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4667,7 +4667,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.32');
+  assert.equal(GAME_VERSION, '0.3.33');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5242,7 +5242,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.32';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.33';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5905,7 +5905,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.32'"), 'sw.js must use nlfh-v0.3.32');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.33'"), 'sw.js must use nlfh-v0.3.33');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6517,7 +6517,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.32';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.33';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');

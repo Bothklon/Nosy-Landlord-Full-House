@@ -80,7 +80,7 @@ import {
   POKDENG_RESERVE_MULT,
   getPokDengQuota,
 } from './pokdeng.js';
-import { createUiIcon, createFurnitureIcon } from './ui-icons.js';
+import { createUiIcon, createFurnitureIcon, createTitleDioramaSvg } from './ui-icons.js';
 import { IN_APP_CLOUD_BANNER_MSG } from './notices.js';
 import {
   GUIDE_TABS,
@@ -189,73 +189,102 @@ export function renderTitleScreen(titleEl, state, uiState) {
     uiState.hasSavedGame && ((state?.week || 1) > 1 || roomCount > 0 || Math.round(state?.cash || 0) !== 12000)
   );
 
-  const card = h('div', { class: 'title-card', role: 'region', 'aria-label': 'หน้าไตเติ้ลหอนี้มีเรื่อง' });
-  const crest = h('div', { class: 'title-crest' });
-  crest.appendChild(createUiIcon('building', 40));
+  const stage = h('div', { class: 'title-stage', role: 'region', 'aria-label': 'หน้าไตเติ้ลหอนี้มีเรื่อง' });
 
-  const heading = h('div', { class: 'title-heading' });
+  // Full-Bleed Shadow Box Paper-Cut Scene Backdrop
+  const bgWrap = h('div', { class: 'title-bg-wrap', 'aria-hidden': 'true' });
+  bgWrap.appendChild(createTitleDioramaSvg());
+  stage.appendChild(bgWrap);
+
+  // Foreground Game UI Layer (Top Utility Bar + Floating Hero Logo + Bottom Action Dock)
+  const uiLayer = h('div', { class: 'title-ui-layer' });
+
+  // 1. Top Corner Utility Bar (Version Pill Left + Help & Settings Icon Buttons Right)
+  const topBar = h('div', { class: 'title-top-bar' });
+  topBar.appendChild(h('span', { class: 'title-version' }, `v${GAME_VERSION}`));
+  const topUtils = h('div', { class: 'title-top-utils' });
+  topUtils.append(
+    hIcon('button', {
+      type: 'button',
+      class: 'title-util-btn',
+      'data-act': 'openGuideFromTitle',
+      'aria-label': 'วิธีเล่น',
+      title: 'วิธีเล่น',
+    }, 'book', 'วิธีเล่น', 16),
+    hIcon('button', {
+      type: 'button',
+      class: 'title-util-btn title-util-settings',
+      'data-act': 'openSettingsFromTitle',
+      'aria-label': 'ตั้งค่าและเสียง',
+      title: 'ตั้งค่า / เสียง',
+    }, 'settings', '', 18)
+  );
+  topBar.appendChild(topUtils);
+
+  // 2. Floating Game Logo Emblem in Upper Sky
+  const logoWrap = h('div', { class: 'title-logo-wrap' });
+  const heading = h('div', { class: 'title-heading title-signboard' });
+  const subPill = h('div', { class: 'title-sub' });
+  subPill.append(createUiIcon('building', 14), h('span', {}, 'หอพักซอย 9 · Full House'));
   heading.append(
     h('h1', { class: 'title-main' }, 'หอนี้มีเรื่อง'),
-    h('div', { class: 'title-sub' }, 'FULL HOUSE · ซอย 9'),
-    h('span', { class: 'title-version' }, `รุ่น ${GAME_VERSION}`)
+    subPill
   );
+  logoWrap.appendChild(heading);
 
-  card.append(crest, heading);
+  // 3. Bottom Floating Action Dock (Anchored cleanly over Deep-Navy Strata)
+  const bottomDock = h('div', { class: 'title-bottom-dock' });
 
   if (hasRealProgress) {
     const saveBox = h('div', { class: 'title-save-box' });
     saveBox.append(
-      h('span', { class: 'title-save-label' }, `สมุดหอพัก: ${getDormDisplayName(state)}`),
-      h('span', { class: 'title-save-meta' }, `ปี ${year} · ส.${weekInMonth}/4 · เงินหอ ${Math.round(state.cash || 0).toLocaleString()} บาท · ${roomCount} ห้อง`)
+      h('span', { class: 'title-save-label' }, getDormDisplayName(state)),
+      h('span', { class: 'title-save-meta' }, `ปี ${year} · ส.${weekInMonth}/4 · ${Math.round(state.cash || 0).toLocaleString()} บ. · ${roomCount} ห้อง`)
     );
-    card.appendChild(saveBox);
+    bottomDock.appendChild(saveBox);
   }
 
   const curDormName = getDormDisplayName(state);
-  const nameBox = h('div', { class: 'title-dorm-name-box' });
-  const nameHead = h('div', { class: 'dorm-name-head' });
-  nameHead.append(
-    h('label', { class: 'dorm-name-label', for: 'title-dorm-name-input' }, 'ชื่อหอพักของคุณ (ไม่บังคับ)'),
-    h('span', { class: 'dorm-name-count', id: 'title-dorm-name-count' }, `${countDormNameChars(curDormName)}/${DORM_NAME_MAX_LEN}`)
-  );
-  const nameRow = h('div', { class: 'dorm-name-row' });
-  nameRow.append(
+  const nameStrip = h('div', { class: 'title-name-strip' });
+  nameStrip.append(
+    h('label', { class: 'title-name-tag', for: 'title-dorm-name-input' }, 'ป้ายหอ'),
     h('input', {
       type: 'text',
       id: 'title-dorm-name-input',
-      class: 'custom-sign-input dorm-name-input',
+      class: 'custom-sign-input title-name-input',
       placeholder: 'หอนี้มีเรื่อง',
       value: curDormName,
       'aria-label': 'ชื่อหอพักของคุณ',
     }),
+    h('span', { class: 'title-name-count', id: 'title-dorm-name-count' }, `${countDormNameChars(curDormName)}/${DORM_NAME_MAX_LEN}`),
     hIcon('button', {
       type: 'button',
-      class: 'btn-ghost dorm-name-rand-btn',
+      class: 'title-name-rand-btn',
       'data-act': 'randomDormName',
       'data-target-input': 'title-dorm-name-input',
       'data-target-count': 'title-dorm-name-count',
-    }, 'sparkle', 'สุ่มชื่อ', 15)
+      'aria-label': 'สุ่มชื่อหอพัก',
+      title: 'สุ่มชื่อหอพัก',
+    }, 'sparkle', 'สุ่ม', 15)
   );
-  nameBox.append(nameHead, nameRow);
-  card.appendChild(nameBox);
+  bottomDock.appendChild(nameStrip);
 
   const actions = h('div', { class: 'title-actions' });
   if (hasRealProgress) {
     actions.append(
-      hIcon('button', { type: 'button', class: 'btn-primary', 'data-act': 'continueGame' }, 'play', 'เข้าหอต่อ', 16),
-      hIcon('button', { type: 'button', class: 'btn-ghost', 'data-act': 'newGameFromTitle' }, 'building', 'เริ่มหอใหม่', 16)
+      hIcon('button', { type: 'button', class: 'btn-primary title-btn-hero', 'data-act': 'continueGame' }, 'play', 'เข้าหอต่อเลย', 20),
+      hIcon('button', { type: 'button', class: 'title-btn-new', 'data-act': 'newGameFromTitle' }, 'building', 'เริ่มเปิดหอใหม่', 15)
     );
   } else {
     actions.append(
-      hIcon('button', { type: 'button', class: 'btn-primary', 'data-act': 'continueGame' }, 'play', 'เริ่มเปิดหอใหม่', 16)
+      hIcon('button', { type: 'button', class: 'btn-primary title-btn-hero', 'data-act': 'continueGame' }, 'play', 'เริ่มเปิดหอเลย', 20)
     );
   }
-  actions.append(
-    hIcon('button', { type: 'button', class: 'btn-ghost', 'data-act': 'openGuideFromTitle' }, 'book', 'วิธีเล่น', 16),
-    hIcon('button', { type: 'button', class: 'btn-sage', 'data-act': 'openSettingsFromTitle' }, 'settings', 'ตั้งค่า / เสียง', 16)
-  );
-  card.appendChild(actions);
-  titleEl.appendChild(card);
+  bottomDock.appendChild(actions);
+
+  uiLayer.append(topBar, logoWrap, bottomDock);
+  stage.appendChild(uiLayer);
+  titleEl.appendChild(stage);
   titleEl.hidden = false;
 }
 
