@@ -14,7 +14,7 @@
 import { el, rect, thaiLabel, createShadowboxDefs } from './scene-kit.js';
 import { createPersonGroup } from './avatar.js';
 import { createVisualRng, fnv1a } from './rng.js';
-import { isShadySecret, getMoveInPropForPerson, getUnlockStatus, getBasementDepth, getBasementItemDepth, getLegendCatalog, getCollectionProgress, getRoomCurtainState } from './engine.js';
+import { isShadySecret, hasActiveSecretTrait, getMoveInPropForPerson, getUnlockStatus, getBasementDepth, getBasementItemDepth, getLegendCatalog, getCollectionProgress, getRoomCurtainState } from './engine.js';
 import { renderAlleyMascots, syncRoomPetsLayer } from './pets.js';
 import { syncVehiclesLayer, computeVehicleLayout } from './vehicles.js';
 import {
@@ -650,7 +650,7 @@ export function createDormMotionAdapter() {
             homePos,
             workPos,
             isWorking: isPersonWorkingAt(p, timeOfDay),
-            hasSecretTrait: isShadySecret(p.secretTrait),
+            hasSecretTrait: hasActiveSecretTrait(p) && isShadySecret(p.secretTrait),
             roomOccluded,
             justMovedIn: Boolean(p.moveInWeek && p.moveInWeek === state.week),
             moveInProp: p.moveInProp || getMoveInPropForPerson(p),
@@ -904,7 +904,7 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
     if (hh && roomObj.lastClueWeek > 0) {
       const members = hh.memberIds.map((id) => state.persons[id]).filter(Boolean);
-      const shadyP = members.find((p) => p.secretTrait && !(p.secretTrait === 'secret_pet' && state.dormRules?.allowPets));
+      const shadyP = members.find((p) => hasActiveSecretTrait(p) && !(p.secretTrait === 'secret_pet' && state.dormRules?.allowPets));
       if (shadyP) {
         const clueMap = {
           powder_dealer: 'สายขายแป้ง!',

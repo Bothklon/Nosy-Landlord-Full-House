@@ -5,9 +5,9 @@
  */
 
 import { createRand, createHrRng } from './rng.js';
-import { generateRandomLook, inheritLook, inheritTraits, normalizeGender } from './genetics.js';
+import { generateRandomLook, inheritLook, inheritTraits, inheritSecretTrait, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.34';
+export const GAME_VERSION = '0.3.35';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -473,6 +473,21 @@ export function getTraitMeta(traitId) {
 
 export function getSecretTraitMeta(secretId) {
   return (activeData.traits?.secretTraits || []).find((s) => s.id === secretId) || null;
+}
+
+export function hasActiveSecretTrait(person) {
+  if (!person || !person.secretTrait) return false;
+  return safeNum(person.age, 0) >= 20;
+}
+
+export function compareRoomsByFloorSlot(a, b) {
+  const fa = safeNum(a?.floor, 0);
+  const fb = safeNum(b?.floor, 0);
+  if (fa !== fb) return fa - fb;
+  const sa = safeNum(a?.slot, 0);
+  const sb = safeNum(b?.slot, 0);
+  if (sa !== sb) return sa - sb;
+  return String(a?.id || '').localeCompare(String(b?.id || ''));
 }
 
 export function isShadySecret(secretId) {
@@ -1641,7 +1656,7 @@ export function setDormRule(state, ruleKey, value) {
       if (!hh) continue;
       const otherSecret = (hh.memberIds || []).some((pid) => {
         const p = next.persons?.[pid];
-        return p && p.status === 'active' && p.secretTrait && p.secretTrait !== 'secret_pet';
+        return p && p.status === 'active' && hasActiveSecretTrait(p) && p.secretTrait !== 'secret_pet';
       });
       if (!otherSecret) r.lastClueWeek = 0;
     }
@@ -2611,7 +2626,7 @@ function revealRoomSecretsAndTraits(state, room, revealAllNormal = false) {
       for (const t of p.traits || []) set.add(t);
       p.revealedTraits = Array.from(set);
     }
-    if (p.secretTrait && !p.hiddenRevealed) {
+    if (hasActiveSecretTrait(p) && !p.hiddenRevealed) {
       p.hiddenRevealed = true;
       state.stats.shadyReveals = safeNum(state.stats.shadyReveals, 0) + 1;
       revealed.push(p);
@@ -2883,7 +2898,7 @@ export function inspectRoom(state, roomId) {
 
   const hiddenSecrets = hh.memberIds
     .map((pid) => next.persons[pid])
-    .filter((p) => p && p.status === 'active' && p.secretTrait && !p.hiddenRevealed && !isPetRuleExempt(next, p.secretTrait));
+    .filter((p) => p && p.status === 'active' && hasActiveSecretTrait(p) && !p.hiddenRevealed && !isPetRuleExempt(next, p.secretTrait));
 
   if (hiddenSecrets.length === 0) {
     pushLog(next, `เคาะตรวจห้องชั้น ${room.floor} แล้ว ไม่พบสิ่งผิดปกติเพิ่มเติม`, 'info');
@@ -2966,7 +2981,7 @@ export function decideShadyResident(state, roomId, action) {
 
   const revealedSecret = hh.memberIds
     .map((pid) => next.persons[pid])
-    .find((p) => p && p.status === 'active' && p.secretTrait && p.hiddenRevealed);
+    .find((p) => p && p.status === 'active' && hasActiveSecretTrait(p) && p.hiddenRevealed);
   if (!revealedSecret) return { ok: false, error: 'SHADY_NOT_REVEALED', state };
 
   const secretMeta = getSecretTraitMeta(revealedSecret.secretTrait);
@@ -3388,7 +3403,9 @@ function generateApplicant(state, hrRng, opts = {}) {
 }
 
 function getVacantRooms(state) {
-  return Object.values(state.rooms || {}).filter((r) => !r.householdId);
+  return Object.values(state.rooms || {})
+    .filter((r) => !r.householdId)
+    .sort(compareRoomsByFloorSlot);
 }
 
 function expireApplicants(state) {
@@ -3966,6 +3983,14 @@ export function handleAge20Decision(state, personId, forcedChoice = null, rngObj
     person.shift = job.shift;
   }
 
+  // Children only develop/inherit adult secret traits upon turning 20 (never as newborns/kids)
+  if (!person.secretTrait && Array.isArray(person.parentIds) && person.parentIds.length > 0) {
+    const parentA = state.persons?.[person.parentIds[0]] || null;
+    const parentB = state.persons?.[person.parentIds[1]] || null;
+    person.secretTrait = inheritSecretTrait(parentA, parentB, activeData.traits, rng);
+    person.hiddenRevealed = false;
+  }
+
   const vacantRooms = getVacantRooms(state);
   let decision = forcedChoice;
   if (!decision) {
@@ -4295,7 +4320,8 @@ export function tryBuildingRomanceAndBirths(state, hrRng, lifeNotices = null) {
         inheritSurname: inheritedSurname,
         gender: childGender,
       });
-      const { traits, secretTrait } = inheritTraits(head, partner, activeData.traits, hrRng);
+      const { traits } = inheritTraits(head, partner, activeData.traits, hrRng, { allowSecret: false });
+      const secretTrait = null;
       const look = inheritLook(head, partner, hrRng, childGender);
       state.persons[childId] = {
         id: childId,
@@ -5086,7 +5112,7 @@ export function eavesdropBanter(state, payload = {}) {
   const hVal = chatStableHash(`${next.seed}:${weekNow}:${payload?.speakerAId || ''}:${payload?.speakerBId || ''}:${payload?.zone || ''}:${payload?.lineA || ''}`);
 
   // Priority 1: Reveal unrevealed secretTrait on speaker A or B immediately
-  const hiddenCandidates = [pA, pB].filter((p) => p && p.status === 'active' && p.secretTrait && !p.hiddenRevealed);
+  const hiddenCandidates = [pA, pB].filter((p) => p && p.status === 'active' && hasActiveSecretTrait(p) && !p.hiddenRevealed);
   if (hiddenCandidates.length > 0) {
     const targetP = hiddenCandidates[hVal % hiddenCandidates.length];
     targetP.hiddenRevealed = true;
@@ -5684,7 +5710,7 @@ export function replyJuristicChat(state, chatId, action) {
         }
       }
       for (const m of targetMembers) {
-        if (m.secretTrait && !m.hiddenRevealed) {
+        if (hasActiveSecretTrait(m) && !m.hiddenRevealed) {
           m.hiddenRevealed = true;
           next.stats.shadyReveals = safeNum(next.stats.shadyReveals, 0) + 1;
           unlockTenantLegendForPerson(next, m);
@@ -5712,7 +5738,7 @@ export function replyJuristicChat(state, chatId, action) {
     } else if (isShady) {
       let newlyRevealed = 0;
       for (const m of targetMembers) {
-        if (m.secretTrait && !m.hiddenRevealed) {
+        if (hasActiveSecretTrait(m) && !m.hiddenRevealed) {
           m.hiddenRevealed = true;
           newlyRevealed += 1;
           unlockTenantLegendForPerson(next, m);
@@ -7047,7 +7073,7 @@ export function resolveMajorEvent(state, choiceId) {
       const hasActiveShadyDeal = Object.values(next.households || {}).some((h) => h && h.shadyDealActive);
       const hasActiveMole = Boolean(next.moleRoomId && next.rooms?.[next.moleRoomId]?.householdId);
       const hasUnrevealedRiskSecret = activePersons.some((p) => {
-        if (!p.secretTrait || p.hiddenRevealed) return false;
+        if (!hasActiveSecretTrait(p) || p.hiddenRevealed) return false;
         const meta = getSecretTraitMeta(p.secretTrait);
         return isShadySecret(p.secretTrait) || safeNum(meta?.pageRiskPerWeek, 0) > 0;
       });
@@ -8407,7 +8433,7 @@ export function computeMonthlyPreview(state) {
       activeBribeRooms += 1;
       for (const pid of hh.memberIds) {
         const p = state.persons?.[pid];
-        if (p && p.status === 'active' && isShadySecret(p.secretTrait)) {
+        if (p && p.status === 'active' && hasActiveSecretTrait(p) && isShadySecret(p.secretTrait)) {
           const sm = getSecretTraitMeta(p.secretTrait);
           const offer = safeNum(sm?.weeklyBribeOffer, 1400);
           bribeProjected += Math.round(offer * 0.6 * 4);
@@ -8890,7 +8916,7 @@ export function tickWeek(state) {
         if (p.age >= 55) moodDelta += 1.2;
       }
 
-      if (room.furniture?.security === 'sec_cctv' && p.secretTrait && !p.hiddenRevealed) {
+      if (room.furniture?.security === 'sec_cctv' && hasActiveSecretTrait(p) && !p.hiddenRevealed) {
         p.hiddenRevealed = true;
         next.stats.shadyReveals = safeNum(next.stats.shadyReveals, 0) + 1;
         const sm = getSecretTraitMeta(p.secretTrait);
@@ -8935,8 +8961,8 @@ export function tickWeek(state) {
     }
     p.mood = clamp(p.mood + moodDelta - 0.5, 0, 100);
 
-    // Layer 3: secretTrait behavior (shady vs rule_breaker)
-    if (p.secretTrait && room) {
+    // Layer 3: secretTrait behavior (shady vs rule_breaker — adults >= 20 only)
+    if (hasActiveSecretTrait(p) && room) {
       const sm = getSecretTraitMeta(p.secretTrait);
       const flObj = getFloorObj(next, room.floor);
       const cctvNeighborBoost = safeNum(chem.roomModifiers?.[room.id]?.clueBoost, 0);

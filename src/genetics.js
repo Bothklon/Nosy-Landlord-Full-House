@@ -157,7 +157,24 @@ export function inheritLook(parentA, parentB, rng, childGender = null) {
   };
 }
 
-export function inheritTraits(parentA, parentB, traitsData, rng) {
+export function inheritSecretTrait(parentA, parentB, traitsData, rng) {
+  let secretTrait = null;
+  const parentSecrets = [parentA?.secretTrait, parentB?.secretTrait].filter(Boolean);
+  if (parentSecrets.length > 0) {
+    const candidateId = rng.pick(parentSecrets);
+    const meta = (traitsData?.secretTraits || []).find((s) => s.id === candidateId);
+    const chance = meta?.inheritChance ?? 0.35;
+    if (rng.chance(chance)) {
+      secretTrait = candidateId;
+    }
+  } else if ((traitsData?.secretTraits || []).length > 0 && rng.chance(0.05)) {
+    secretTrait = rng.pick(traitsData.secretTraits).id;
+  }
+  return secretTrait;
+}
+
+export function inheritTraits(parentA, parentB, traitsData, rng, opts = {}) {
+  const allowSecret = opts?.allowSecret !== false;
   const allNormal = traitsData?.traits || [];
   const normalPool = allNormal.map((t) => t.id);
   const habitIds = allNormal.filter((t) => t.layer === 'roomHabit').map((t) => t.id);
@@ -186,18 +203,7 @@ export function inheritTraits(parentA, parentB, traitsData, rng) {
     }
   }
 
-  let secretTrait = null;
-  const parentSecrets = [parentA?.secretTrait, parentB?.secretTrait].filter(Boolean);
-  if (parentSecrets.length > 0) {
-    const candidateId = rng.pick(parentSecrets);
-    const meta = (traitsData?.secretTraits || []).find((s) => s.id === candidateId);
-    const chance = meta?.inheritChance ?? 0.35;
-    if (rng.chance(chance)) {
-      secretTrait = candidateId;
-    }
-  } else if ((traitsData?.secretTraits || []).length > 0 && rng.chance(0.05)) {
-    secretTrait = rng.pick(traitsData.secretTraits).id;
-  }
+  const secretTrait = allowSecret ? inheritSecretTrait(parentA, parentB, traitsData, rng) : null;
 
   return {
     traits: Array.from(chosen).slice(0, 2),

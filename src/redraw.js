@@ -7,7 +7,7 @@
  * - Triggers Dual-Plate Baked Canvas asynchronously via optional layerBaker (zero hitch, 3-entry LRU cache).
  */
 
-import { getUnlockStatus, getCollectionProgress, getBasementDepth, getBasementItemDepth } from './engine.js';
+import { getUnlockStatus, getCollectionProgress, getBasementDepth, getBasementItemDepth, hasActiveSecretTrait } from './engine.js';
 import { syncActorAnimVisuals } from './anim.js';
 import { syncRoomPetsLayer } from './pets.js';
 import { syncVehiclesLayer } from './vehicles.js';
@@ -35,7 +35,7 @@ function getRoomClueText(state, roomObj) {
   if (!hh) return null;
   const shadyP = (hh.memberIds || [])
     .map((id) => state.persons?.[id])
-    .find((p) => p && p.secretTrait && !(p.secretTrait === 'secret_pet' && state.dormRules?.allowPets));
+    .find((p) => p && hasActiveSecretTrait(p) && !(p.secretTrait === 'secret_pet' && state.dormRules?.allowPets));
   if (!shadyP) return null;
   if (shadyP.hiddenRevealed) {
     const clueMap = {

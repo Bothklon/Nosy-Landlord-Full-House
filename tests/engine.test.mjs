@@ -129,6 +129,8 @@ import {
   getCommunalZoneSummary,
   COMMUNAL_MAX_SLOTS,
   buildRoom,
+  compareRoomsByFloorSlot,
+  hasActiveSecretTrait,
   getRoomDemolishRefund,
   canDemolishRoom,
   demolishRoom,
@@ -343,7 +345,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.34');
+  assert.equal(GAME_VERSION, '0.3.35');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4673,7 +4675,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.34');
+  assert.equal(GAME_VERSION, '0.3.35');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5248,7 +5250,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.34';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.35';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5911,7 +5913,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.34'"), 'sw.js must use nlfh-v0.3.34');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.35'"), 'sw.js must use nlfh-v0.3.35');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6523,7 +6525,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.34';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.35';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -9372,4 +9374,143 @@ test('Stacked Paper Billboard FX: 3-plane presets, Zero-Rebake layer, burst cap,
   assert.equal(/<filter|blur\(|backdrop-filter|innerHTML|will-change/i.test(fxSrc), false, 'billboard-fx.js must stay free of filter/blur/innerHTML/will-change');
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/billboard-fx.js'"), 'sw.js PRECACHE_URLS must include ./src/billboard-fx.js');
+});
+
+test('v0.3.35: room sorting stays ordered by (floor, slot) after side expansion & newborns never get active shady traits before age 20', () => {
+  // 1. Room sorting after expanding building width and building a new room on a lower floor
+  let s = createInitialState(335001);
+  s.cash = 200000;
+  s = buildStairs(s, 2).state;
+  s = buildFloor(s).state;
+  s = buildStairs(s, 3).state;
+  const r20 = buildRoom(s, 2, 0, 1); s = r20.state;
+  const r30 = buildRoom(s, 3, 0, 1); s = r30.state;
+  const exp = expandBuildingWidth(s);
+  assert.equal(exp.ok, true);
+  s = exp.state;
+  // Build on Floor 2 in the newly expanded rightmost slot (slot 5) AFTER Floor 3 already exists
+  const r25 = buildRoom(s, 2, 5, 1);
+  assert.equal(r25.ok, true);
+  s = r25.state;
+
+  const sorted = Object.values(s.rooms).sort(compareRoomsByFloorSlot);
+  assert.deepEqual(
+    sorted.map((r) => `${r.floor}-${r.slot}`),
+    ['2-0', '2-5', '3-0'],
+    'Expanded lower-floor room must sort with Floor 2 ahead of Floor 3'
+  );
+
+  // Verify UI lists sort by compareRoomsByFloorSlot (applicants, interview, moveRoom, bribeRooms)
+  const uiSrc = readFileSync(resolve(rootDir, 'src/ui.js'), 'utf8');
+  assert.ok((uiSrc.match(/\.sort\(compareRoomsByFloorSlot\)/g) || []).length >= 4, 'src/ui.js must sort room lists with compareRoomsByFloorSlot');
+
+  // 2. Newborns never inherit secretTrait at birth, and legacy underage kids (<20) never trigger shady clues/reveals
+  let sb = createInitialState(335002);
+  sb.cash = 100000;
+  sb = buildStairs(sb, 2).state;
+  const rb = buildRoom(sb, 2, 0, 1);
+  sb = rb.state;
+  const app = sb.applicants[0];
+  const acc = acceptApplicant(sb, app.id, rb.roomId);
+  sb = acc.state;
+  const room = sb.rooms[rb.roomId];
+  const hh = sb.households[room.householdId];
+  const head = sb.persons[hh.memberIds[0]];
+  head.secretTrait = null;
+  head.hiddenRevealed = false;
+
+  // Simulate legacy save where a 0-year-old newborn had mule_account or secret_hoarder
+  const babyId = 'p_legacy_baby';
+  sb.persons[babyId] = {
+    id: babyId,
+    name: 'น้องม้า สุขใจ',
+    gender: 'm',
+    age: 0,
+    ageWeeks: 0,
+    birthWeek: sb.week,
+    jobId: null,
+    shift: 'morning',
+    look: head.look,
+    traits: ['quiet'],
+    revealedTraits: [],
+    interviewNotes: [],
+    depositPaid: 0,
+    secretTrait: 'mule_account',
+    hiddenRevealed: false,
+    mood: 85,
+    relationToHead: 'child',
+    householdId: hh.id,
+    partnerId: null,
+    parentIds: [head.id],
+    age20Resolved: false,
+    status: 'active',
+  };
+  hh.memberIds.push(babyId);
+
+  assert.equal(hasActiveSecretTrait(sb.persons[babyId]), false, 'Age 0 child must not have an active secretTrait');
+  assert.equal(hasActiveSecretTrait({ ...sb.persons[babyId], age: 19 }), false, 'Age 19 child must not have an active secretTrait');
+  assert.equal(hasActiveSecretTrait({ ...sb.persons[babyId], age: 20 }), true, 'Age 20 adult can have an active secretTrait');
+
+  // Inspecting the room must NOT flag the baby as a mule account
+  const insp = inspectRoom(sb, rb.roomId);
+  assert.equal(insp.ok, true);
+  assert.equal(insp.found, false, 'inspectRoom must not accuse an underage child');
+  assert.equal(insp.state.persons[babyId].hiddenRevealed, false);
+
+  // Even with CCTV installed, tickWeek must NOT reveal an underage child's legacy secretTrait
+  let sc = buyFurniture(sb, rb.roomId, 'sec_cctv').state;
+  const t1 = tickWeek(sc);
+  assert.equal(t1.state.persons[babyId].hiddenRevealed, false, 'CCTV must not reveal an underage child');
+
+  // 3. Newborns born via simulation always start with secretTrait === null
+  let sim = createInitialState(335003);
+  sim.cash = 100000;
+  sim = buildStairs(sim, 2).state;
+  const rSim = buildRoom(sim, 2, 0, 1);
+  assert.equal(rSim.ok, true);
+  sim = rSim.state;
+  const a1 = acceptApplicant(sim, sim.applicants[0].id, rSim.roomId);
+  sim = a1.state;
+  const simHh = sim.households[sim.rooms[rSim.roomId].householdId];
+  const p1 = sim.persons[simHh.memberIds[0]];
+  p1.age = 26;
+  p1.mood = 90;
+  p1.secretTrait = 'mule_account';
+  const p2Id = 'p_partner_test';
+  sim.persons[p2Id] = {
+    ...structuredClone(p1),
+    id: p2Id,
+    name: 'สมหญิง สุขใจ',
+    gender: 'f',
+    partnerId: p1.id,
+    relationToHead: 'spouse',
+    secretTrait: 'secret_hoarder',
+  };
+  p1.partnerId = p2Id;
+  simHh.memberIds.push(p2Id);
+
+  let foundNewborn = null;
+  for (let i = 0; i < 60 && !foundNewborn; i += 1) {
+    sim = tickWeek(sim).state;
+    sim.pendingEvent = null;
+    sim.endingReached = null;
+    for (const p of Object.values(sim.persons)) {
+      if (p.relationToHead === 'child' && p.age === 0) {
+        foundNewborn = p;
+        break;
+      }
+    }
+  }
+  assert.ok(foundNewborn, 'Married couple with shady parents should produce a newborn within 60 weeks');
+  assert.equal(foundNewborn.secretTrait, null, 'Newborn must start with secretTrait === null even when both parents have secret traits');
+
+  // 4. 6-file version sync check for v0.3.35
+  const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8'));
+  const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
+  const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
+  const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
+  assert.equal(pkg.version, '0.3.35');
+  assert.equal(ver.version, '0.3.35');
+  assert.equal(wn.version, '0.3.35');
+  assert.ok(html.includes('content="0.3.35"'));
 });

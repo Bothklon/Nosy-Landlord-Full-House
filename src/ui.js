@@ -19,6 +19,8 @@ import {
   getStairCost,
   getRoomRent,
   formatRoomNumber,
+  compareRoomsByFloorSlot,
+  hasActiveSecretTrait,
   getRoomDemolishRefund,
   canDemolishRoom,
   getUpgradeRoomPlan,
@@ -1240,7 +1242,7 @@ export function renderSheet(sheetEl, state, uiState) {
     const bribeRooms = Object.values(state.rooms || {}).filter((r) => {
       if (!r.householdId) return false;
       return Boolean(state.households?.[r.householdId]?.shadyDealActive);
-    });
+    }).sort(compareRoomsByFloorSlot);
 
     const policeCard = h('div', { class: `card-item scrutiny-card ${policeLvl === 'ok' ? '' : policeLvl}` });
     const pTop = h('div', { class: 'card-top' });
@@ -1307,7 +1309,7 @@ export function renderSheet(sheetEl, state, uiState) {
       const hh = state.households?.[r.householdId];
       for (const pid of hh?.memberIds || []) {
         const p = state.persons?.[pid];
-        if (p && p.status === 'active' && p.secretTrait) {
+        if (p && p.status === 'active' && hasActiveSecretTrait(p)) {
           const sm = getSecretTraitMeta(p.secretTrait);
           if (sm?.kind === 'shady') bribePressGain += (Number(sm.pageRiskPerWeek) || 1.5) * 0.6;
         }
@@ -2499,7 +2501,9 @@ export function renderSheet(sheetEl, state, uiState) {
     if (!fromRoom || !fromHh) {
       body.appendChild(h('p', { class: 'card-desc' }, 'ไม่พบผู้เช่าในห้องต้นทาง'));
     } else {
-      const otherRooms = Object.values(state.rooms || {}).filter((r) => r.id !== fromRoom.id);
+      const otherRooms = Object.values(state.rooms || {})
+        .filter((r) => r.id !== fromRoom.id)
+        .sort(compareRoomsByFloorSlot);
       if (otherRooms.length === 0) {
         body.appendChild(h('p', { class: 'card-desc' }, 'ยังไม่มีห้องอื่นในตึกให้ย้ายไป สร้างห้องเพิ่มก่อนนะ'));
       } else {
@@ -2820,10 +2824,10 @@ export function renderSheet(sheetEl, state, uiState) {
                 tags.appendChild(h('span', { class: 'tag unknown-trait' }, '???'));
               }
             }
-            if (p.secretTrait && p.hiddenRevealed) {
+            if (hasActiveSecretTrait(p) && p.hiddenRevealed) {
               const sm = getSecretTraitMeta(p.secretTrait);
               tags.appendChild(h('span', { class: 'tag shady' }, `จับโป๊ะแล้ว: ${sm?.name || p.secretTrait}`));
-            } else if (p.secretTrait && room.lastClueWeek > 0) {
+            } else if (hasActiveSecretTrait(p) && room.lastClueWeek > 0) {
               tags.appendChild(h('span', { class: 'tag shady' }, 'น่าสงสัย (พบเบาะแส)'));
             }
             info.appendChild(tags);
@@ -2839,7 +2843,7 @@ export function renderSheet(sheetEl, state, uiState) {
           // Investigation & Shady / Rule-Breaker Decision Actions
           const revealedPerson = hh.memberIds
             .map((pid) => state.persons[pid])
-            .find((p) => p && p.status === 'active' && p.secretTrait && p.hiddenRevealed);
+            .find((p) => p && p.status === 'active' && hasActiveSecretTrait(p) && p.hiddenRevealed);
           const alreadyInspected = (room.lastInspectedWeek || 0) >= state.week;
           const secretMeta = revealedPerson ? getSecretTraitMeta(revealedPerson.secretTrait) : null;
           const isShady = secretMeta?.kind === 'shady';
@@ -4099,7 +4103,9 @@ export function renderSheet(sheetEl, state, uiState) {
     body.append(idCard, bigCard, floorCard, sideCard, elevCard, keycardCard, rulesCard);
     }
   } else if (activeKind === 'applicants') {
-    const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
+    const vacantRooms = Object.values(state.rooms)
+      .filter((r) => !r.householdId)
+      .sort(compareRoomsByFloorSlot);
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)
       ? modal.roomId
       : (vacantRooms[0]?.id || null);
@@ -4211,7 +4217,9 @@ export function renderSheet(sheetEl, state, uiState) {
     }
   } else if (activeKind === 'interview') {
     const app = (state.applicants || []).find((a) => a.id === modal.appId);
-    const vacantRooms = Object.values(state.rooms).filter((r) => !r.householdId);
+    const vacantRooms = Object.values(state.rooms)
+      .filter((r) => !r.householdId)
+      .sort(compareRoomsByFloorSlot);
     const targetRoomId = (modal.roomId && state.rooms[modal.roomId] && !state.rooms[modal.roomId].householdId)
       ? modal.roomId
       : (vacantRooms[0]?.id || null);
