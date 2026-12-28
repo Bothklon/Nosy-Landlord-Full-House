@@ -58,6 +58,9 @@ import {
   refreshSession,
   signOut,
   requestPasswordReset,
+  parseRecoveryHash,
+  updatePasswordWithRecovery,
+  PASSWORD_RESET_REDIRECT_URL,
   fetchCloudSave,
   uploadCloudSave,
   deleteCloudSave,
@@ -345,7 +348,7 @@ test('version sync across package.json, version.json, index.html, whatsNew.json,
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
   const sw = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.equal(GAME_VERSION, '0.3.35');
+  assert.equal(GAME_VERSION, '0.3.36');
   assert.equal(pkg.version, GAME_VERSION);
   assert.equal(ver.version, GAME_VERSION);
   assert.equal(wn.version, GAME_VERSION);
@@ -4675,7 +4678,7 @@ test('v0.3.8: audio-bgm.js safety gate, sw.js precache, mood/ambient resolver, s
   assert.ok(new RegExp(`const CACHE_NAME = 'nlfh-v${GAME_VERSION.replace(/\./g, '\\.')}(?:-[a-z0-9-]+)?';`).test(swCode));
 
   // 3. Version sync across 6 spots + shouldNotifyVersionChange
-  assert.equal(GAME_VERSION, '0.3.35');
+  assert.equal(GAME_VERSION, '0.3.36');
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8')).version, GAME_VERSION);
   assert.equal(JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8')).version, GAME_VERSION);
@@ -5250,7 +5253,7 @@ test('v0.3.13: early-game economy boost, furniture positive ROI, living papercra
   // 5. sw.js precaches ./src/anim.js and never caches version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
   assert.ok(swCode.includes("'./src/anim.js'"), 'sw.js PRECACHE_URLS must include ./src/anim.js');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.35';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.36';"));
 });
 
 test('v0.3.15: allowPets=true blocks pet-ban arc & fines while keeping +250 rent bonus', () => {
@@ -5913,7 +5916,7 @@ test('v0.3.17: zero RNG drift, no service_role/gift code leaks, sw.js bypasses S
 
   // sw.js checks: v0.3.24 cache, reload precache, precaches cloud-config & cloud-save, bypasses /auth/v1/, /rest/v1/, cross-origin & version.json
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.35'"), 'sw.js must use nlfh-v0.3.35');
+  assert.ok(swCode.includes("CACHE_NAME = 'nlfh-v0.3.36'"), 'sw.js must use nlfh-v0.3.36');
   assert.ok(swCode.includes("cache: 'reload'"), 'sw.js precache must bypass stale HTTP cache with cache: reload');
   assert.ok(swCode.includes("'./src/cloud-config.js'"), 'sw.js must precache ./src/cloud-config.js');
   assert.ok(swCode.includes("'./src/cloud-save.js'"), 'sw.js must precache ./src/cloud-save.js');
@@ -6525,7 +6528,7 @@ test('v0.3.20 [7/8]: legacy saves without meta.subKind/tone/alumniPersonId + zon
 
 test('v0.3.20 [8/8]: sw.js CACHE_NAME is nlfh-v0.3.20, window pointerup/pointercancel guarded, and cloud-config/cloud-save untouched', () => {
   const swCode = readFileSync(resolve(rootDir, 'sw.js'), 'utf8');
-  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.35';"));
+  assert.ok(swCode.includes("const CACHE_NAME = 'nlfh-v0.3.36';"));
   assert.ok(swCode.includes('function isBypassRequest'));
 
   const mainCode = readFileSync(resolve(rootDir, 'src/main.js'), 'utf8');
@@ -9504,13 +9507,55 @@ test('v0.3.35: room sorting stays ordered by (floor, slot) after side expansion 
   assert.ok(foundNewborn, 'Married couple with shady parents should produce a newborn within 60 weeks');
   assert.equal(foundNewborn.secretTrait, null, 'Newborn must start with secretTrait === null even when both parents have secret traits');
 
-  // 4. 6-file version sync check for v0.3.35
+  // 4. 6-file version sync check for v0.3.36
   const pkg = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8'));
   const ver = JSON.parse(readFileSync(resolve(rootDir, 'version.json'), 'utf8'));
   const wn = JSON.parse(readFileSync(resolve(rootDir, 'data/whatsNew.json'), 'utf8'));
   const html = readFileSync(resolve(rootDir, 'index.html'), 'utf8');
-  assert.equal(pkg.version, '0.3.35');
-  assert.equal(ver.version, '0.3.35');
-  assert.equal(wn.version, '0.3.35');
-  assert.ok(html.includes('content="0.3.35"'));
+  assert.equal(pkg.version, '0.3.36');
+  assert.equal(ver.version, '0.3.36');
+  assert.equal(wn.version, '0.3.36');
+  assert.ok(html.includes('content="0.3.36"'));
+});
+
+test('v0.3.36: password reset link returns to the game and sets a new password', async () => {
+  const cfg = { url: 'https://demo.supabase.co', publishableKey: 'sb_publishable_demo', gameId: 'nosy-landlord' };
+  const reply = (status, data) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(data) });
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+
+  let resetUrl = '';
+  await requestPasswordReset('a@b.co', { config: cfg, fetchImpl: async (url) => { resetUrl = url; return reply(200, {}); } });
+  assert.equal(new URL(resetUrl).searchParams.get('redirect_to'), PASSWORD_RESET_REDIRECT_URL);
+
+  assert.equal(parseRecoveryHash(''), null);
+  assert.equal(parseRecoveryHash('#section'), null);
+  assert.equal(parseRecoveryHash('#access_token=x&type=signup'), null);
+  assert.equal(parseRecoveryHash('#error=access_denied&error_code=otp_expired').status, 'error');
+  const rec = parseRecoveryHash('#access_token=tok&expires_in=3600&refresh_token=ref&token_type=bearer&type=recovery', 1000);
+  assert.deepEqual(rec, { status: 'ok', accessToken: 'tok', refreshToken: 'ref', expiresAt: 3601000 });
+
+  let calls = 0;
+  let sent = null;
+  const okFetch = async (url, init) => { calls += 1; sent = { url, init }; return reply(200, { id: 'user-1', email: 'a@b.co' }); };
+  assert.equal((await updatePasswordWithRecovery('123', '123', rec, { config: cfg, storage, fetchImpl: okFetch })).ok, false);
+  assert.equal((await updatePasswordWithRecovery('123456', '123457', rec, { config: cfg, storage, fetchImpl: okFetch })).ok, false);
+  assert.equal(calls, 0, 'invalid input must never reach the server');
+
+  const same = await updatePasswordWithRecovery('123456', '123456', rec, { config: cfg, storage, fetchImpl: async () => reply(422, { error_code: 'same_password', msg: 'same' }) });
+  assert.equal(same.code, 'SAME_PASSWORD');
+  const expired = await updatePasswordWithRecovery('123456', '123456', rec, { config: cfg, storage, fetchImpl: async () => reply(403, { error_code: 'bad_jwt', msg: 'expired' }) });
+  assert.equal(expired.code, 'RECOVERY_EXPIRED');
+  assert.equal(mem.size, 0, 'failed resets must not store a session');
+
+  const done = await updatePasswordWithRecovery('123456', '123456', rec, { config: cfg, storage, fetchImpl: okFetch });
+  assert.equal(done.ok, true);
+  assert.equal(sent.init.method, 'PUT');
+  assert.ok(sent.url.endsWith('/auth/v1/user'));
+  assert.equal(sent.init.headers.Authorization, 'Bearer tok');
+  assert.equal(JSON.parse(storage.getItem(AUTH_STORAGE_KEY)).userId, 'user-1');
 });

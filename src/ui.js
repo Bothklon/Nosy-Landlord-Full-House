@@ -5082,6 +5082,49 @@ export function renderSheet(sheetEl, state, uiState) {
         h('p', { class: 'card-desc' }, 'เวอร์ชันนี้ยังไม่ได้ตั้งค่าปลายทางเซฟออนไลน์ คุณสามารถเล่นต่อได้เต็มระบบ เกมจะบันทึกในเครื่องพร้อมสำรองหมุนเวียน (nlfh_save_bak_v1) และใช้รหัสย้ายเครื่อง NLFH1. ได้ตามปกติ')
       );
       body.appendChild(offCard);
+    } else if (cloud.recovery) {
+      const passwordField = (id, label, placeholder) => {
+        const field = h('label', { class: 'cloud-field', for: id });
+        field.append(
+          h('span', { class: 'cloud-field-label' }, label),
+          h('input', {
+            type: 'password',
+            id,
+            class: 'cloud-input',
+            placeholder,
+            autocomplete: 'new-password',
+            autocapitalize: 'none',
+            autocorrect: 'off',
+            spellcheck: 'false',
+            minlength: '6',
+          })
+        );
+        return field;
+      };
+      const recoveryActions = h('div', { class: 'cloud-actions-stack' });
+      recoveryActions.append(
+        h('button', {
+          type: 'button',
+          class: 'btn-primary',
+          'data-act': 'cloudSetNewPassword',
+          disabled: cloud.busy ? 'true' : null,
+        }, cloud.busy ? 'กำลังบันทึกรหัสใหม่...' : 'บันทึกรหัสผ่านใหม่'),
+        h('button', {
+          type: 'button',
+          class: 'btn-ghost',
+          'data-act': 'cloudCancelRecovery',
+          disabled: cloud.busy ? 'true' : null,
+        }, 'ยังไม่เปลี่ยนรหัส')
+      );
+      const recoveryCard = h('div', { class: 'card-item cloud-card' });
+      recoveryCard.append(
+        hIcon('div', { class: 'card-title' }, 'cloud', 'ตั้งรหัสผ่านใหม่', 16),
+        passwordField('cloud-new-password-input', 'รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)', 'กรอกรหัสผ่านใหม่'),
+        passwordField('cloud-confirm-password-input', 'ยืนยันรหัสผ่านใหม่', 'กรอกรหัสผ่านใหม่อีกครั้ง'),
+        h('p', { class: 'card-desc' }, 'บันทึกแล้วเกมจะเข้าสู่ระบบให้ และเทียบเซฟให้เลือกก่อนทับทุกครั้ง'),
+        recoveryActions
+      );
+      body.appendChild(recoveryCard);
     } else if (!cloud.session) {
       const authTab = cloud.authTab === 'signup' ? 'signup' : 'login';
       const authCard = h('div', { class: 'card-item cloud-card' });

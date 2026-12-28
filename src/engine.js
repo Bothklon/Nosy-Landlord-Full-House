@@ -7,7 +7,7 @@
 import { createRand, createHrRng } from './rng.js';
 import { generateRandomLook, inheritLook, inheritTraits, inheritSecretTrait, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.35';
+export const GAME_VERSION = '0.3.36';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;

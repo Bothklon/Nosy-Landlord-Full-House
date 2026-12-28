@@ -129,6 +129,8 @@ import {
   signIn,
   signOut,
   requestPasswordReset,
+  parseRecoveryHash,
+  updatePasswordWithRecovery,
   fetchCloudSave,
   uploadCloudSave,
   deleteCloudSave,
@@ -529,6 +531,7 @@ const uiState = {
     configured: isCloudConfigured(),
     session: loadAuthSession(),
     authTab: 'login',
+    recovery: null,
     draftEmail: '',
     busy: false,
     statusMsg: '',
@@ -1927,6 +1930,49 @@ function handleAction(target) {
     });
     return;
   }
+  if (act === 'cloudSetNewPassword') {
+    if (uiState.cloud.busy) return;
+    const password = String(document.getElementById('cloud-new-password-input')?.value || '');
+    const confirmPassword = String(document.getElementById('cloud-confirm-password-input')?.value || '');
+    uiState.cloud.busy = true;
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = '';
+    renderAll();
+    updatePasswordWithRecovery(password, confirmPassword, uiState.cloud.recovery).then((res) => {
+      uiState.cloud.busy = false;
+      if (!res.ok) {
+        uiState.cloud.errorMsg = res.error;
+        if (res.code === 'RECOVERY_EXPIRED') uiState.cloud.recovery = null;
+        renderAll();
+        return;
+      }
+      uiState.cloud.recovery = null;
+      uiState.cloud.session = res.session;
+      uiState.cloud.conflict = null;
+      uiState.cloud.authTab = 'login';
+      uiState.cloud.statusMsg = res.message;
+      showToast(res.message);
+      if (res.session) {
+        checkCloudConflictAfterAuth({ openModal: true, quiet: false });
+      } else {
+        renderAll();
+      }
+    }).catch(() => {
+      uiState.cloud.busy = false;
+      uiState.cloud.errorMsg = 'ตั้งรหัสผ่านใหม่ไม่สำเร็จ กรุณาลองใหม่';
+      renderAll();
+    });
+    return;
+  }
+  if (act === 'cloudCancelRecovery') {
+    uiState.cloud.recovery = null;
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = '';
+    refreshCloudRuntimeState();
+    renderAll();
+    if (uiState.cloud.session) checkCloudConflictAfterAuth({ openModal: false, quiet: true });
+    return;
+  }
   if (act === 'cloudUseCloudSave') {
     const rec = uiState.cloud.conflict?.cloudRecord;
     if (!rec || !rec.save_code) {
@@ -2926,7 +2972,18 @@ async function boot() {
   }
 
   refreshCloudRuntimeState();
-  if (uiState.cloud.configured && uiState.cloud.session) {
+  const recovery = uiState.cloud.configured ? parseRecoveryHash(location.hash) : null;
+  if (recovery) {
+    // Drop the one-time token from the address bar and history right away
+    try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+    if (recovery.status === 'ok') {
+      uiState.cloud.recovery = recovery;
+    } else {
+      uiState.cloud.errorMsg = recovery.error;
+    }
+    uiState.modal = { kind: 'cloudSave' };
+  }
+  if (uiState.cloud.configured && uiState.cloud.session && !uiState.cloud.recovery) {
     try {
       Promise.resolve(checkCloudConflictAfterAuth({ openModal: false, quiet: true })).catch(() => {});
     } catch {}

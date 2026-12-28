@@ -21,6 +21,9 @@ export const KEEPALIVE_MAX_BYTES = 60000;
 export const AUTO_SYNC_MONTH_INTERVAL_MS = 90000;
 export const AUTO_SYNC_HIDE_INTERVAL_MS = 30000;
 export const MANUAL_SYNC_INTERVAL_MS = 10000;
+// Must stay listed in Supabase Auth > URL Configuration > Redirect URLs
+export const PASSWORD_RESET_REDIRECT_URL = 'https://bothklon.github.io/Nosy-Landlord-Full-House/';
+export const RECOVERY_LINK_EXPIRED_MSG = 'ลิงก์ตั้งรหัสผ่านใหม่หมดอายุหรือถูกใช้ไปแล้ว กรุณากดลืมรหัสผ่านเพื่อขอลิงก์ใหม่ แล้วใช้ลิงก์จากอีเมลฉบับล่าสุด';
 export const CLOUD_NOT_CONFIGURED_MSG = 'ยังไม่เปิดเชื่อมต่อเซิร์ฟเวอร์เซฟออนไลน์ เล่นและบันทึกในเครื่องได้ตามปกติ';
 
 function getSafeStorage(customStorage) {
@@ -450,7 +453,7 @@ export async function requestPasswordReset(email, opts = {}) {
     return { ok: false, code: 'INVALID_INPUT', error: 'กรุณากรอกอีเมลให้ถูกต้องก่อนกดลืมรหัสผ่าน' };
   }
   const base = normalizeBaseUrl(cfg.url);
-  const res = await fetchJsonWithTimeout(`${base}/auth/v1/recover`, {
+  const res = await fetchJsonWithTimeout(`${base}/auth/v1/recover?redirect_to=${encodeURIComponent(PASSWORD_RESET_REDIRECT_URL)}`, {
     method: 'POST',
     headers: {
       apikey: cfg.publishableKey,
@@ -463,6 +466,75 @@ export async function requestPasswordReset(email, opts = {}) {
     return { ok: false, code: res.errorCode, error: translateCloudError(res.errorMessage, res.status) };
   }
   return { ok: true, message: 'ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่อีเมลแล้ว กรุณาตรวจกล่องจดหมาย' };
+}
+
+// Reads the URL hash that Supabase appends after a password reset link is opened.
+// Returns null when the hash is unrelated to password recovery.
+export function parseRecoveryHash(hash, nowMs = Date.now()) {
+  const raw = String(hash || '').replace(/^#/, '');
+  if (!raw) return null;
+  const params = new URLSearchParams(raw);
+  if (params.get('error_code') || params.get('error')) {
+    return { status: 'error', error: RECOVERY_LINK_EXPIRED_MSG };
+  }
+  if (params.get('type') !== 'recovery') return null;
+  const accessToken = params.get('access_token') || '';
+  if (!accessToken) return { status: 'error', error: RECOVERY_LINK_EXPIRED_MSG };
+  const expiresIn = Number(params.get('expires_in'));
+  return {
+    status: 'ok',
+    accessToken,
+    refreshToken: params.get('refresh_token') || '',
+    expiresAt: nowMs + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600) * 1000,
+  };
+}
+
+export async function updatePasswordWithRecovery(password, confirmPassword, recovery, opts = {}) {
+  const cfg = resolveConfig(opts.config);
+  if (!isCloudConfigured(cfg)) {
+    return { ok: false, code: 'NOT_CONFIGURED', error: CLOUD_NOT_CONFIGURED_MSG };
+  }
+  if (!recovery?.accessToken) {
+    return { ok: false, code: 'RECOVERY_EXPIRED', error: RECOVERY_LINK_EXPIRED_MSG };
+  }
+  const nextPassword = String(password || '');
+  if (nextPassword.length < 6) {
+    return { ok: false, code: 'INVALID_INPUT', error: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' };
+  }
+  if (nextPassword !== String(confirmPassword || '')) {
+    return { ok: false, code: 'INVALID_INPUT', error: 'รหัสผ่านทั้งสองช่องไม่ตรงกัน กรุณากรอกใหม่' };
+  }
+  const base = normalizeBaseUrl(cfg.url);
+  const res = await fetchJsonWithTimeout(`${base}/auth/v1/user`, {
+    method: 'PUT',
+    headers: {
+      apikey: cfg.publishableKey,
+      Authorization: `Bearer ${recovery.accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ password: nextPassword }),
+  }, opts);
+
+  if (!res.ok) {
+    if (res.errorCode === 'same_password') {
+      return { ok: false, code: 'SAME_PASSWORD', error: 'รหัสนี้คือรหัสผ่านเดิมของบัญชี ใช้เข้าสู่ระบบได้เลย หรือตั้งรหัสอื่นที่ต่างจากเดิม' };
+    }
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, code: 'RECOVERY_EXPIRED', error: RECOVERY_LINK_EXPIRED_MSG };
+    }
+    return { ok: false, code: res.errorCode, error: translateCloudError(res.errorMessage, res.status) };
+  }
+
+  const user = res.data?.user || res.data;
+  const session = typeof user?.id === 'string' && user.id ? {
+    accessToken: recovery.accessToken,
+    refreshToken: recovery.refreshToken || '',
+    userId: user.id,
+    email: typeof user.email === 'string' ? user.email : '',
+    expiresAt: recovery.expiresAt || 0,
+  } : null;
+  if (session) saveAuthSession(session, opts.storage);
+  return { ok: true, session, message: 'ตั้งรหัสผ่านใหม่เรียบร้อย' };
 }
 
 async function runAuthedRequest(requestFn, opts = {}) {
