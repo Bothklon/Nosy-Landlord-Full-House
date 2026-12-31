@@ -103,6 +103,7 @@ import {
   createEventStageSvg,
   createNewspaperSealSvg,
 } from './ui-icons.js';
+import { DEFAULT_DORM_NAME } from './engine.js';
 import { IN_APP_CLOUD_BANNER_MSG } from './notices.js';
 import {
   GUIDE_TABS,
@@ -318,6 +319,14 @@ export function renderTitleScreen(titleEl, state, uiState) {
       }, 'coffee', 'เลี้ยงกาแฟ', 16)
     );
     bottomDock.appendChild(subRow);
+  }
+  const keptCount = (uiState.keptDorms || []).length;
+  if (!hasRealProgress || keptCount > 0) {
+    bottomDock.appendChild(hIcon('button', {
+      type: 'button',
+      class: 'title-ghost-btn',
+      'data-act': 'openKeptDorms',
+    }, 'building', keptCount > 0 ? `หอที่เก็บไว้ (${keptCount})` : 'เคยเล่นแล้ว แต่ไม่เจอหอเดิม', 16));
   }
 
   uiLayer.append(topBar, logoWrap, bottomDock);
@@ -5606,6 +5615,18 @@ export function renderSheet(sheetEl, state, uiState) {
       saveSupportGroup.appendChild(inAppNote);
     }
 
+    const keptRow = h('div', { class: 'settings-row settings-row-divided' });
+    const keptInfo = h('div', { class: 'settings-row-info' });
+    keptInfo.append(
+      hIcon('div', { class: 'settings-row-title' }, 'building', 'หอที่เก็บไว้', 16),
+      h('p', { class: 'settings-row-desc' }, 'เปิดหอเก่าที่เคยเล่นในเครื่องนี้')
+    );
+    keptRow.append(
+      keptInfo,
+      h('button', { type: 'button', class: 'btn btn-sage settings-row-cta', 'data-act': 'openKeptDorms' }, 'ดูหอ')
+    );
+    saveSupportGroup.appendChild(keptRow);
+
     const donateRow = h('div', { class: 'settings-row settings-row-divided' });
     const donateInfo = h('div', { class: 'settings-row-info' });
     donateInfo.append(
@@ -5707,6 +5728,42 @@ export function renderSheet(sheetEl, state, uiState) {
     body.appendChild(h('p', {
       class: 'settings-version-footer',
     }, `หอนี้มีเรื่อง v${GAME_VERSION} · สงวนลิขสิทธิ์ (c) 2026 Bothklon`));
+  } else if (activeKind === 'keptDorms') {
+    const toSettings = modal?.returnTo === 'settings';
+    headerLeftEl = h('button', {
+      type: 'button',
+      class: 'modal-back-btn',
+      'data-act': toSettings ? 'openSettings' : 'closeModal',
+      'aria-label': toSettings ? 'กลับหน้าตั้งค่า' : 'กลับหน้าปก',
+    }, toSettings ? '← ตั้งค่า' : '← หน้าปก');
+    titleEl.textContent = 'หอที่เก็บไว้';
+    const kept = uiState.keptDorms || [];
+    const listCard = h('div', { class: 'settings-group cloud-card' });
+    listCard.appendChild(h('p', { class: 'settings-row-desc' }, kept.length > 0
+      ? 'เลือกหอที่อยากกลับไปเล่น หอที่เปิดอยู่ตอนนี้จะถูกเก็บไว้ในหน้านี้แทน'
+      : 'ยังไม่มีหอเก่าเก็บไว้ในเบราว์เซอร์นี้'));
+    for (const rec of kept) {
+      const recYear = Math.floor((rec.week - 1) / 4) + 1;
+      const row = h('div', { class: 'cloud-side-card' });
+      row.append(
+        h('div', { class: 'cloud-side-name' }, rec.name || DEFAULT_DORM_NAME),
+        h('div', { class: 'cloud-side-meta' }, `ปี ${recYear} ส.${((rec.week - 1) % 4) + 1}/4 · ${rec.rooms} ห้อง · เงิน ${Number(rec.cash || 0).toLocaleString()} บ.`),
+        h('button', { type: 'button', class: 'btn btn-sage', 'data-act': 'restoreKeptDorm', 'data-key': rec.key }, 'เปิดหอนี้')
+      );
+      listCard.appendChild(row);
+    }
+    body.appendChild(listCard);
+
+    const helpCard = h('div', { class: 'settings-group cloud-card' });
+    helpCard.append(
+      hIcon('div', { class: 'settings-row-title' }, 'warn', 'หอเดิมไม่อยู่ในนี้', 16),
+      h('p', { class: 'settings-row-desc' }, 'เซฟอยู่แยกกันในแต่ละที่ที่เปิดเกม เช่น แอป Facebook, Chrome, Safari หรือไอคอนหน้าจอโฮม ลองเปิดเกมจากทางเดิมที่เคยเล่นก่อน และอย่าเพิ่งล้างข้อมูลเบราว์เซอร์')
+    );
+    if (uiState.pwa?.inIframe) {
+      helpCard.appendChild(h('button', { type: 'button', class: 'btn btn-neutral', 'data-act': 'openFullPage' }, 'เปิดเกมแบบเต็มแท็บเพื่อหาหอเดิม'));
+    }
+    helpCard.appendChild(hIcon('button', { type: 'button', class: 'btn btn-neutral', 'data-act': toSettings ? 'openCloudSave' : 'openCloudSaveFromTitle' }, 'cloud', 'หาในเซฟออนไลน์', 16));
+    body.appendChild(helpCard);
   } else if (activeKind === 'cloudSave') {
     const backToTitle = modal?.returnTo === 'title';
     headerLeftEl = h('button', {
@@ -6078,7 +6135,7 @@ export function renderSheet(sheetEl, state, uiState) {
       const warnBox = h('div', { class: 'reset-warn-box', role: 'alert' });
       warnBox.append(
         createUiIcon('warn', 18, 'reset-warn-icon'),
-        h('span', {}, 'ข้อมูลเซฟปัจจุบันจะถูกล้างออกทั้งหมดเพื่อเริ่มรอบใหม่')
+        h('span', {}, 'หอปัจจุบันจะปิดเพื่อเริ่มรอบใหม่ เกมจะพยายามเก็บสำเนาไว้ในหน้า "หอที่เก็บไว้" ของเครื่องนี้')
       );
       body.appendChild(warnBox);
 

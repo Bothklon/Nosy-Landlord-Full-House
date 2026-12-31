@@ -99,7 +99,9 @@ export function C(x, y, r) {
   return `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0-${2 * r} 0z`;
 }
 
+/** Takes a fill (with the ink outline), or an attribute object that is used exactly as written. */
 export function rect(x, y, width, height, fill, stroke = INK, strokeWidth = 1.8, rx = 0) {
+  if (fill && typeof fill === 'object') return el('rect', { x, y, width, height, ...fill });
   return el('rect', {
     x,
     y,

@@ -10762,3 +10762,68 @@ button.newspaper-main-btn {
     transition: none;
   }
 }
+
+/* === v0.3.41 View bar: one paper strip under the top bar, so it no longer covers rooms on the right === */
+#zoom {
+  top: calc(116px + env(safe-area-inset-top));
+  bottom: auto;
+  flex-direction: row-reverse; /* reads: minus, home, plus, eye */
+  gap: 0;
+  border-radius: 14px;
+  background: var(--bg-modal);
+  border: 2px solid var(--border-ink);
+  box-shadow: 0 3px 0 var(--border-ink);
+  overflow: hidden;
+}
+
+#zoom button {
+  border: 0;
+  border-left: 2px solid rgba(28, 43, 68, 0.16);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#zoom button:active:not(:disabled) {
+  transform: none;
+  background: var(--accent-gold, #F2C14E);
+  box-shadow: none;
+}
+
+#zoom button:last-child { border-left: 0; }
+
+#zoom #quiet-btn {
+  border-left: 0;
+  background: #2A7280;
+  color: #FFFDF8;
+}
+
+#stage-bubbles {
+  top: calc(116px + env(safe-area-inset-top));
+  right: 196px;
+}
+
+/* Narrow phones: notes go under the strip instead of being squeezed beside it */
+@media (max-width: 389px) {
+  #stage-bubbles {
+    top: calc(170px + env(safe-area-inset-top));
+    right: 10px;
+  }
+}
+
+/* The step-by-step guide uses the same place: the strip waits below it */
+#app:has(~ .guide-coach-card:not([hidden])) #zoom {
+  top: calc(194px + env(safe-area-inset-top));
+}
+
+#app.is-quiet #zoom {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+#app.is-quiet #zoom #quiet-btn {
+  background: var(--bg-modal);
+  color: var(--border-ink);
+  border-radius: 12px;
+}

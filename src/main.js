@@ -133,7 +133,11 @@ import { getDartsRules, getFortuneStatus, getGrillRules, getGrillStatus } from '
 import { createCookSession, isCookDone, takeOff } from './core/timing-cook.js';
 import { createTimeController } from './time.js';
 import { createVisualRng } from './rng.js';
+import { createSaveVault, createWriteGuard, pickBootCopy, listRestorable } from './save-vault.js';
 import {
+  SAVE_KEY,
+  SAVE_BAK_KEY,
+  SAVE_NEWER_KEY,
   TUTORIAL_KEY,
   SAVE_STORAGE_WARNING_MSG,
   SAVE_BACKUP_RESTORED_MSG,
@@ -144,6 +148,7 @@ import {
   exportSaveCode,
   exportPackedSaveCode,
   importSaveCode,
+  normalizeState,
   isNewerVersion,
   getNewerSaveMsg,
   loadMeta,
@@ -220,6 +225,7 @@ const stageEl = document.getElementById('stage');
 const sceneEl = document.getElementById('scene');
 const worldEl = document.getElementById('world');
 const bubblesEl = document.getElementById('stage-bubbles');
+const zoomEl = document.getElementById('zoom');
 const floatsEl = document.getElementById('stage-floats');
 const dockEl = document.getElementById('dock');
 const toastEl = document.getElementById('toast');
@@ -547,7 +553,7 @@ if (typeof window !== 'undefined') {
       uiState.showTitle = false;
       uiState.tutorialStep = null;
       state = startNewGameWithMutator(mutatorId || null, Date.now());
-      saveLocal(state);
+      persistState(state);
       actorMotion.reset();
       vehicleCtrl.reset();
       banterCtrl.clear();
@@ -561,6 +567,7 @@ if (typeof window !== 'undefined') {
 const uiState = {
   showTitle: true,
   hasSavedGame: false,
+  keptDorms: [],
   soundMuted: false,
   bgmEnabled: initialAudioPrefs.bgmEnabled,
   ambientEnabled: initialAudioPrefs.ambientEnabled,
@@ -634,7 +641,8 @@ let cachedBoundsState = null;
 let cachedWorldBounds = null;
 let lastCamTransform = '';
 /** How much of the stage the floating controls cover. It stays the same while they are hidden, so the view never jumps. */
-const stagePads = { padTop: 126, padRight: 62, padBottom: 78 };
+const stagePads = { padTop: 172, padRight: 0, padBottom: 78 };
+let hudPadTop = 126; // where the roof starts: below the money bar, beside the view strip
 
 function refreshStageRect() {
   const rect = stageEl.getBoundingClientRect();
@@ -643,7 +651,11 @@ function refreshStageRect() {
     const dock = dockEl.getBoundingClientRect();
     const hud = hudEl.getBoundingClientRect();
     if (dock.height > 0) stagePads.padBottom = Math.max(0, rect.top + rect.height - dock.top) + 6;
-    if (hud.height > 0) stagePads.padTop = Math.max(126, hud.bottom - rect.top + 24);
+    if (hud.height > 0) hudPadTop = Math.max(126, hud.bottom - rect.top + 24);
+    // The view strip sits under the top bar, or below the guide card while that is open
+    const strip = zoomEl.getBoundingClientRect();
+    const stripOnTop = strip.height > 0 && strip.top - rect.top < rect.height / 2;
+    stagePads.padTop = stripOnTop ? Math.max(hudPadTop, strip.bottom - rect.top + 8) : hudPadTop;
   }
   return cachedStageRect;
 }
@@ -731,7 +743,7 @@ function fitCamera(mode = cameraMode) {
     cam.k = Math.max(cam.minK, Math.min(1.05, playK));
     cam.x = -soiLeftX * cam.k + leftPadPx;
     const bottomPad = bounds.hasB1 ? stagePads.padBottom : 6; // rooms below the street start above the menu
-    cam.y = Math.max(topPadWorld * cam.k + stagePads.padTop - 16, rect.height - (bounds.height - topPadWorld) * cam.k - bottomPad);
+    cam.y = Math.max(topPadWorld * cam.k + hudPadTop - 16, rect.height - (bounds.height - topPadWorld) * cam.k - bottomPad);
   }
   applyCamera();
 }
@@ -1128,6 +1140,49 @@ function renderAll(forceWorld = false) {
 }
 
 const cloudSyncCtrl = createCloudAutoSyncController();
+let cloudDormSeed = null; // the dorm the cloud copy belongs to; another dorm never replaces it silently
+
+function armCloudForDorm() {
+  cloudDormSeed = state?.seed ?? null;
+  cloudSyncCtrl.arm();
+}
+
+function isCloudOfThisDorm() {
+  return cloudSyncCtrl.isArmed() && cloudDormSeed !== null && cloudDormSeed === state?.seed;
+}
+
+/** True when the cloud holds an earlier point of this very dorm, so replacing it loses nothing. */
+function isCloudBehindThisDorm(record) {
+  try {
+    if (!record?.save_code || isNewerVersion(record.app_version) || Number(record.save_week) > state.week) return false;
+    const cloud = importSaveCode(record.save_code);
+    return Boolean(cloud.ok) && cloud.state.seed === state.seed && cloud.state.week <= state.week;
+  } catch {
+    return false;
+  }
+}
+
+const readSaveRaw = () => localStorage.getItem(SAVE_KEY);
+const saveVault = createSaveVault();
+const writeGuard = createWriteGuard(readSaveRaw);
+let isSaveTakenOver = false;
+
+/** Another tab saved this game later: writing now would erase that progress, so this tab opens the later save. */
+function yieldToOtherTab() {
+  if (isSaveTakenOver) return;
+  isSaveTakenOver = true;
+  timeCtrl.setSpeed(0);
+  showToast('มีหน้าเกมอีกแท็บที่บันทึกล่าสุด กำลังเปิดเซฟล่าสุดให้');
+  setTimeout(() => location.reload(), 1200);
+}
+
+function refreshKeptDorms() {
+  return saveVault.list().then((all) => {
+    let raw = null;
+    try { raw = readSaveRaw(); } catch {}
+    uiState.keptDorms = listRestorable(all, raw);
+  });
+}
 const CLOSING_PLAIN_MAX = 58000; // the rest of the request needs a little room too
 
 function refreshCloudRuntimeState() {
@@ -1179,7 +1234,11 @@ async function checkCloudConflictAfterAuth({ openModal = true, quiet = false } =
       const isCloudNewer = isNewerVersion(decision.cloudMeta.version);
       if (quiet && sameProgress && !isCloudNewer) {
         uiState.cloud.conflict = null;
-        cloudSyncCtrl.arm();
+        armCloudForDorm();
+      } else if (quiet && isCloudBehindThisDorm(res.record)) {
+        uiState.cloud.conflict = null;
+        armCloudForDorm();
+        cloudSyncCtrl.markDirty();
       } else {
         uiState.cloud.conflict = { ...decision, cloudRecord: res.record };
         cloudSyncCtrl.disarm();
@@ -1220,7 +1279,8 @@ function getCloudPayload(isClosing) {
 async function triggerCloudUpload(reason = 'manual', { keepalive = false, silent = false } = {}) {
   refreshCloudRuntimeState();
   if (!uiState.cloud.configured || !uiState.cloud.session || !state) return false;
-  if (reason !== 'manual' && uiState.cloud.conflict) return false;
+  if (isSaveTakenOver) return false;
+  if (reason !== 'manual' && (uiState.cloud.conflict || !isCloudOfThisDorm())) return false;
   const gate = cloudSyncCtrl.canUpload(reason);
   if (!gate.allowed) {
     if (!silent && reason === 'manual' && gate.reason === 'throttled') {
@@ -1239,7 +1299,7 @@ async function triggerCloudUpload(reason = 'manual', { keepalive = false, silent
     if (res.ok) {
       if (res.session) uiState.cloud.session = res.session;
       const syncedAt = res.record?.updated_at || new Date().toISOString();
-      cloudSyncCtrl.arm();
+      armCloudForDorm();
       cloudSyncCtrl.finishUpload(true, syncedAt);
       uiState.cloud.lastSyncedAt = syncedAt;
       uiState.cloud.conflict = null;
@@ -1279,6 +1339,11 @@ async function triggerCloudUpload(reason = 'manual', { keepalive = false, silent
 
 let lastStorageWarnTs = 0;
 function persistState(st) {
+  if (isSaveTakenOver) return false;
+  if (writeGuard.isForeign()) {
+    yieldToOtherTab();
+    return false;
+  }
   let ok = false;
   try {
     ok = Boolean(saveLocal(st));
@@ -1286,8 +1351,11 @@ function persistState(st) {
     ok = false;
   }
   if (ok) {
+    writeGuard.note();
+    saveVault.mirror(readSaveRaw);
     cloudSyncCtrl.markDirty();
   } else {
+    saveVault.mirror(() => JSON.stringify(state)); // storage full: the vault still gets this dorm
     const now = Date.now();
     if (now - lastStorageWarnTs >= 30000) {
       lastStorageWarnTs = now;
@@ -1295,6 +1363,41 @@ function persistState(st) {
     }
   }
   return ok;
+}
+
+function recheckCloudForDorm() {
+  cloudSyncCtrl.disarm();
+  cloudDormSeed = null;
+  uiState.cloud.conflict = null;
+  if (uiState.cloud.configured && uiState.cloud.session) {
+    Promise.resolve(checkCloudConflictAfterAuth({ openModal: false, quiet: true })).catch(() => {});
+  }
+}
+
+/** Opens another dorm instead of the current one. The current one is kept in the vault first. */
+function replaceDorm(nextState, toastMsg) {
+  saveVault.put(JSON.stringify(state));
+  Object.assign(uiState, {
+    modal: null,
+    showTitle: false,
+    hasSavedGame: true,
+    tutorialStep: null,
+    monthlyReport: null,
+    lifeNotice: null,
+    lifeQueue: [],
+    activeBubble: null,
+  });
+  appEl.classList.remove('is-modal-open', 'is-title-open');
+  actorMotion.reset();
+  vehicleCtrl.reset();
+  banterCtrl.clear();
+  state = nextState;
+  const savedOk = persistState(state);
+  saveVault.flush();
+  if (savedOk) showToast(toastMsg);
+  fitCamera();
+  renderAll(true);
+  recheckCloudForDorm();
 }
 
 function commit(nextState, toastMsg = null) {
@@ -1376,6 +1479,31 @@ function handleAction(target) {
     uiState.cloud.statusMsg = '';
     uiState.modal = { kind: 'cloudSave', returnTo: 'title' };
     renderAll();
+    return;
+  }
+  if (act === 'openKeptDorms') {
+    const from = uiState.modal?.kind === 'settings' ? 'settings' : null;
+    refreshKeptDorms().finally(() => {
+      uiState.modal = { kind: 'keptDorms', returnTo: from };
+      renderAll();
+    });
+    return;
+  }
+  if (act === 'restoreKeptDorm') {
+    const rec = (uiState.keptDorms || []).find((r) => r.key === target.dataset.key);
+    let next = null;
+    try {
+      const parsed = JSON.parse(rec.raw);
+      if (isNewerVersion(parsed.savedVersion)) return showToast(getNewerSaveMsg(parsed.savedVersion));
+      next = normalizeState(parsed);
+    } catch {
+      return showToast('เปิดหอนี้ไม่ได้ หอปัจจุบันยังอยู่ครบ');
+    }
+    replaceDorm(next, 'เปิดหอเดิมเรียบร้อย');
+    return;
+  }
+  if (act === 'openFullPage') {
+    window.open(location.href.split('#')[0], '_blank', 'noopener');
     return;
   }
   if (act === 'randomDormName') {
@@ -2449,6 +2577,7 @@ function handleAction(target) {
       return;
     }
     backupStateToLocalBak(state);
+    saveVault.put(JSON.stringify(state));
     const imported = importSaveCode(rec.save_code);
     if (!imported.ok) {
       uiState.cloud.errorMsg = imported.error;
@@ -2457,7 +2586,7 @@ function handleAction(target) {
     }
     state = imported.state;
     persistState(state);
-    cloudSyncCtrl.arm();
+    armCloudForDorm();
     cloudSyncCtrl.finishUpload(true, rec.updated_at || new Date().toISOString());
     uiState.cloud.lastSyncedAt = rec.updated_at || new Date().toISOString();
     uiState.cloud.conflict = null;
@@ -2474,7 +2603,7 @@ function handleAction(target) {
   }
   if (act === 'cloudKeepLocalAndUpload') {
     uiState.cloud.conflict = null;
-    cloudSyncCtrl.arm();
+    armCloudForDorm();
     triggerCloudUpload('manual', { keepalive: false, silent: false });
     return;
   }
@@ -2482,6 +2611,11 @@ function handleAction(target) {
     if (uiState.cloud.conflict && uiState.cloud.conflict.status === 'conflict') {
       uiState.modal = { kind: 'cloudSave' };
       renderAll();
+      return;
+    }
+    if (!isCloudOfThisDorm()) {
+      // A different or unchecked dorm: compare first, so one tap cannot replace a bigger dorm
+      checkCloudConflictAfterAuth({ openModal: true, quiet: false });
       return;
     }
     triggerCloudUpload('manual', { keepalive: false, silent: false });
@@ -2971,9 +3105,7 @@ function handleAction(target) {
     const input = document.getElementById('import-code-input');
     const res = importSaveCode(input?.value || '');
     if (!res.ok) return showToast(res.error);
-    uiState.modal = null;
-    commit(res.state, 'นำเข้าเซฟสำเร็จ!');
-    fitCamera();
+    replaceDorm(res.state, 'นำเข้าเซฟสำเร็จ!');
     return;
   }
   if (act === 'redeemGiftCode') {
@@ -3198,6 +3330,8 @@ function handleAction(target) {
     const mutId = uiState.modal?.mutatorId || null;
     const confirmInp = document.getElementById('confirm-dorm-name-input');
     const chosenName = confirmInp ? sanitizeDormName(confirmInp.value) : getDormDisplayName(state);
+    // The old dorm stays in the vault; the cloud copy stays too until the player picks one
+    try { saveVault.put(readSaveRaw() || JSON.stringify(state)); } catch {}
     clearLocal();
     uiState.modal = null;
     uiState.monthlyReport = null;
@@ -3229,6 +3363,7 @@ function handleAction(target) {
       renderAll(true);
       showToast(`เริ่มหอ "${state.customDormName}" ใหม่เรียบร้อย`);
     }
+    recheckCloudForDorm();
     return;
   }
 }
@@ -3409,6 +3544,8 @@ stageEl.addEventListener('lostpointercapture', (e) => {
 });
 window.addEventListener('blur', resetStagePointers);
 
+const CLOUD_RECHECK_MS = 5 * 60000;
+let hiddenSinceTs = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) resetStagePointers();
   syncPauseFlags();
@@ -3419,11 +3556,18 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     audioBgm.setHidden(true);
     audioSfx.suspend();
+    hiddenSinceTs = Date.now();
+    saveVault.flush();
     try {
       Promise.resolve(triggerCloudUpload('hide', { keepalive: true, silent: true })).catch(() => {});
     } catch {}
   } else {
     audioBgm.setHidden(false);
+    if (state && writeGuard.isForeign()) {
+      yieldToOtherTab();
+    } else if (state && hiddenSinceTs && Date.now() - hiddenSinceTs > CLOUD_RECHECK_MS && !uiState.cloud.busy && !uiState.cloud.conflict) {
+      recheckCloudForDorm(); // another device may have played on meanwhile
+    }
     try {
       Promise.resolve(checkRemoteVersionThrottled(false)).catch(() => {});
     } catch {}
@@ -3433,6 +3577,7 @@ window.addEventListener('pagehide', () => {
   resetStagePointers();
   audioBgm.setHidden(true);
   audioSfx.suspend();
+  saveVault.flush();
   try {
     Promise.resolve(triggerCloudUpload('hide', { keepalive: true, silent: true })).catch(() => {});
   } catch {}
@@ -3687,6 +3832,26 @@ function loop(ts) {
 }
 
 // Boot
+/** Before the save is read: keep the old spare copies, and put the vault copy back if the save is gone or fell behind. */
+async function bringBackLostSave() {
+  try {
+    let kept = await saveVault.list();
+    for (const key of [SAVE_BAK_KEY, SAVE_NEWER_KEY]) {
+      const spare = localStorage.getItem(key);
+      const seed = spare ? String((JSON.parse(spare)?.seed ?? 0) >>> 0) : '';
+      if (spare && !kept.some((r) => r.seed === seed) && await saveVault.put(spare, 1)) kept = await saveVault.list();
+    }
+    const raw = readSaveRaw();
+    const copy = pickBootCopy(raw || localStorage.getItem(SAVE_BAK_KEY), kept);
+    if (!copy) return false;
+    localStorage.setItem(SAVE_KEY, copy.raw);
+    if (raw) localStorage.setItem(SAVE_BAK_KEY, raw);
+    return true;
+  } catch {
+    return false; // storage blocked or full: the normal load goes on
+  }
+}
+
 async function boot() {
   const loaded = await loadDataInBrowser('./');
   initGameData(loaded);
@@ -3698,11 +3863,14 @@ async function boot() {
   uiState.pwa.inIframe = isEmbeddedIframe();
   registerPwaServiceWorker();
 
+  const hasBootCopy = await bringBackLostSave();
   const loadRes = loadLocalWithRecovery();
   if (loadRes.state) {
     state = loadRes.state;
     uiState.hasSavedGame = true;
-    if (loadRes.restoredFromBackup) {
+    writeGuard.note();
+    saveVault.mirror(readSaveRaw);
+    if (loadRes.restoredFromBackup || hasBootCopy) {
       showToast(SAVE_BACKUP_RESTORED_MSG);
     }
     if (loadRes.newerVersion) showToast(`เซฟนี้มาจากเกมรุ่นใหม่กว่า (v${loadRes.newerVersion}) เก็บสำเนาไว้ให้แล้ว กดรีโหลดอัปเดตก่อนเล่นต่อ`);
@@ -3711,6 +3879,14 @@ async function boot() {
     persistState(state);
     uiState.hasSavedGame = false;
   }
+
+  refreshKeptDorms().then(() => {
+    if (uiState.showTitle && uiState.keptDorms.length > 0) renderAll();
+  }).catch(() => {});
+  try {
+    // Ask the phone not to clear the dorm when space runs low (Firefox would show a question, so it is skipped)
+    if (!/Firefox/i.test(navigator.userAgent)) navigator.storage?.persist?.().catch(() => {});
+  } catch {}
 
   refreshCloudRuntimeState();
   const recovery = uiState.cloud.configured ? parseRecoveryHash(location.hash) : null;
