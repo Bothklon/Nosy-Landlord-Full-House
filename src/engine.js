@@ -78,7 +78,7 @@ import { getDartsRules, getFortuneOptions, getFortuneStatus, getGrillStatus, get
 import { maxCookScore } from './core/timing-cook.js';
 import { generateRandomLook, inheritLook, inheritTraits, inheritSecretTrait, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.42';
+export const GAME_VERSION = '0.3.43';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -8615,6 +8615,27 @@ const DEFAULT_GIFT_CODES = Object.freeze([
     badgeDesc: 'ที่ระลึกฉลองเพจ Bothklon ครบ 1,000 ผู้ติดตาม',
     toast: 'ขอบคุณที่อยู่ด้วยกันจนครบ 1,000 ผู้ติดตาม รับขวัญถุง 1,000 บาท และตราที่ระลึกเรียบร้อยแล้ว',
   },
+  {
+    id: 'SAVE1M7K',
+    code: 'SAVE1M7K',
+    cash: 1000000,
+    asCapital: true,
+    toast: 'เงินก้อนตั้งต้นใหม่ 1,000,000 บาท เข้าหอเรียบร้อยแล้ว ขอบคุณที่กลับมาซอย 9',
+  },
+  {
+    id: 'SAVE5M4R',
+    code: 'SAVE5M4R',
+    cash: 5000000,
+    asCapital: true,
+    toast: 'เงินก้อนตั้งต้นใหม่ 5,000,000 บาท เข้าหอเรียบร้อยแล้ว ขอบคุณที่กลับมาซอย 9',
+  },
+  {
+    id: 'SAVE16M9T',
+    code: 'SAVE16M9T',
+    cash: 16000000,
+    asCapital: true,
+    toast: 'เงินก้อนตั้งต้นใหม่ 16,000,000 บาท เข้าหอเรียบร้อยแล้ว ขอบคุณที่กลับมาซอย 9',
+  },
 ]);
 
 export function normalizeGiftCode(rawCode) {
@@ -8669,7 +8690,8 @@ export function redeemGiftCode(state, rawCode) {
   const grant = Math.max(0, Math.round(safeNum(entry.cash, 0)));
   if (grant > 0) {
     next.cash = Math.round(safeNum(next.cash, 0) + grant);
-    next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + grant);
+    // asCapital: make-up money for a lost dorm, so the monthly report does not count it as ground-floor income
+    if (!entry.asCapital) next.monthlyF1Income = Math.round(safeNum(next.monthlyF1Income, 0) + grant);
   }
   const heatCut = Math.max(0, safeNum(entry.heatReduce, 0));
   if (heatCut > 0) {
