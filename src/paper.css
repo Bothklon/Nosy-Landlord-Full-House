@@ -1800,6 +1800,23 @@ dialog#sheet[open] #toast.show {
   animation-play-state: paused !important;
 }
 
+/* While the next picture of the dorm is made, the old one stays and only changed pieces are drawn on top */
+#world > .is-rebaking > :not([data-fresh]) {
+  display: none;
+}
+
+/* A crowded tower seen from far away: people stop breathing, but still walk */
+#stage.is-far .who,
+#stage.is-far :is(.pet-anim-chill, .pet-anim-peek, .pet-anim-sleep, .pet-tail) {
+  animation: none;
+}
+
+/* At that size a shadow or a faint line is thinner than one dot, but costs as much to paint as the body */
+#stage.is-far .paper-actor .avatar-cast-shadow,
+#stage.is-far .paper-actor .who :is([opacity^="0.0"], [opacity^="0.1"], [opacity^="0.2"], [opacity^="0.3"], [opacity^="0.4"]) {
+  display: none;
+}
+
 .fx-rain-drop {
   animation: rainFall var(--rain-t, 0.9s) linear var(--rain-d, 0s) infinite;
 }
@@ -6830,6 +6847,12 @@ dialog#sheet > .modal-sticky-footer .acct-net-box {
   border: 0;
   box-shadow: none;
   padding: 0;
+}
+
+/* Below the update and notice bars, or they hide the words */
+html.has-notice #toast.toast-layer,
+html.has-update-bar #toast.toast-layer {
+  top: calc(8px + var(--notice, 0px) + var(--update, 0px));
 }
 
 #toast.toast-layer.show {

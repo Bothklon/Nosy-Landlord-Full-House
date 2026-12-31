@@ -10,9 +10,10 @@
 .qs-bubble b { margin-right: 6px; color: #A83F49; }
 .qs-bubble::after { content: ""; position: absolute; left: var(--tail, 50%); bottom: -9px; width: 14px; height: 14px; margin-left: -7px; background: #FFFDF7; border: solid #231A14; border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .qs-item, .qs-watcher { position: absolute; transform: translate(-50%, -50%); padding: 0; margin: 0; border: 0; background: none; box-shadow: none; touch-action: manipulation; }
-.qs-item { width: 45px; height: 58px; z-index: 2; }
-.qs-item svg { display: block; width: 58px; height: 58px; margin-left: -6.5px; pointer-events: none; }
-.qs-watcher { width: 45px; height: 58px; z-index: 1; }
+/* Two rows that never overlap: things on the floor at the bottom, heads of the crowd above them */
+.qs-item { top: calc(100% - 23px); width: 56px; height: 46px; z-index: 2; }
+.qs-item svg { display: block; width: 58px; height: 58px; margin: -8px 0 0 -1px; pointer-events: none; }
+.qs-watcher { top: calc(100% - 70px); width: 56px; height: 48px; z-index: 1; }
 .qs-caption { margin: 0; min-height: 21px; font-size: 14px; line-height: 1.5; color: var(--text-muted, #5B5348); }
 .qs-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .qs-counts { display: flex; flex-wrap: wrap; gap: 4px; }

@@ -59,6 +59,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   let rootEl = worldEl;
   const actors = new Map();
   const domCache = new Map();
+  let nodeIndex = null; // person id -> node, so a full tower does not search the scene per person
   let lastDescs = new Map();
   let cachedActorsLayer = null;
   let cachedStreetLayer = null;
@@ -140,6 +141,7 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
   function bindWorld(nextWorldEl) {
     rootEl = nextWorldEl;
     domCache.clear();
+    nodeIndex = null;
     cachedActorsLayer = null;
     cachedStreetLayer = null;
     lastSyncedState = null;
@@ -149,13 +151,23 @@ export function createActorMotion(worldEl, adapter, opts = {}) {
     }
   }
 
+  function findActorNode(id) {
+    if (!nodeIndex) {
+      nodeIndex = new Map();
+      for (const n of rootEl.querySelectorAll?.('.paper-actor') || []) nodeIndex.set(n.getAttribute('data-person-id'), n);
+    }
+    const known = nodeIndex.get(id);
+    if (known && known.isConnected !== false) return known;
+    return rootEl.querySelector(`.paper-actor[data-person-id="${id}"]`);
+  }
+
   function getActorDom(id) {
     if (!rootEl || typeof rootEl.querySelector !== 'function') return null;
     const cached = domCache.get(id);
     if (cached && cached.outer && cached.outer.isConnected !== false) {
       return cached;
     }
-    const outer = rootEl.querySelector(`.paper-actor[data-person-id="${id}"]`);
+    const outer = findActorNode(id);
     if (!outer) return null;
     const flip = typeof outer.querySelector === 'function'
       ? outer.querySelector('.actor-flip')

@@ -11,8 +11,8 @@ export const STAGE_H = 240;
 const FEET = 206;
 const ACTOR_SCALE = 0.74;
 const SEATS = [34, 326, 134, 234];
-/** Where thrown things come to rest: between the seats, so both stay easy to tap. */
-const LANDINGS = [184, 84, 284, 234];
+/** Where thrown things come to rest: wide apart. Their tap areas are the bottom row, heads of watchers the row above. */
+const LANDINGS = [220, 60, 300, 140];
 const FLIGHT_MS = 1700;
 
 const html = (tag, cls, text = null) => {
@@ -166,12 +166,11 @@ export function createQuarrelStage(options) {
   }
 
   /** A real button over the picture: a big enough target even on a narrow phone. */
-  function spotButton(cls, label, x, y, onTap) {
+  function spotButton(cls, label, x, onTap) {
     const b = html('button', cls);
     b.type = 'button';
     b.setAttribute('aria-label', label);
     b.style.left = `${(x / STAGE_W) * 100}%`;
-    b.style.top = `${(y / STAGE_H) * 100}%`;
     b.addEventListener('click', (ev) => { ev.stopPropagation(); onTap(b); });
     view.appendChild(b);
     return b;
@@ -183,7 +182,7 @@ export function createQuarrelStage(options) {
     const to = others[i % others.length] || from;
     const isFree = (x) => ![...view.querySelectorAll('.qs-item')].some((b) => Number(b.dataset.x) === x);
     const landX = LANDINGS.filter(isFree).sort((p, q) => Math.abs(p - to.x) - Math.abs(q - to.x))[0] || LANDINGS[0];
-    const button = spotButton('qs-item', words.catch(items[i].name), landX, FEET + 4, (b) => {
+    const button = spotButton('qs-item', words.catch(items[i].name), landX, (b) => {
       caught.add(i);
       b.remove();
       caption.textContent = words.got(items[i].name);
@@ -222,7 +221,7 @@ export function createQuarrelStage(options) {
     const who = watchers[i];
     const holder = at(SEATS[i], STAGE_H + 4, 0.62, who.build());
     front.appendChild(holder);
-    const button = spotButton('qs-watcher', words.shoo(who.name), SEATS[i], STAGE_H - 26, (b) => {
+    const button = spotButton('qs-watcher', words.shoo(who.name), SEATS[i], (b) => {
       seated.delete(i);
       b.remove();
       holder.remove();

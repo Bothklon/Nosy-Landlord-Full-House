@@ -723,8 +723,20 @@ export function createNightClueBadge(rx, ry, rw, clueText) {
   return clueG;
 }
 
-export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tutorialTarget = null } = {}) {
-  while (worldEl.firstChild) worldEl.removeChild(worldEl.firstChild);
+/**
+ * Options used by the redraw controller to keep tall dorms smooth:
+ * - pieces: createPieceCache(); unchanged rooms and residents keep their nodes
+ * - keepPlates: [backImage, frontImage] stay on screen until the next picture is ready
+ * With `pieces` the two big drawing layers are attached last, by the returned attachVectors(),
+ * so nothing that runs in between has to search through them.
+ */
+export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tutorialTarget = null, pieces = null, keepPlates = null } = {}) {
+  for (const child of keepPlates ? Array.from(worldEl.childNodes) : []) {
+    if (!keepPlates.includes(child)) worldEl.removeChild(child);
+  }
+  while (!keepPlates && worldEl.firstChild) worldEl.removeChild(worldEl.firstChild);
+  pieces?.begin();
+  const put = (layer, key, pos, draw) => (pieces ? pieces.piece(layer, key, pos, draw) : draw(layer));
   if (worldEl.ownerSVGElement) {
     ensureShadowboxDefs(worldEl.ownerSVGElement);
   }
@@ -759,23 +771,42 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     for (let i = 0; i < roomObj.width; i += 1) occupiedByFloor[roomObj.floor].add(roomObj.slot + i);
   }
 
+  // L5 Structural Shadowbox Facade Frame (perforated with evenodd cutouts) + Roof + Edge Props
+  // Facade goes in BEFORE room/F1 L5 overlays so tables/counters/handrails/badges render cleanly on top of the frame edges
+  const equippedTitleObj = state.equippedTitleId
+    ? (getLegendCatalog().titles || []).find((t) => t && t.id === state.equippedTitleId)
+    : null;
+  const colProgress = getCollectionProgress(state);
+  const themeOpts = {
+    themeId: state.buildingTheme || 'classic',
+    prestigeProps: state.prestigeProps || {},
+    customDormName: state.customDormName || '',
+    equippedTitleLabel: equippedTitleObj?.name || '',
+    isLegendGold: Boolean(colProgress?.bonuses?.legendGoldSign),
+  };
+  const frameKey = `${bounds.floorsCount}:${bounds.buildingW}:${JSON.stringify(themeOpts)}`;
+  const holesKey = `${JSON.stringify((state.floors || []).map((fl) => [fl.floor, fl.slots, fl.amenities?.length || 0]))}:${Object.values(state.rooms || {}).filter((rm) => rm.width > 1).map((rm) => `${rm.floor}.${rm.slot}.${rm.width}`).sort().join()}`;
+  put(layerL5, `facade:${frameKey}:${holesKey}`, bTop, (layer) => {
+    layer.appendChild(buildShadowboxFacadeL5(bX, bTop, bounds.buildingW, bH, state.floors, state.rooms, floorTopY, slotLeftX, DIM, themeOpts));
+  });
+
   // Build Floors (Stairwells, F1 Social Hub, Unbuilt Residential Slots)
   for (const fl of state.floors || []) {
     const fy = floorTopY(state, fl.floor);
     const cavityH = DIM.floorH - 8;
 
     // Stairwell L2-L3 (+ Elevator shaft/doors when installed on F2..Fn)
-    buildStairwell(layerL2L3, bX, fy, DIM.stairW, DIM.floorH, fl.floor, Boolean(fl.hasStairs));
+    put(layerL2L3, `stair:${fl.floor}:${fl.hasStairs ? 1 : 0}`, fy, (layer) => buildStairwell(layer, bX, fy, DIM.stairW, DIM.floorH, fl.floor, Boolean(fl.hasStairs)));
     if (fl.hasElevator && fl.floor > 1) {
-      drawFloorElevatorL2(layerL2L3, bX, fy, DIM.stairW, DIM.floorH, fl.floor);
+      put(layerL2L3, `lift:${fl.floor}`, fy, (layer) => drawFloorElevatorL2(layer, bX, fy, DIM.stairW, DIM.floorH, fl.floor));
     }
 
     // Stairwell L5 handrail occluder (F2..Fn when stairs exist) + Floor Keycard scanner
     if (fl.hasStairs && fl.floor > 1) {
-      drawStairHandrailL5(layerL5, bX, fy, DIM.floorH);
+      put(layerL5, `rail:${fl.floor}`, fy, (layer) => drawStairHandrailL5(layer, bX, fy, DIM.floorH));
     }
     if (fl.hasKeycard && fl.floor > 1) {
-      drawFloorKeycardL5(layerL5, bX, fy, fl.floor);
+      put(layerL5, `keycard:${fl.floor}`, fy, (layer) => drawFloorKeycardL5(layer, bX, fy, fl.floor));
     }
 
     // Floor badge measurement rect in #layer-hits (matches L5 pillar badge exact bounds for Baked QA)
@@ -818,10 +849,10 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         const aId = fl.amenities?.[i] || null;
         const aLv = Math.max(1, Math.min(3, Number(fl.amenityLevels?.[i]) || 1));
         if (aId) {
-          drawF1AmenityScene(layerL2L3, aId, ax, fy, DIM.slotW, DIM.floorH, aLv);
-          drawF1AmenityOverlayL5(layerL5, aId, ax, fy, DIM.slotW, DIM.floorH, aLv);
+          put(layerL2L3, `shop:${i}:${aId}:${aLv}`, fy, (layer) => drawF1AmenityScene(layer, aId, ax, fy, DIM.slotW, DIM.floorH, aLv));
+          put(layerL5, `shopfront:${i}:${aId}:${aLv}`, fy, (layer) => drawF1AmenityOverlayL5(layer, aId, ax, fy, DIM.slotW, DIM.floorH, aLv));
         } else {
-          drawEmptyF1Slot(layerL2L3, ax, fy, DIM.slotW, DIM.floorH, i);
+          put(layerL2L3, `shop:${i}:none`, fy, (layer) => drawEmptyF1Slot(layer, ax, fy, DIM.slotW, DIM.floorH, i));
         }
         const isSpot = tutorialTarget === `f1_${i}` || (tutorialTarget === 'f1_any' && !aId);
         const hit = el('g', {
@@ -848,7 +879,7 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
         if (occ.has(i)) continue;
         const sxSlot = slotLeftX(i);
         const canBuild = Boolean(fl.hasStairs);
-        drawUnbuiltRoomSlot(layerL2L3, sxSlot, fy, DIM.slotW, DIM.floorH, canBuild);
+        put(layerL2L3, `slot:${fl.floor}:${i}:${canBuild ? 1 : 0}`, fy, (layer) => drawUnbuiltRoomSlot(layer, sxSlot, fy, DIM.slotW, DIM.floorH, canBuild));
 
         const isSpot = tutorialTarget === `slot_${fl.floor}_${i}`;
         const hit = el('g', {
@@ -882,12 +913,14 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     const hh = roomObj.householdId ? state.households[roomObj.householdId] : null;
     const isOccupied = Boolean(hh && hh.memberIds.length > 0);
 
+    const roomKey = `${roomObj.floor}:${roomObj.slot}:${roomObj.width}:${roomObj.level}`;
     if (isOccupied) {
-      drawOccupiedRoomScene(layerL2L3, roomObj, rx, ry, rw, rh);
-      drawOccupiedRoomOverlayL5(layerL5, roomObj, rx, ry, rw, rh, hh.memberIds.length);
+      const lookKey = `${roomKey}:${roomObj.id}:${JSON.stringify(roomObj.furniture || {})}:${JSON.stringify(roomObj.upgrades || {})}`;
+      put(layerL2L3, `room:${lookKey}`, ry, (layer) => drawOccupiedRoomScene(layer, roomObj, rx, ry, rw, rh));
+      put(layerL5, `roomfront:${lookKey}:${hh.memberIds.length}`, ry, (layer) => drawOccupiedRoomOverlayL5(layer, roomObj, rx, ry, rw, rh, hh.memberIds.length));
     } else {
-      drawVacantRoomScene(layerL2L3, rx, ry, rw, rh);
-      drawVacantRoomOverlayL5(layerL5, rx, ry, rw, roomObj.level);
+      put(layerL2L3, `vacant:${roomKey}`, ry, (layer) => drawVacantRoomScene(layer, rx, ry, rw, rh));
+      put(layerL5, `vacantfront:${roomKey}`, ry, (layer) => drawVacantRoomOverlayL5(layer, rx, ry, rw, roomObj.level));
     }
 
     const isSpot = tutorialTarget === `room_${roomObj.id}`;
@@ -930,40 +963,32 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
     layerHits.appendChild(roomHit);
   }
 
-  // L5 Structural Shadowbox Facade Frame (perforated with evenodd cutouts) + Roof + Edge Props
-  // Insert facade BEFORE room/F1 L5 overlays so tables/counters/handrails/badges render cleanly on top of the frame edges
-  const equippedTitleObj = state.equippedTitleId
-    ? (getLegendCatalog().titles || []).find((t) => t && t.id === state.equippedTitleId)
-    : null;
-  const colProgress = getCollectionProgress(state);
-  const themeOpts = {
-    themeId: state.buildingTheme || 'classic',
-    prestigeProps: state.prestigeProps || {},
-    customDormName: state.customDormName || '',
-    equippedTitleLabel: equippedTitleObj?.name || '',
-    isLegendGold: Boolean(colProgress?.bonuses?.legendGoldSign),
-  };
-  const facadeL5 = buildShadowboxFacadeL5(bX, bTop, bounds.buildingW, bH, state.floors, state.rooms, floorTopY, slotLeftX, DIM, themeOpts);
-  if (layerL5.firstChild && typeof layerL5.insertBefore === 'function') {
-    layerL5.insertBefore(facadeL5, layerL5.firstChild);
-  } else {
-    layerL5.appendChild(facadeL5);
-  }
-  layerL5.appendChild(buildRoofLayer(bX, bTop, bounds.buildingW, themeOpts));
-  layerL5.appendChild(buildOuterEdgeProps(bX, bX + bounds.buildingW, streetY, themeOpts));
+  put(layerL5, `roof:${frameKey}`, bTop, (layer) => layer.appendChild(buildRoofLayer(bX, bTop, bounds.buildingW, themeOpts)));
+  put(layerL5, `edge:${frameKey}`, streetY, (layer) => layer.appendChild(buildOuterEdgeProps(bX, bX + bounds.buildingW, streetY, themeOpts)));
 
   // v0.2.7: Slot-based Communal Zones (B1 Underground & R Rooftop)
+  // Their tap areas are drawn together with the art, so these are always drawn again
+  const drawCommunal = (key, draw) => {
+    if (!pieces) return draw(layerL2L3, layerL5);
+    return pieces.drawn(layerL5, `${key}:front`, (front) => {
+      pieces.drawn(layerL2L3, `${key}:back`, (back) => draw(back, front));
+    });
+  };
   if (bounds.hasB1) {
     for (let depth = 1; depth <= bounds.basementDepth; depth += 1) {
       const floorItems = (state.communal?.B1 || []).filter((it) => it && getBasementItemDepth(it) === depth);
-      drawCommunalBasementB1(layerL2L3, layerL5, layerHits, bX, streetY, bounds.buildingW, floorItems, slotLeftX, DIM, depth);
+      drawCommunal(`basement:${depth}:${bounds.buildingW}:${JSON.stringify(floorItems)}`, (back, front) => {
+        drawCommunalBasementB1(back, front, layerHits, bX, streetY, bounds.buildingW, floorItems, slotLeftX, DIM, depth);
+      });
     }
   }
   if (Array.isArray(state.communal?.R) && state.communal.R.length > 0) {
-    drawCommunalRooftopR(layerL5, layerHits, bX, bTop, state.communal.R, slotLeftX, DIM, bounds.buildingW);
+    drawCommunal(`rooftop:${bounds.floorsCount}:${bounds.buildingW}:${JSON.stringify(state.communal.R)}`, (back, front) => {
+      drawCommunalRooftopR(front, layerHits, bX, bTop, state.communal.R, slotLeftX, DIM, bounds.buildingW);
+    });
   }
   // v0.3.1: Elevated Rooftop Signboard & Equipped Title Plaque on top of layerL5 (never occluded by R communal props)
-  layerL5.appendChild(buildRoofSignLayer(bX, bTop, bounds.buildingW, themeOpts));
+  put(layerL5, `sign:${frameKey}`, bTop, (layer) => layer.appendChild(buildRoofSignLayer(bX, bTop, bounds.buildingW, themeOpts)));
 
   // L4 Residents (3-Layer SVG: .paper-actor > .actor-flip > .who)
   const actorScale = 0.36;
@@ -976,31 +1001,33 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
       const p = state.persons[pid];
       if (!p || p.status !== 'active') return;
       const homePos = computeRoomStandingPosition(state, roomObj, idx, memberCount);
-      const { mood, motionCls } = getActorMoodClass(p, timeOfDay, false);
-      const seed = fnv1a(p.id);
-      const delay = (-0.2 - ((seed % 230) / 100)).toFixed(2);
-      const vary = ((((seed >> 4) % 60) - 30) / 100).toFixed(2);
-      const unitPx = (1.3 / actorScale).toFixed(2);
+      put(actorsLayer, `actor:${p.id}:${JSON.stringify(p.look)}:${p.age < 15 ? 1 : 0}`, '', (layer) => {
+        const { mood, motionCls } = getActorMoodClass(p, timeOfDay, false);
+        const seed = fnv1a(p.id);
+        const delay = (-0.2 - ((seed % 230) / 100)).toFixed(2);
+        const vary = ((((seed >> 4) % 60) - 30) / 100).toFixed(2);
+        const unitPx = (1.3 / actorScale).toFixed(2);
 
-      const actorG = el('g', {
-        class: 'paper-actor',
-        'data-person-id': p.id,
-        'data-working': '0',
-        transform: `translate(${homePos.x.toFixed(1)} ${homePos.y.toFixed(1)}) scale(${actorScale})`,
-      });
-      const flipG = el('g', {
-        class: 'actor-flip',
-        transform: 'translate(0 0) scale(1 1)',
-      });
-      const whoG = el('g', {
-        class: `who ${motionCls}`,
-        style: `--delay:${delay}s;--vary:${vary}s;--u:${unitPx}px`,
-      });
-      whoG.appendChild(createPersonGroup(p.look, mood, p.age < 15));
+        const actorG = el('g', {
+          class: 'paper-actor',
+          'data-person-id': p.id,
+          'data-working': '0',
+          transform: `translate(${homePos.x.toFixed(1)} ${homePos.y.toFixed(1)}) scale(${actorScale})`,
+        });
+        const flipG = el('g', {
+          class: 'actor-flip',
+          transform: 'translate(0 0) scale(1 1)',
+        });
+        const whoG = el('g', {
+          class: `who ${motionCls}`,
+          style: `--delay:${delay}s;--vary:${vary}s;--u:${unitPx}px`,
+        });
+        whoG.appendChild(createPersonGroup(p.look, mood, p.age < 15));
 
-      flipG.appendChild(whoG);
-      actorG.appendChild(flipG);
-      actorsLayer.appendChild(actorG);
+        flipG.appendChild(whoG);
+        actorG.appendChild(flipG);
+        layer.appendChild(actorG);
+      });
     });
   }
 
@@ -1010,6 +1037,25 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
   renderAlleyMascots(layerLiveFx, layerHits, bounds, streetY, bX);
 
   // Append in exact 5-Layer Sandwich order!
+  if (pieces) {
+    const [backPlate = null, frontPlate = null] = keepPlates || [];
+    worldEl.insertBefore(layerL1Sky, backPlate);
+    worldEl.insertBefore(actorsLayer, frontPlate);
+    worldEl.appendChild(layerLiveFx);
+    worldEl.appendChild(layerHits);
+    applyWorldTimeOfDay(worldEl, timeOfDay);
+    return {
+      streetY,
+      keys: pieces.end(),
+      layers: [layerL2L3, layerL5],
+      attachVectors() {
+        worldEl.insertBefore(layerL2L3, actorsLayer);
+        worldEl.insertBefore(layerL5, layerLiveFx);
+        applyShadowboxTod(layerL2L3, timeOfDay);
+        applyShadowboxTod(layerL5, timeOfDay);
+      },
+    };
+  }
   worldEl.appendChild(layerL1Sky);
   worldEl.appendChild(layerL2L3);
   worldEl.appendChild(actorsLayer);
@@ -1028,6 +1074,7 @@ export function renderBuildingWorld(worldEl, state, { timeOfDay = 'morning', tut
 
   // Apply initial timeOfDay attributes onto worldEl and all [data-sb-tod] elements
   applyWorldTimeOfDay(worldEl, timeOfDay);
+  return null;
 }
 
 /**

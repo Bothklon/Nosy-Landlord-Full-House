@@ -1,6 +1,7 @@
 /** Balloon board of the darts stall. Draws a throw session and moves the aim; the rules are in core/aim-throw.js. */
 import { el, f, l, at, C, R, RR, circle, paperShape, SHADOWBOX_PALETTE as P } from '../core/scene-kit.js';
 import { burstPaper } from '../core/paper-burst.js';
+import { createFrameLimiter } from '../core/frame-limiter.js';
 import { aimAt } from '../core/aim-throw.js';
 import { DART_BOARD } from '../soi9.js';
 
@@ -32,10 +33,13 @@ export function mountDartBoard(svg, session) {
   const aim = el('g', {});
   aim.append(l(`${C(0, 0, 17)}M-26 0h16M10 0h16M0-26v16M0 10v16`, P.paperWhite, 6), l(`${C(0, 0, 17)}M-26 0h16M10 0h16M0-26v16M0 10v16`, P.navyDeep, 2.8), circle(0, 0, 3, P.coralDark));
   svg.appendChild(aim);
+  const limiter = createFrameLimiter();
   const move = (now) => {
     if (!svg.isConnected || svg.checkVisibility?.() === false) return;
-    const p = aimAt(now, DART_BOARD);
-    aim.setAttribute('transform', `translate(${n1(p.x)} ${n1(p.y)})`);
+    if (limiter.ready(now)) {
+      const p = aimAt(now, DART_BOARD);
+      aim.setAttribute('transform', `translate(${n1(p.x)} ${n1(p.y)})`);
+    }
     requestAnimationFrame(move);
   };
   move(performance.now());

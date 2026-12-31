@@ -1,5 +1,5 @@
 /**
- * Save / Load / Defensive Migration / Transfer Code (NLFH1.)
+ * Save / Load / Defensive Migration / Transfer Code (NLFH1., packed for the cloud: NLFH2.)
  * Single Source of Truth: imports FURN_SLOTS, SAVE_VERSION, GAME_VERSION from engine.js
  * Backward-compatible migration from v0.1.x / v0.2.1 (cleanCash + dirtyCash -> cash, removes floor.wing)
  * localStorage prefix: nlfh_
@@ -36,6 +36,7 @@ import {
 } from './engine.js';
 import { sanitizeLookForGender } from './genetics.js';
 import { fnv1aHex } from './rng.js';
+import { packText, unpackText } from './core/text-pack.js';
 
 export const STORAGE_PREFIX = 'nlfh_';
 export const SAVE_KEY = `${STORAGE_PREFIX}save_v1`;
@@ -43,6 +44,10 @@ export const SAVE_BAK_KEY = `${STORAGE_PREFIX}save_bak_v1`;
 export const META_KEY = `${STORAGE_PREFIX}meta_v1`;
 export const TUTORIAL_KEY = `${STORAGE_PREFIX}tutorial_seen`;
 export const TRANSFER_PREFIX = 'NLFH1.';
+/** Same content, packed small enough to leave with a closing page. Only used for the cloud. */
+export const PACKED_PREFIX = 'NLFH2.';
+/** Untouched copy of a save made by a newer game, kept while an older game plays on. */
+export const SAVE_NEWER_KEY = `${STORAGE_PREFIX}save_newer_v1`;
 export const MAX_ACTIVE_RELATIVES = 120;
 export const MAX_ACTIVE_RELATIVE_HOPS = 6;
 export const MAX_EXTINCT_TREES = 10;
@@ -1160,9 +1165,30 @@ export function compactStateForSave(clean) {
   return s;
 }
 
+/** 0.3.39 is newer than 0.3.4: numbers are compared, not letters. Unknown versions are never newer. */
+export function isNewerVersion(version, than = GAME_VERSION) {
+  const read = (v) => (/^\d+(\.\d+)*$/.test(String(v ?? '').trim()) ? String(v).trim().split('.').map(Number) : null);
+  const a = read(version);
+  const b = read(than);
+  if (!a || !b) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return false;
+}
+
+export const getNewerSaveMsg = (version) => `เซฟนี้มาจากเกมรุ่นใหม่กว่า (v${version}) รีโหลดเกมเป็นรุ่นล่าสุดก่อน แล้วค่อยเปิดเซฟนี้`;
+
+/** savedVersion = the game that wrote this save (gameVersion = the game the dorm was started in). */
 export function serializeSaveJson(state) {
   const clean = normalizeState(state);
-  return JSON.stringify(compactStateForSave(clean));
+  return JSON.stringify({ ...compactStateForSave(clean), savedVersion: GAME_VERSION });
+}
+
+/** Short save code for the moment the page closes. */
+export function exportPackedSaveCode(state) {
+  const json = serializeSaveJson(state);
+  return `${PACKED_PREFIX}${fnv1aHex(json)}.${packText(json)}`;
 }
 
 export function exportSaveCode(state) {
@@ -1178,7 +1204,8 @@ export function importSaveCode(codeStr) {
     return { ok: false, error: `ยังไม่ได้วางรหัสย้ายเครื่อง กรุณาวางรหัสที่ขึ้นต้นด้วย ${TRANSFER_PREFIX} แล้วลองใหม่` };
   }
   const invalidMsg = 'รหัสย้ายเครื่องไม่สมบูรณ์หรือรูปแบบไม่ถูกต้อง ระบบยังคงเซฟเดิมของคุณไว้ตามปกติ';
-  if (!trimmed.startsWith(TRANSFER_PREFIX)) {
+  const isPacked = trimmed.startsWith(PACKED_PREFIX);
+  if (!isPacked && !trimmed.startsWith(TRANSFER_PREFIX)) {
     return { ok: false, error: invalidMsg };
   }
   const rest = trimmed.slice(TRANSFER_PREFIX.length);
@@ -1188,13 +1215,16 @@ export function importSaveCode(codeStr) {
   const b64 = rest.slice(dot + 1);
   if (!b64) return { ok: false, error: invalidMsg };
   try {
-    const json = base64ToUtf8(b64);
+    const json = isPacked ? unpackText(b64) : base64ToUtf8(b64);
     if (fnv1aHex(json) !== hash) {
       return { ok: false, error: invalidMsg };
     }
     const parsed = JSON.parse(json);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, error: invalidMsg };
+    }
+    if (isNewerVersion(parsed.savedVersion)) {
+      return { ok: false, code: 'NEWER_VERSION', error: getNewerSaveMsg(parsed.savedVersion) };
     }
     return { ok: true, state: normalizeState(parsed) };
   } catch {
@@ -1262,13 +1292,43 @@ export function saveLocal(state, customStorage = null) {
   return true;
 }
 
+/**
+ * An older game (old cache, a release taken back) may open a save of a newer one. It plays on, but the
+ * original is kept aside; the newer game takes it back if the same dorm has not moved on since.
+ */
+function takeBackNewerSave(store) {
+  try {
+    const kept = parseValidSaveJson(store.getItem(SAVE_NEWER_KEY));
+    if (!kept || isNewerVersion(kept.savedVersion)) return;
+    const raw = store.getItem(SAVE_KEY);
+    const current = parseValidSaveJson(raw);
+    const isSameDorm = !current || safeNum(current.seed, 0) === safeNum(kept.seed, 0);
+    if (isSameDorm && safeNum(kept.week, 1) >= safeNum(current?.week, 0)) {
+      store.setItem(SAVE_KEY, JSON.stringify(kept));
+      if (current) store.setItem(SAVE_BAK_KEY, raw);
+    }
+    store.removeItem(SAVE_NEWER_KEY);
+  } catch {
+    // Storage full or blocked: the save in use stays as it is
+  }
+}
+
 export function loadLocalWithRecovery(customStorage = null) {
   const store = getStorage(customStorage);
   if (!store) return { state: null, restoredFromBackup: false };
+  takeBackNewerSave(store);
   try {
     const raw = store.getItem(SAVE_KEY);
     const parsed = parseValidSaveJson(raw);
     if (parsed) {
+      if (isNewerVersion(parsed.savedVersion)) {
+        try {
+          store.setItem(SAVE_NEWER_KEY, raw);
+        } catch {
+          // No room for a second copy: the backup slot still gets it on the first save
+        }
+        return { state: normalizeState(parsed), restoredFromBackup: false, newerVersion: parsed.savedVersion };
+      }
       return { state: normalizeState(parsed), restoredFromBackup: false };
     }
   } catch {

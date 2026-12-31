@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createFrameLimiter, GAME_FPS } from '../src/core/frame-limiter.js';
-import { createAnimPacer } from '../src/core/anim-pacer.js';
+import { createPieceCache } from '../src/core/piece-cache.js';
+import { createAnimPacer, pickAnimStride } from '../src/core/anim-pacer.js';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
@@ -67,4 +68,50 @@ test('30 FPS lock is wired into the single game loop and cached offline', () => 
 test('donate QR stays small enough for the offline bundle', () => {
   const jpg = readFileSync(new URL('../assets/donate-qr.jpg', import.meta.url));
   assert.ok(jpg.length < 80 * 1024, `donate-qr.jpg is ${jpg.length} bytes; resize it before shipping`);
+});
+
+test('30 FPS lock: every drawing loop in the game goes through the shared limiter', () => {
+  for (const file of ['src/main.js', 'src/theme/soi9-darts.js', 'src/theme/soi9-grill.js']) {
+    assert.match(read(file), /createFrameLimiter\(\)/, file);
+  }
+  assert.ok(read('sw.js').includes("'./src/core/piece-cache.js'"));
+});
+
+test('anim pacer: a slow device moves decorations less often and recovers', () => {
+  assert.equal(pickAnimStride(33), 1);
+  assert.equal(pickAnimStride(45), 2);
+  assert.equal(pickAnimStride(40, 2), 2, 'does not flip back right at the limit');
+  assert.equal(pickAnimStride(34, 2), 1);
+  assert.equal(pickAnimStride(70), 3);
+});
+
+test('piece cache: unchanged pieces keep their nodes, only new ones are marked fresh', () => {
+  const makeNode = (name) => {
+    const attrs = new Map();
+    return { name, setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k), hasAttribute: (k) => attrs.has(k) };
+  };
+  const cache = createPieceCache();
+  let drawn = 0;
+  const build = (list) => {
+    const nodes = [];
+    cache.begin();
+    for (const [key, pos] of list) {
+      cache.piece({ appendChild: (n) => nodes.push(n) }, key, pos, (layer) => { drawn += 1; layer.appendChild(makeNode(key)); });
+    }
+    return { nodes, keys: cache.end() };
+  };
+  const one = build([['room:a', 0], ['room:b', 1]]);
+  assert.equal(drawn, 2);
+  cache.setPlated(one.keys);
+
+  const two = build([['room:a', 0], ['room:c', 1]]);
+  assert.equal(drawn, 3);
+  assert.equal(two.nodes[0], one.nodes[0]);
+  assert.deepEqual(two.nodes.map((n) => n.hasAttribute('data-fresh')), [false, true]);
+
+  const moved = build([['room:a', 9], ['room:c', 1]]);
+  assert.equal(moved.nodes[0].hasAttribute('data-fresh'), false, 'moved but already in the picture');
+  cache.setPlated(moved.keys);
+  assert.equal(build([['room:a', 9], ['room:c', 1]]).nodes[1].hasAttribute('data-fresh'), false);
+  assert.equal(cache.size(), 2, 'pieces that are gone are forgotten');
 });

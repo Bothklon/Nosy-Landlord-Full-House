@@ -142,7 +142,10 @@ import {
   backupStateToLocalBak,
   clearLocal,
   exportSaveCode,
+  exportPackedSaveCode,
   importSaveCode,
+  isNewerVersion,
+  getNewerSaveMsg,
   loadMeta,
   saveMeta,
 } from './save.js';
@@ -159,6 +162,7 @@ import {
   uploadCloudSave,
   deleteCloudSave,
   decideSaveConflict,
+  buildSavePreviewMeta,
   createCloudAutoSyncController,
 } from './cloud-save.js';
 import {
@@ -645,6 +649,9 @@ function getMinZoom(rect, bounds) {
 
 /** Finger moves only mark the camera; the locked frame loop paints it. */
 let cameraDirty = false;
+/** Seen from this far a person is under 26 px tall. In a crowded dorm breathing rests there. */
+const FAR_ZOOM = 0.42;
+const CROWD = 40;
 
 function applyCamera() {
   cameraDirty = false;
@@ -660,15 +667,16 @@ function applyCamera() {
     worldEl.setAttribute('transform', nextTf);
     const rect = getCachedStageRect();
     if (rect && rect.width > 0 && rect.height > 0 && cam.k > 0) {
-      const pad = 180;
-      const vp = {
+      const getView = (pad) => ({
         minX: (-cam.x) / cam.k - pad,
         maxX: (rect.width - cam.x) / cam.k + pad,
         minY: (-cam.y) / cam.k - pad,
         maxY: (rect.height - cam.y) / cam.k + pad,
-      };
-      actorMotion.setViewport(vp);
-      vehicleCtrl.setViewport(vp);
+      });
+      // A person is about 36 wide and 62 tall and stands on the point that is checked
+      actorMotion.setViewport(getView(80));
+      vehicleCtrl.setViewport(getView(180));
+      stageEl.classList.toggle('is-far', cam.k < FAR_ZOOM && Object.keys(state?.persons || {}).length > CROWD);
     }
   }
 }
@@ -1095,6 +1103,7 @@ function renderAll(forceWorld = false) {
 }
 
 const cloudSyncCtrl = createCloudAutoSyncController();
+const CLOSING_PLAIN_MAX = 58000; // the rest of the request needs a little room too
 
 function refreshCloudRuntimeState() {
   uiState.cloud.configured = isCloudConfigured();
@@ -1142,15 +1151,16 @@ async function checkCloudConflictAfterAuth({ openModal = true, quiet = false } =
         && decision.localMeta.cash === decision.cloudMeta.cash
         && decision.localMeta.dormName === decision.cloudMeta.dormName;
       uiState.cloud.lastSyncedAt = decision.cloudMeta.updatedAt || '';
-      if (quiet && sameProgress) {
+      const isCloudNewer = isNewerVersion(decision.cloudMeta.version);
+      if (quiet && sameProgress && !isCloudNewer) {
         uiState.cloud.conflict = null;
         cloudSyncCtrl.arm();
       } else {
         uiState.cloud.conflict = { ...decision, cloudRecord: res.record };
         cloudSyncCtrl.disarm();
-        if (!quiet) {
+        if (!quiet || isCloudNewer) {
           uiState.cloud.statusMsg = '';
-          uiState.cloud.errorMsg = '';
+          uiState.cloud.errorMsg = isCloudNewer ? getNewerSaveMsg(decision.cloudMeta.version) : '';
         }
       }
     }
@@ -1165,6 +1175,20 @@ async function checkCloudConflictAfterAuth({ openModal = true, quiet = false } =
       uiState.cloud.errorMsg = 'ตรวจสอบเซฟบนคลาวด์ไม่สำเร็จ ระบบยังคงบันทึกในเครื่องตามปกติ';
     }
     renderAll();
+  }
+}
+
+/** A closing page may only send about 60 KB. A big dorm is packed then; every other upload keeps the usual code. */
+function getCloudPayload(isClosing) {
+  if (!isClosing) return state;
+  try {
+    if (exportSaveCode(state).length < CLOSING_PLAIN_MAX) return state;
+    const code = exportPackedSaveCode(state);
+    if (!importSaveCode(code).ok) return state;
+    const meta = buildSavePreviewMeta(state);
+    return { save_code: code, app_version: meta.version, save_year: meta.year, save_week: meta.week, dorm_name: meta.dormName, cash: meta.cash };
+  } catch {
+    return state;
   }
 }
 
@@ -1186,7 +1210,7 @@ async function triggerCloudUpload(reason = 'manual', { keepalive = false, silent
     renderAll();
   }
   try {
-    const res = await uploadCloudSave(state, { keepalive });
+    const res = await uploadCloudSave(getCloudPayload(keepalive), { keepalive });
     if (res.ok) {
       if (res.session) uiState.cloud.session = res.session;
       const syncedAt = res.record?.updated_at || new Date().toISOString();
@@ -3368,9 +3392,30 @@ let lastLoopErrTs = 0;
 let lastLoopPaused = null;
 let lastHudPauseKey = '';
 const frameLimiter = createFrameLimiter();
+/** Where an animated node lives never changes, so it is looked up once per node. */
+const animHomes = new WeakMap();
+const frozenHomes = { stage: false, soi9: false };
+function getAnimHome(node) {
+  let home = animHomes.get(node);
+  if (!home) {
+    const view = node.closest?.('#stage, #soi9-view');
+    if (!view) return null;
+    home = { view: view.id === 'stage' ? 'stage' : 'soi9', actor: node.closest('.paper-actor') };
+    animHomes.set(node, home);
+  }
+  return home;
+}
 const animPacer = createAnimPacer({
   list: () => document.getAnimations?.(),
-  isFrozen: (node) => Boolean(node?.closest?.('#stage.is-paused, #app.is-soi9 #stage, #soi9-view.is-paused')),
+  onStep() {
+    frozenHomes.stage = stageEl.classList.contains('is-paused') || appEl.classList.contains('is-soi9');
+    frozenHomes.soi9 = Boolean(document.getElementById('soi9-view')?.classList.contains('is-paused'));
+  },
+  isFrozen(node) {
+    const home = node ? getAnimHome(node) : null;
+    // People outside the screen (or behind a curtain) are hidden: nobody sees them breathe
+    return Boolean(home && (frozenHomes[home.view] || home.actor?.style.display === 'none'));
+  },
 });
 let lastAnimSyncTs = 0;
 let lastAnimSyncKey = '';
@@ -3585,6 +3630,7 @@ async function boot() {
     if (loadRes.restoredFromBackup) {
       showToast(SAVE_BACKUP_RESTORED_MSG);
     }
+    if (loadRes.newerVersion) showToast(`เซฟนี้มาจากเกมรุ่นใหม่กว่า (v${loadRes.newerVersion}) เก็บสำเนาไว้ให้แล้ว กดรีโหลดอัปเดตก่อนเล่นต่อ`);
   } else {
     state = createInitialState(Date.now());
     persistState(state);
@@ -3627,8 +3673,8 @@ async function boot() {
   audioSfx.setMuted(uiState.soundMuted);
   const remoteVer = loaded?.version?.version || '';
   lastVersionCheckTs = Date.now();
-  if (shouldNotifyVersionChange(GAME_VERSION, remoteVer)) {
-    showUpdateBar(updateBarEl, remoteVer, { onReload: () => location.reload() });
+  if (shouldNotifyVersionChange(GAME_VERSION, remoteVer) || loadRes.newerVersion) {
+    showUpdateBar(updateBarEl, loadRes.newerVersion || remoteVer, { onReload: () => location.reload() });
   } else {
     hideUpdateBar(updateBarEl);
   }

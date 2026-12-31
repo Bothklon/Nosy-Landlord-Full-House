@@ -78,7 +78,7 @@ import { getDartsRules, getFortuneOptions, getFortuneStatus, getGrillStatus, get
 import { maxCookScore } from './core/timing-cook.js';
 import { generateRandomLook, inheritLook, inheritTraits, inheritSecretTrait, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.38';
+export const GAME_VERSION = '0.3.39';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -2107,6 +2107,15 @@ export function getCommunalLevelStats(meta, level = 1) {
     summerUpkeepNullify: Boolean(meta.summerUpkeepNullify),
     respectsQuietHours: Boolean(meta.respectsQuietHours),
   };
+}
+
+/** Money one B1-B3 or rooftop item makes in one week. The weekly tick and the monthly forecast both ask here. */
+export function getCommunalWeeklyIncome(zone, item, season, isQuietHours) {
+  const stats = getCommunalLevelStats(getCommunalItemMeta(zone, item?.id), item?.level);
+  let income = safeNum(stats?.weeklyIncome, 0);
+  if (stats?.coolBonusPct && season?.id === 'cool') income = Math.round(income * (1 + stats.coolBonusPct));
+  if (stats?.respectsQuietHours && isQuietHours) income = Math.round(income * 0.92);
+  return income;
 }
 
 export function getCommunalUpgradeCost(zone, amenityId, curLevel = 1) {
@@ -5176,6 +5185,8 @@ export function evaluateBuildingChemistry(state) {
     const memA = memberCache.get(a.id);
     for (let j = i + 1; j < occupied.length; j += 1) {
       const b = occupied[j];
+      // Rooms two floors apart can never touch: skip them first, tall dorms have thousands of such pairs
+      if (Math.abs(a.floor - b.floor) > 1) continue;
       const memB = memberCache.get(b.id);
 
       if (isHorizontalNeighbor(a, b)) {
@@ -9119,12 +9130,13 @@ export function computeMonthlyPreview(state) {
   let activeBribeRooms = 0;
   let heatPerWeekProjected = 0;
   const trendMult = state.marketTrend?.id === 'crackdown_week' ? 2 : 1;
+  const chem = evaluateBuildingChemistry(state); // once for the whole dorm, not once per room
 
   for (const room of Object.values(state.rooms || {})) {
     if (!room.householdId) continue;
     const hh = state.households?.[room.householdId];
     if (!hh) continue;
-    rentTotal += getRoomRent(state, room.id);
+    rentTotal += getRoomRent(state, room.id, chem);
     if (hh.shadyDealActive) {
       activeBribeRooms += 1;
       for (const pid of hh.memberIds) {
@@ -9142,9 +9154,9 @@ export function computeMonthlyPreview(state) {
     heatPerWeekProjected += (activeBribeRooms - 1) * 1.1 * trendMult;
   }
 
-  const season = getSeasonInfo(state.week);
+  const season = getSeasonInfo(state.week, state.mutator);
   const f1 = getFloorObj(state, 1);
-  let f1Weekly = 0;
+  let f1Weekly = Math.max(0, safeNum(getEquippedRelicBonuses(state).weeklyCash, 0));
   if (f1 && Array.isArray(f1.amenities)) {
     f1.amenities.forEach((aId, i) => {
       if (!aId) return;
@@ -9159,8 +9171,7 @@ export function computeMonthlyPreview(state) {
   }
   for (const z of ['B1', 'R']) {
     for (const it of (state.communal?.[z] || [])) {
-      const meta = getCommunalItemMeta(z, it?.id);
-      if (meta) f1Weekly += safeNum(meta.weeklyIncome, 0);
+      f1Weekly += getCommunalWeeklyIncome(z, it, season, Boolean(state.dormRules?.quietHours));
     }
   }
   const f1Monthly = f1Weekly * 4;
@@ -9568,14 +9579,7 @@ export function tickWeek(state) {
       const meta = getCommunalItemMeta(z, it?.id);
       if (!meta) continue;
       const st = getCommunalLevelStats(meta, it?.level);
-      let inc = safeNum(st?.weeklyIncome, 0);
-      if (st?.coolBonusPct && season.id === 'cool') {
-        inc = Math.round(inc * (1 + st.coolBonusPct));
-      }
-      if (st?.respectsQuietHours && next.dormRules?.quietHours) {
-        inc = Math.round(inc * 0.92);
-      }
-      f1Income += inc;
+      f1Income += getCommunalWeeklyIncome(z, it, season, Boolean(next.dormRules?.quietHours));
       f1Mood += safeNum(st?.moodBonus, 0);
       let prRed = safeNum(st?.pageRiskReduce, 0);
       if (it.id === 'shrine' && next.buildingTheme === 'mu_gold') {

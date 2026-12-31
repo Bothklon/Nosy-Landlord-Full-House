@@ -1,6 +1,7 @@
 /** Charcoal grill of the pork skewer stall. Draws a cook session; the rules are in core/timing-cook.js. */
 import { el, f, l, at, C, R, RR, paperShape, SHADOWBOX_PALETTE as P } from '../core/scene-kit.js';
 import { burstPaper } from '../core/paper-burst.js';
+import { createFrameLimiter } from '../core/frame-limiter.js';
 import { donenessAt } from '../core/timing-cook.js';
 
 export const GRILL_VIEW = { w: 320, h: 236 };
@@ -63,8 +64,13 @@ export function mountGrill(svg, session) {
   });
   if (session.last?.grade === 'golden' && !session.last.isShown) burstPaper(svg, slotX(session.last.slot), 92, { count: 14 });
   if (session.last) session.last.isShown = true;
-  const step = () => {
+  const limiter = createFrameLimiter();
+  const step = (ts = performance.now()) => {
     if (!svg.isConnected || svg.checkVisibility?.() === false) return;
+    if (!limiter.ready(ts)) {
+      requestAnimationFrame(step);
+      return;
+    }
     const now = performance.now();
     for (const s of sticks) {
       if (!s) continue;
