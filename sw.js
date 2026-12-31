@@ -1,32 +1,32 @@
 /**
- * Service Worker — Nosy Landlord: Full House (v0.3.39)
+ * Service Worker — Nosy Landlord: Full House (v0.3.40)
  * Network-first with offline cache fallback for same-origin static assets.
  * Never caches version.json, non-GET requests, Supabase /auth/v1/ or /rest/v1/, or cross-origin URLs.
  * Guide PNGs (assets/guide/*.png, ~1.53 MB total) are runtime-cached on first view to keep PWA install fast.
  */
 
-const CACHE_NAME = 'nlfh-v0.3.39';
+const CACHE_NAME = 'nlfh-v0.3.40';
 const CACHE_PREFIX = 'nlfh-';
 
 const PRECACHE_URLS = [
   './',
   './index.html',
   './manifest.webmanifest',
-  './manifest.webmanifest?v=0.3.39',
+  './manifest.webmanifest?v=0.3.40',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon-maskable-512.png',
   './assets/icons/apple-touch-icon-180.png',
-  './assets/icons/apple-touch-icon-180.png?v=0.3.39',
+  './assets/icons/apple-touch-icon-180.png?v=0.3.40',
   './assets/donate-qr.jpg',
   './src/core/paper-base.css',
-  './src/core/paper-base.css?v=0.3.39',
+  './src/core/paper-base.css?v=0.3.40',
   './src/core/quarrel-stage.css',
-  './src/core/quarrel-stage.css?v=0.3.39',
+  './src/core/quarrel-stage.css?v=0.3.40',
   './src/paper.css',
-  './src/paper.css?v=0.3.39',
+  './src/paper.css?v=0.3.40',
   './src/main.js',
-  './src/main.js?v=0.3.39',
+  './src/main.js?v=0.3.40',
   './src/anim.js',
   './src/cloud-config.js',
   './src/cloud-save.js',
@@ -69,6 +69,7 @@ const PRECACHE_URLS = [
   './src/core/anim-pacer.js',
   './src/core/diorama.js',
   './src/core/frame-limiter.js',
+  './src/core/quiet-view.js',
   './src/core/piece-cache.js',
   './src/core/text-pack.js',
   './src/core/loading-gate.js',

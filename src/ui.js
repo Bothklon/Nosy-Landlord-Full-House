@@ -5538,6 +5538,19 @@ export function renderSheet(sheetEl, state, uiState) {
     );
     audioGroup.appendChild(animRow);
 
+    const quietOn = uiState.autoHideControls === true;
+    const quietRow = h('div', { class: 'settings-row settings-row-divided' });
+    const quietInfo = h('div', { class: 'settings-row-info' });
+    quietInfo.append(
+      hIcon('div', { class: 'settings-row-title' }, 'eye', 'ซ่อนไอคอนเมื่ออยู่เฉย', 16),
+      h('p', { class: 'settings-row-desc' }, quietOn ? 'ไม่แตะจอ 10 วินาที ไอคอนจะหลบให้ดูหอ แตะจอหนึ่งครั้งเพื่อเรียกคืน' : 'ปิดอยู่ ซ่อนเองได้ด้วยปุ่มรูปตาข้างปุ่มซูม')
+    );
+    quietRow.append(
+      quietInfo,
+      mkPaperSwitch({ id: 'auto-hide-toggle-btn', act: 'toggleAutoHide', checked: quietOn, label: 'เปิดหรือปิดการซ่อนไอคอนเมื่ออยู่เฉย' })
+    );
+    audioGroup.appendChild(quietRow);
+
     // 3. หมวดเซฟ & สนับสนุน
     const cloud = uiState.cloud || {};
     const pwaInfo = uiState.pwa || {};

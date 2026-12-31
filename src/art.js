@@ -198,12 +198,18 @@ export function clampCamera(cam, viewportW, viewportH, bounds) {
   const sw = bounds.width * k;
   const sh = bounds.height * k;
   const overscroll = 24;
-  const hudClearance = 126; // the floating HUD covers the top of the stage
+  // Floating controls cover the edges of the stage: the page says how much (cam.padTop / padRight / padBottom)
+  const hudClearance = Math.max(126, Number(cam.padTop) || 0);
+  const padRight = Math.max(0, Number(cam.padRight) || 0);
+  const padBottom = Math.max(0, Number(cam.padBottom) || 0);
 
-  const minX = sw <= viewportW ? 0 : viewportW - sw - overscroll;
+  let minX = sw <= viewportW ? 0 : viewportW - sw - overscroll;
+  // The last room on the right and the lowest basement can always be pulled clear of the controls
+  if (padRight) minX = Math.min(minX, viewportW - padRight - (bounds.width - DIM.padX) * k);
   const maxX = sw <= viewportW ? viewportW - sw : overscroll;
   const topPad = Math.abs(bounds.minY || 0) * k;
-  const minY = sh <= viewportH ? 0 : viewportH - sh - overscroll;
+  let minY = sh <= viewportH ? 0 : viewportH - sh - overscroll;
+  if (padBottom) minY = Math.min(minY, viewportH - padBottom - (bounds.height - Math.abs(bounds.minY || 0)) * k);
   const maxY = sh <= viewportH
     ? Math.max(viewportH - sh, topPad + overscroll + hudClearance)
     : topPad + overscroll + hudClearance;

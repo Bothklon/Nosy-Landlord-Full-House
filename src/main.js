@@ -192,6 +192,7 @@ import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
 import { createRedrawController, isLiteDevice } from './redraw.js';
 import { createFrameLimiter } from './core/frame-limiter.js';
+import { createQuietView } from './core/quiet-view.js';
 import { createAnimPacer } from './core/anim-pacer.js';
 import { initNotices, detectInAppBrowser, shouldNotifyVersionChange, showUpdateBar, hideUpdateBar } from './notices.js';
 import {
@@ -310,6 +311,22 @@ const visRng = createVisualRng(Date.now());
 const audioSfx = createAudioSfx({ muted: false });
 const initialAudioPrefs = loadAudioPrefs();
 const initialAnimPrefs = loadAnimPrefs();
+const VIEW_PREFS_KEY = 'nlfh_view_prefs_v1';
+function loadViewPrefs() {
+  try {
+    return { autoHide: JSON.parse(localStorage.getItem(VIEW_PREFS_KEY) || '{}')?.autoHide === true };
+  } catch {
+    return { autoHide: false };
+  }
+}
+function saveViewPrefs(prefs) {
+  try {
+    localStorage.setItem(VIEW_PREFS_KEY, JSON.stringify({ autoHide: prefs.autoHide === true }));
+  } catch {
+    // Private mode: the choice lasts until the page is closed
+  }
+}
+const initialViewPrefs = loadViewPrefs();
 const audioBgm = createAudioBgm({ audioSfx, prefs: initialAudioPrefs });
 ensureShadowboxDefs(sceneEl);
 // Lite devices: smaller plates rasterized one at a time (same limits as iOS) but still caching all 3 times of day
@@ -548,6 +565,7 @@ const uiState = {
   bgmEnabled: initialAudioPrefs.bgmEnabled,
   ambientEnabled: initialAudioPrefs.ambientEnabled,
   sceneAnimEnabled: initialAnimPrefs.enabled,
+  autoHideControls: initialViewPrefs.autoHide,
   bgmVolume: initialAudioPrefs.bgmVolume,
   ambientVolume: initialAudioPrefs.ambientVolume,
   bgmMoodLabel: 'ซอย 9 ชิล ๆ',
@@ -615,11 +633,17 @@ let cachedStageRect = { width: 0, height: 0, left: 0, top: 0 };
 let cachedBoundsState = null;
 let cachedWorldBounds = null;
 let lastCamTransform = '';
+/** How much of the stage the floating controls cover. It stays the same while they are hidden, so the view never jumps. */
+const stagePads = { padTop: 126, padRight: 62, padBottom: 78 };
 
 function refreshStageRect() {
   const rect = stageEl.getBoundingClientRect();
   if (rect.width > 0 && rect.height > 0) {
     cachedStageRect = { width: rect.width, height: rect.height, left: rect.left, top: rect.top };
+    const dock = dockEl.getBoundingClientRect();
+    const hud = hudEl.getBoundingClientRect();
+    if (dock.height > 0) stagePads.padBottom = Math.max(0, rect.top + rect.height - dock.top) + 6;
+    if (hud.height > 0) stagePads.padTop = Math.max(126, hud.bottom - rect.top + 24);
   }
   return cachedStageRect;
 }
@@ -659,7 +683,7 @@ function applyCamera() {
     const rect = getCachedStageRect();
     const bounds = getCachedBounds(state);
     cam.minK = getMinZoom(rect, bounds);
-    cam = clampCamera(cam, rect.width, rect.height, bounds);
+    cam = clampCamera({ ...cam, ...stagePads }, rect.width, rect.height, bounds);
   }
   const nextTf = `translate(${cam.x.toFixed(1)} ${cam.y.toFixed(1)}) scale(${cam.k.toFixed(3)})`;
   if (nextTf !== lastCamTransform) {
@@ -694,10 +718,10 @@ function fitCamera(mode = cameraMode) {
     const leftMarginW = Math.abs(bounds.minX || -48);
     const totalSpanW = bounds.width + leftMarginW + 8;
     const kx = (rect.width - 12) / totalSpanW;
-    const ky = (rect.height - 12) / bounds.height;
+    const ky = (rect.height - stagePads.padTop - stagePads.padBottom) / bounds.height;
     cam.k = Math.max(cam.minK, Math.min(1.05, Math.min(kx, ky)));
     cam.x = (rect.width - totalSpanW * cam.k) / 2 + leftMarginW * cam.k;
-    cam.y = Math.max(topPadWorld * cam.k + 8, rect.height - (bounds.height - topPadWorld) * cam.k - 8);
+    cam.y = rect.height - stagePads.padBottom - (bounds.height - topPadWorld) * cam.k;
   } else {
     // Default play view: show Soi 9 sign + stairwell + ~3.1 slots without clipping left edge
     const leftPadPx = 8;
@@ -706,7 +730,8 @@ function fitCamera(mode = cameraMode) {
     const playK = (rect.width - leftPadPx - 4) / playSpanW;
     cam.k = Math.max(cam.minK, Math.min(1.05, playK));
     cam.x = -soiLeftX * cam.k + leftPadPx;
-    cam.y = Math.max(topPadWorld * cam.k + 8, rect.height - (bounds.height - topPadWorld) * cam.k - 6);
+    const bottomPad = bounds.hasB1 ? stagePads.padBottom : 6; // rooms below the street start above the menu
+    cam.y = Math.max(topPadWorld * cam.k + stagePads.padTop - 16, rect.height - (bounds.height - topPadWorld) * cam.k - bottomPad);
   }
   applyCamera();
 }
@@ -1515,6 +1540,18 @@ function handleAction(target) {
       speed: timeCtrl.getSnapshot().speed,
     });
     showToast(next ? 'เปิดอนิเมชั่นฉากแล้ว' : 'ปิดอนิเมชั่นฉากแล้ว');
+    renderAll();
+    return;
+  }
+  if (act === 'toggleQuiet') {
+    quietView.toggle(performance.now());
+    if (quietView.getMode()) showToast('ซ่อนไอคอนแล้ว แตะรูปตาเพื่อเรียกคืน');
+    return;
+  }
+  if (act === 'toggleAutoHide') {
+    uiState.autoHideControls = !uiState.autoHideControls;
+    quietView.setAutoHide(uiState.autoHideControls, performance.now());
+    saveViewPrefs({ autoHide: uiState.autoHideControls });
     renderAll();
     return;
   }
@@ -3211,6 +3248,43 @@ document.addEventListener('input', (e) => {
   if (cntEl) cntEl.textContent = `${countDormNameChars(elTarget.value)}/${DORM_NAME_MAX_LEN}`;
 });
 
+// Hide the controls to look at the dorm: the eye button, or by itself after a while (setting)
+const quietBtnEl = document.getElementById('quiet-btn');
+function paintQuietView(mode) {
+  appEl.classList.toggle('is-quiet', Boolean(mode));
+  appEl.classList.toggle('is-quiet-idle', mode === 'idle');
+  quietBtnEl.setAttribute('aria-pressed', mode ? 'true' : 'false');
+  quietBtnEl.setAttribute('aria-label', mode ? 'แสดงไอคอน' : 'ซ่อนไอคอน');
+  quietBtnEl.replaceChildren(createUiIcon(mode ? 'eye_off' : 'eye', 22));
+}
+const quietView = createQuietView({ autoHide: initialViewPrefs.autoHide, onChange: paintQuietView });
+paintQuietView('');
+function tickQuietView(nowTs) {
+  quietView.tick(nowTs, {
+    blocked: Boolean(uiState.showTitle || uiState.tutorialStep || soi9View.isOpen()),
+    urgent: state.pendingEvent ? 'event' : (state.endingReached ? 'ending' : ((state.cash || 0) < 0 ? 'debt' : '')),
+    busy: Boolean(sheetEl.open || document.hidden),
+  });
+}
+let isWakeTouch = false;
+window.addEventListener('pointerdown', (e) => {
+  const woke = quietView.touch(performance.now());
+  if (e.isPrimary || woke) isWakeTouch = woke;
+}, true);
+for (const type of ['pointermove', 'wheel', 'keydown']) {
+  window.addEventListener(type, () => {
+    if (type === 'keydown') isWakeTouch = false;
+    quietView.touch(performance.now());
+  }, { capture: true, passive: true });
+}
+window.addEventListener('click', (e) => {
+  if (!isWakeTouch) return;
+  // The first tap only brings the controls back: it must not press what is under the finger
+  isWakeTouch = false;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+
 // Delegated click handler (unlock Web Audio on first user gesture, play light tap SFX)
 document.addEventListener('click', (e) => {
   audioSfx.unlock();
@@ -3438,6 +3512,7 @@ function loop(ts) {
         // Pointerup never arrived (in-app browsers, system gestures): release so time cannot freeze
         resetStagePointers();
       }
+      tickQuietView(performance.now());
       animPacer.step(safeDt);
       syncPauseFlags();
       const ticks = timeCtrl.advance(safeDt);

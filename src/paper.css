@@ -10717,3 +10717,48 @@ button.newspaper-main-btn {
   .bldg-tabs.alumni-tabs { padding: 0; }
   .bldg-tabs.alumni-tabs .bldg-tab { padding: 0 6px; }
 }
+
+/* === v0.3.40 Quiet view: hide the controls to look at the dorm === */
+#zoom {
+  pointer-events: none; /* gaps between the buttons belong to the dorm */
+}
+
+#app:not(.is-modal-open):not(.is-title-open) #zoom button {
+  pointer-events: auto;
+}
+
+#hud .hud-row > *,
+#stage-bubbles,
+#dock,
+#zoom button {
+  transition: opacity 180ms ease, visibility 180ms;
+}
+
+#app.is-quiet #hud .hud-row > *,
+#app.is-quiet #stage-bubbles,
+#app.is-quiet #dock,
+#app.is-quiet #zoom button:not(#quiet-btn),
+#app.is-quiet ~ .guide-coach-card {
+  opacity: 0;
+  visibility: hidden;
+}
+
+#app.is-quiet #quiet-btn {
+  opacity: 0.55;
+}
+
+/* Left alone: the clock still runs, so money and time stay as a faint note */
+#app.is-quiet-idle #hud .cash-btn,
+#app.is-quiet-idle #hud .hud-center {
+  opacity: 0.6;
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #hud .hud-row > *,
+  #stage-bubbles,
+  #dock,
+  #zoom button {
+    transition: none;
+  }
+}
