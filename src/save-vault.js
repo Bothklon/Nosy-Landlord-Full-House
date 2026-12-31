@@ -70,6 +70,22 @@ export function listRestorable(records, currentRaw) {
     .sort((a, b) => b.savedAt - a.savedAt);
 }
 
+/** A dorm travels to the game's own page in the part of the link that is never sent to a server. */
+const MOVE_HASH = '#dorm=';
+const MOVE_MAX = 60000;
+
+export function buildMoveUrl(pageUrl, code = '') {
+  const base = String(pageUrl).split('#')[0];
+  const part = code ? `${MOVE_HASH}${encodeURIComponent(code)}` : '';
+  return part.length <= MOVE_MAX ? { url: base + part, hasDorm: Boolean(part) } : { url: base, hasDorm: false };
+}
+
+export function readMoveCode(hash) {
+  const s = String(hash || '');
+  if (!s.startsWith(MOVE_HASH)) return null;
+  try { return decodeURIComponent(s.slice(MOVE_HASH.length)); } catch { return null; }
+}
+
 /** Notices when another tab wrote the save after this one did. */
 export function createWriteGuard(read) {
   let last = null;

@@ -133,7 +133,7 @@ import { getDartsRules, getFortuneStatus, getGrillRules, getGrillStatus } from '
 import { createCookSession, isCookDone, takeOff } from './core/timing-cook.js';
 import { createTimeController } from './time.js';
 import { createVisualRng } from './rng.js';
-import { createSaveVault, createWriteGuard, pickBootCopy, listRestorable } from './save-vault.js';
+import { createSaveVault, createWriteGuard, pickBootCopy, listRestorable, describeSave, buildMoveUrl, readMoveCode } from './save-vault.js';
 import {
   SAVE_KEY,
   SAVE_BAK_KEY,
@@ -146,8 +146,9 @@ import {
   backupStateToLocalBak,
   clearLocal,
   exportSaveCode,
-  exportPackedSaveCode,
   importSaveCode,
+  exportPackedSaveCode,
+  serializeSaveJson,
   normalizeState,
   isNewerVersion,
   getNewerSaveMsg,
@@ -199,7 +200,7 @@ import { createRedrawController, isLiteDevice } from './redraw.js';
 import { createFrameLimiter } from './core/frame-limiter.js';
 import { createQuietView } from './core/quiet-view.js';
 import { createAnimPacer } from './core/anim-pacer.js';
-import { initNotices, detectInAppBrowser, shouldNotifyVersionChange, showUpdateBar, hideUpdateBar } from './notices.js';
+import { initNotices, detectSafariPrivate, detectInAppBrowser, shouldNotifyVersionChange, showUpdateBar, hideUpdateBar } from './notices.js';
 import {
   renderHud,
   updateTimeBarOnly,
@@ -1400,6 +1401,46 @@ function replaceDorm(nextState, toastMsg) {
   recheckCloudForDorm();
 }
 
+/** Leaves the page the game is embedded in, and takes the open dorm along. */
+function openFullPage() {
+  let code = '';
+  try {
+    if (describeSave(JSON.stringify(state))) code = exportPackedSaveCode(state);
+  } catch {}
+  const move = buildMoveUrl(location.href, code);
+  let page = null;
+  try { page = window.open(move.url, '_blank'); } catch {}
+  if (!page) return showToast('เปิดหน้าใหม่ไม่ได้ ลองเปิดลิงก์เกมใน Safari โดยตรง');
+  try { page.opener = null; } catch {}
+  if (code && !move.hasDorm) showToast('หอนี้ใหญ่เกินกว่าจะย้ายไปเอง ใช้ปุ่มคัดลอกรหัสย้ายเซฟในหน้าตั้งค่า');
+}
+
+/** A dorm that came along from an embedded page. It never replaces a dorm that is already here. */
+async function receiveMovedDorm() {
+  const code = readMoveCode(location.hash);
+  if (code === null) return null;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+  const res = importSaveCode(code);
+  if (!res.ok) return { error: res.error };
+  const raw = serializeSaveJson(res.state);
+  try {
+    if (!describeSave(readSaveRaw())) {
+      localStorage.setItem(SAVE_KEY, raw);
+      return { opened: true };
+    }
+  } catch {}
+  return await saveVault.put(raw) ? { kept: true } : { error: 'ย้ายหอมาไม่สำเร็จ หอเดิมยังอยู่ในหน้าก่อนหน้า' };
+}
+
+function handleSaveRiskAction(kind) {
+  if (kind === 'framed') return openFullPage();
+  refreshCloudRuntimeState();
+  uiState.cloud.errorMsg = '';
+  uiState.cloud.statusMsg = '';
+  uiState.modal = { kind: 'cloudSave', returnTo: uiState.showTitle ? 'title' : null };
+  renderAll();
+}
+
 function commit(nextState, toastMsg = null) {
   state = nextState;
   const savedOk = persistState(state);
@@ -1502,10 +1543,7 @@ function handleAction(target) {
     replaceDorm(next, 'เปิดหอเดิมเรียบร้อย');
     return;
   }
-  if (act === 'openFullPage') {
-    window.open(location.href.split('#')[0], '_blank', 'noopener');
-    return;
-  }
+  if (act === 'openFullPage') return openFullPage();
   if (act === 'randomDormName') {
     const targetInputId = target.dataset.targetInput || 'custom-dorm-name-input';
     const targetCountId = target.dataset.targetCount || 'custom-dorm-name-count';
@@ -3857,13 +3895,18 @@ async function boot() {
   initGameData(loaded);
 
   // Informational only: never pauses time (players read the paused clock as a frozen game)
-  const notice = initNotices(noticeBarEl);
+  const risk = { isIos: detectIosBrowser(), isFramed: isCrossOriginIframe(), onAction: handleSaveRiskAction };
+  const notice = initNotices(noticeBarEl, risk);
+  detectSafariPrivate().then((isPrivate) => {
+    if (isPrivate) initNotices(noticeBarEl, { ...risk, isPrivate });
+  });
   uiState.pwa.inAppBrowser = notice.inApp || null;
   uiState.pwa.isStandalone = detectStandaloneMode();
   uiState.pwa.inIframe = isEmbeddedIframe();
   registerPwaServiceWorker();
 
   const hasBootCopy = await bringBackLostSave();
+  const moved = await receiveMovedDorm();
   const loadRes = loadLocalWithRecovery();
   if (loadRes.state) {
     state = loadRes.state;
@@ -3880,7 +3923,11 @@ async function boot() {
     uiState.hasSavedGame = false;
   }
 
+  if (moved) {
+    showToast(moved.error || (moved.opened ? 'ย้ายหอมาแล้ว ครั้งหน้าเปิดเกมจากหน้านี้ได้เลย' : 'หอที่ย้ายมาอยู่ในหน้า "หอที่เก็บไว้"'));
+  }
   refreshKeptDorms().then(() => {
+    if (moved?.kept) uiState.modal = { kind: 'keptDorms', returnTo: null };
     if (uiState.showTitle && uiState.keptDorms.length > 0) renderAll();
   }).catch(() => {});
   try {

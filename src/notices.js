@@ -30,6 +30,34 @@ export function detectInAppBrowser(ua = typeof navigator !== 'undefined' ? navig
   return null;
 }
 
+/**
+ * Places where a phone may forget the dorm after the browser closes.
+ * iPhone and iPad delete what a game keeps while it sits inside another website; private tabs do the same.
+ */
+export function getSaveRisk({ isIos = false, isFramed = false, isPrivate = false, inApp = null } = {}) {
+  if (isIos && isFramed) {
+    return { kind: 'framed', text: 'เปิดเกมในหน้านี้ iPhone อาจลบเซฟเมื่อปิดเบราว์เซอร์', action: 'เล่นเต็มหน้า' };
+  }
+  if (isPrivate) {
+    return { kind: 'private', text: 'หน้านี้เป็นโหมดส่วนตัว ปิดแล้วเซฟจะหาย', action: 'กันเซฟหาย' };
+  }
+  if (inApp) {
+    return { kind: 'inApp', text: `เปิดผ่าน ${inApp} เซฟอาจหาย`, action: 'กันเซฟหาย' };
+  }
+  return null;
+}
+
+/** Safari refuses private file storage in private tabs with this exact message. Anything else counts as a normal tab. */
+export async function detectSafariPrivate(storage = typeof navigator !== 'undefined' ? navigator.storage : null) {
+  try {
+    if (typeof storage?.getDirectory !== 'function') return false;
+    await storage.getDirectory();
+    return false;
+  } catch (err) {
+    return /unknown transient reason/i.test(String(err?.message || ''));
+  }
+}
+
 let topBarResizeObserver = null;
 let resizeBound = false;
 
@@ -72,10 +100,11 @@ function observeTopBar(barEl, cssVar, fallbackPx) {
   }
 }
 
-export function initNotices(noticeBarEl, onDismiss) {
+export function initNotices(noticeBarEl, { isIos = false, isFramed = false, isPrivate = false, onAction } = {}) {
   if (!noticeBarEl) return { inApp: null };
   const appName = detectInAppBrowser();
-  if (!appName) {
+  const risk = getSaveRisk({ isIos, isFramed, isPrivate, inApp: appName });
+  if (!risk) {
     noticeBarEl.hidden = true;
     document.documentElement.classList.remove('has-notice');
     document.documentElement.style.setProperty('--notice', '0px');
@@ -85,7 +114,13 @@ export function initNotices(noticeBarEl, onDismiss) {
   while (noticeBarEl.firstChild) noticeBarEl.removeChild(noticeBarEl.firstChild);
 
   const msg = document.createElement('span');
-  msg.textContent = `กำลังเปิดผ่าน ${appName} แนะนำเปิดใน Safari หรือ Chrome เพื่อให้เซฟเกมไม่หาย`;
+  msg.textContent = risk.text;
+
+  const actionBtn = document.createElement('button');
+  actionBtn.type = 'button';
+  actionBtn.className = 'notice-bar-action';
+  actionBtn.textContent = risk.action;
+  actionBtn.addEventListener('click', () => onAction?.(risk.kind));
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
@@ -94,10 +129,12 @@ export function initNotices(noticeBarEl, onDismiss) {
     noticeBarEl.hidden = true;
     document.documentElement.classList.remove('has-notice');
     document.documentElement.style.setProperty('--notice', '0px');
-    if (onDismiss) onDismiss();
   });
 
-  noticeBarEl.append(msg, closeBtn);
+  const actions = document.createElement('div');
+  actions.className = 'update-bar-actions';
+  actions.append(actionBtn, closeBtn);
+  noticeBarEl.append(msg, actions);
   noticeBarEl.hidden = false;
   document.documentElement.classList.add('has-notice');
   observeTopBar(noticeBarEl, '--notice', 44);

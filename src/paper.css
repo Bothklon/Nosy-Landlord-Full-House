@@ -137,6 +137,14 @@ button:disabled {
   font-size: 14px;
 }
 
+#notice-bar .notice-bar-action {
+  font-weight: 800;
+  background: #1F2A44;
+  color: #FFFDF7;
+  border: 1.5px solid #1F2A44;
+  border-radius: 6px;
+}
+
 /* Avoid double safe-area-inset-top when notice or update bar already accounts for it */
 html.has-notice #hud,
 html.has-update-bar #hud {
