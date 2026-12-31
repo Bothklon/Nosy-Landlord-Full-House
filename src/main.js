@@ -32,6 +32,7 @@ import {
   upgradeCommunalAmenity,
   demolishCommunalAmenity,
   digBasementFloor,
+  getBasementDigInfo,
   getBasementDepth,
   petAlleyMascot,
   getUnlockStatus,
@@ -87,6 +88,7 @@ import {
   claimMilestone,
   acceptApplicant,
   rejectApplicant,
+  getGameData,
   refreshApplicants,
   evictHousehold,
   pickRandomBubble,
@@ -106,7 +108,29 @@ import {
   startNewGameWithMutator,
   tickWeek,
   formatDeductionSummary,
+  buySoi9Plot,
+  upgradeSoi9Shop,
+  placeSoi9Item,
+  buySoi9Project,
+  holdSoi9Festival,
+  finishSoi9Darts,
+  finishSoi9Grill,
+  getSoi9FortuneOptions,
+  drawSoi9Card,
+  hearSoi9News,
+  getSoi9Data,
+  setSoi9Theme,
+  accuseSecretSuspect,
+  lookForSecretClue,
+  pickUpSecretItem,
+  sootheSecretFeud,
 } from './engine.js';
+import { getSecretChip, getSecretStageResult, setSecretSound } from './secrets-ui.js';
+import { createSoi9View } from './soi9-view.js';
+import { createThrowSession, throwAt } from './core/aim-throw.js';
+import { DART_BOARD, getSoi9Plots, getDartsStatus } from './soi9.js';
+import { getDartsRules, getFortuneStatus, getGrillRules, getGrillStatus } from './soi9-play.js';
+import { createCookSession, isCookDone, takeOff } from './core/timing-cook.js';
 import { createTimeController } from './time.js';
 import { createVisualRng } from './rng.js';
 import {
@@ -150,6 +174,7 @@ import {
   ensureShadowboxDefs,
 } from './art.js';
 import { createAudioSfx } from './audio-sfx.js';
+import { createUiIcon } from './ui-icons.js';
 import {
   createAudioBgm,
   loadAudioPrefs,
@@ -162,6 +187,8 @@ import { createActorMotion } from './core/actor-motion.js';
 import { createBanterController } from './core/banter.js';
 import { createLayerBaker } from './core/layer-baker.js';
 import { createRedrawController, isLiteDevice } from './redraw.js';
+import { createFrameLimiter } from './core/frame-limiter.js';
+import { createAnimPacer } from './core/anim-pacer.js';
 import { initNotices, detectInAppBrowser, shouldNotifyVersionChange, showUpdateBar, hideUpdateBar } from './notices.js';
 import {
   renderHud,
@@ -286,7 +313,6 @@ const liteDevice = isLiteDevice(navigator, Boolean(detectInAppBrowser()));
 const layerBaker = createLayerBaker(sceneEl, liteDevice
   ? { targetDpr: 2, isIOS: true, maxCacheEntries: 3 }
   : { targetDpr: 2 });
-const LITE_MOTION_STEP_MS = 30;
 let vehicleCtrl = null;
 const actorMotion = createActorMotion(worldEl, createDormMotionAdapter(), {
   visRng,
@@ -617,7 +643,11 @@ function getMinZoom(rect, bounds) {
   return Math.max(0.1, Math.min(0.3, fullWidthK));
 }
 
+/** Finger moves only mark the camera; the locked frame loop paints it. */
+let cameraDirty = false;
+
 function applyCamera() {
+  cameraDirty = false;
   if (state) {
     const rect = getCachedStageRect();
     const bounds = getCachedBounds(state);
@@ -673,11 +703,36 @@ function fitCamera(mode = cameraMode) {
   applyCamera();
 }
 
+const supportsPopover = Boolean(toastEl && typeof toastEl.showPopover === 'function');
+if (supportsPopover) {
+  toastEl.setAttribute('popover', 'manual');
+}
+
 function showToast(text) {
-  toastEl.textContent = String(text || '');
+  const msg = String(text || '');
+  let pill = toastEl.querySelector('.toast-pill');
+  if (!pill) {
+    pill = document.createElement('div');
+    pill.className = 'toast-pill';
+    toastEl.replaceChildren(pill);
+  }
+  pill.textContent = msg;
   toastEl.classList.add('show');
+  if (supportsPopover) {
+    try {
+      if (toastEl.matches(':popover-open')) toastEl.hidePopover();
+      toastEl.showPopover();
+    } catch {}
+  }
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => toastEl.classList.remove('show'), 2200);
+  showToast._t = setTimeout(() => {
+    toastEl.classList.remove('show');
+    if (supportsPopover) {
+      try {
+        if (toastEl.matches(':popover-open')) toastEl.hidePopover();
+      } catch {}
+    }
+  }, 2400);
 }
 
 // Keep toast above modal ::backdrop & hide floating zoom controls while modal is open
@@ -685,10 +740,16 @@ const dialogObserver = new MutationObserver(() => {
   appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
   if (sheetEl.open) {
     resetStagePointers();
-    if (toastEl.parentElement !== sheetEl) sheetEl.appendChild(toastEl);
+    if (!supportsPopover && toastEl.parentElement !== sheetEl) sheetEl.appendChild(toastEl);
+    if (supportsPopover && toastEl.classList.contains('show')) {
+      try {
+        if (toastEl.matches(':popover-open')) toastEl.hidePopover();
+        toastEl.showPopover();
+      } catch {}
+    }
     if (updateBarEl && updateBarEl.parentElement !== sheetEl) sheetEl.appendChild(updateBarEl);
   } else {
-    if (toastEl.parentElement !== appEl) appEl.appendChild(toastEl);
+    if (!supportsPopover && toastEl.parentElement !== document.body) document.body.appendChild(toastEl);
     if (updateBarEl && updateBarEl.parentElement !== document.body) document.body.insertBefore(updateBarEl, appEl);
   }
 });
@@ -758,8 +819,250 @@ function syncAudioContext() {
   audioBgm.updateContext(params);
 }
 
+const soi9View = createSoi9View({ appEl, hudEl });
+
+function getSoi9Context() {
+  return {
+    state,
+    timeOfDay: timeCtrl.getSnapshot().timeOfDay,
+    season: getSeasonInfo(state.week, state.mutator),
+  };
+}
+
+const SECRET_ERRORS = {
+  NO_LOOKS_LEFT: 'สัปดาห์นี้สืบครบ 2 จุดแล้ว สัปดาห์หน้ามาใหม่',
+  EVENT_PENDING: 'จัดการเรื่องที่ค้างอยู่ก่อน',
+  CAST_GONE: 'คนในเรื่องย้ายไปแล้ว เรื่องกำลังจะเงียบเอง',
+  NOT_ENOUGH_CASH: 'เงินหอยังไม่พอ',
+};
+setSecretSound((name) => audioSfx.play(name, { force: true }));
+
+const SOI9_ERRORS = {
+  INSUFFICIENT_CASH: 'เงินหอยังไม่พอ',
+  FESTIVAL_NOT_READY: 'เพิ่งจัดงานไป คนในซอยขอพักก่อน',
+  NOT_OPEN: 'แปลงนี้ยังไม่เปิดขาย',
+  THEME_LOCKED: 'หน้าตานี้ยังไม่เปิด ดูเงื่อนไขในสมุดตลาด',
+  NO_STALL: 'วางแผงปาโป่งในตลาดก่อน',
+  NO_GRILL: 'วางแผงหมูปิ้งในตลาดก่อน',
+  NO_FORTUNE: 'วางแผงหมอดูในตลาดก่อน',
+  CARD_DRAWN: 'สัปดาห์นี้เปิดไพ่ไปแล้ว สัปดาห์หน้ามาใหม่',
+  NO_NEWS: 'สัปดาห์นี้ฟังหมดทุกปากแล้ว',
+  PLAYED: 'สัปดาห์นี้ปาไปแล้ว สัปดาห์หน้ามาใหม่',
+};
+
+const firstName = (person) => String(person.name).split(/\s+/)[0];
+const themeToast = (themes) => (themes?.length ? [`เปิดหน้าตาตลาดใหม่ ${themes.map((t) => t.name).join(' ')}`] : []);
+
+/** What happened when a stall came out: the most exciting news first, two at most. */
+function describePlacement(r, slot) {
+  const news = [
+    ...(r.served ? [`${firstName(r.served.person)}ได้${r.served.item.name}สมใจ อารมณ์ดีขึ้น`] : []),
+    ...(r.found || []).map((x) => `เจอคู่เด็ด ${x.name} ทั้งหออารมณ์ดีขึ้น`),
+  ];
+  return [...news.slice(0, 1), ...themeToast(r.themes), ...news.slice(1)].slice(0, 2).join(' · ') || `${r.item.name}อยู่ล็อก ${slot + 1} แล้ว`;
+}
+
+/** The balloon game of this week. It survives closing the sheet, so a bad throw cannot be undone. */
+function openDarts(plotIndex) {
+  const data = getSoi9Data();
+  const plot = getSoi9Plots(state)[plotIndex];
+  const key = `${state.seed}:${plotIndex}:${state.week}`;
+  const status = getDartsStatus(state, data, plot);
+  if (!status.ok) return showToast(SOI9_ERRORS[status.reason] || 'เล่นไม่ได้ตอนนี้');
+  const { throws } = getDartsRules(state, data, plot);
+  if (uiState.darts?.key !== key) uiState.darts = createThrowSession(key, throws);
+  // A card drawn in the middle of the game still helps
+  uiState.darts.left += throws - uiState.darts.throws;
+  uiState.darts.throws = throws;
+  uiState.modal = { kind: 'soi9Darts', plotIndex };
+  return renderAll();
+}
+
+function throwDart(plotIndex) {
+  const game = uiState.darts;
+  const mark = game && uiState.modal?.kind === 'soi9Darts' ? throwAt(game, DART_BOARD, performance.now()) : null;
+  if (!mark) return;
+  audioSfx.play(mark.isHit ? 'coin' : 'knock', { force: true });
+  if (game.left > 0) {
+    renderAll();
+    return;
+  }
+  const res = finishSoi9Darts(state, plotIndex, game.popped.length);
+  if (!res.ok) {
+    uiState.modal = null;
+    showToast(SOI9_ERRORS[res.error] || 'เล่นไม่ได้ตอนนี้');
+    renderAll();
+    return;
+  }
+  game.result = { score: res.score, friendName: res.friend ? firstName(res.friend) : null, doll: res.doll };
+  if (res.doll) audioSfx.play('unlock', { force: true });
+  commit(res.state, themeToast(res.themes)[0]);
+}
+
+/** A new grill round, or the one that is still on the fire. */
+function openGrill(plotIndex) {
+  const data = getSoi9Data();
+  const plot = getSoi9Plots(state)[plotIndex];
+  const status = getGrillStatus(state, data, plot);
+  if (!status.ok) return showToast(SOI9_ERRORS[status.reason] || 'เล่นไม่ได้ตอนนี้');
+  const rules = getGrillRules(state, data, plot);
+  const key = `${state.seed}:${plotIndex}:${rules.golden.join()}`;
+  if (uiState.grill?.key !== key || uiState.grill.result) uiState.grill = createCookSession(key, rules, performance.now() + 500);
+  uiState.modal = { kind: 'soi9Grill', plotIndex };
+  return renderAll();
+}
+
+function takeOffSkewer(plotIndex, slot) {
+  const game = uiState.grill;
+  const grade = game && uiState.modal?.kind === 'soi9Grill' ? takeOff(game, slot, performance.now()) : null;
+  if (!grade) return;
+  audioSfx.play(grade === 'golden' ? 'coin' : 'knock', { force: true });
+  if (!isCookDone(game)) {
+    renderAll();
+    return;
+  }
+  const res = finishSoi9Grill(state, plotIndex, game.score);
+  if (!res.ok) {
+    uiState.modal = null;
+    showToast(SOI9_ERRORS[res.error] || 'เล่นไม่ได้ตอนนี้');
+    renderAll();
+    return;
+  }
+  game.result = { score: res.score, isBest: res.isBest, isShared: res.isShared };
+  if (res.isBest) audioSfx.play('unlock', { force: true });
+  commit(res.state, themeToast(res.themes)[0]);
+}
+
+/** Shows what an action in the market gave, or why it did not work. */
+function showSoi9Result(res, sound, modal) {
+  if (!res.ok) return showToast(SOI9_ERRORS[res.error] || 'ทำรายการนี้ไม่ได้ตอนนี้');
+  audioSfx.play(sound, { force: true });
+  uiState.modal = modal(res);
+  return commit(res.state, themeToast(res.themes)[0]);
+}
+
+function openFortune(plotIndex) {
+  const status = getFortuneStatus(state, getSoi9Data(), getSoi9Plots(state)[plotIndex]);
+  if (!status.ok) return showToast(SOI9_ERRORS[status.reason] || 'เล่นไม่ได้ตอนนี้');
+  uiState.modal = { kind: 'soi9Cards', plotIndex, options: getSoi9FortuneOptions(state, plotIndex) };
+  return renderAll();
+}
+
+/** A sheet button that points at a room brings the player back to the dorm first. */
+function returnToDorm() {
+  if (!soi9View.isOpen()) return;
+  soi9View.close();
+  renderAll(true);
+}
+
+/** Shared ending of every Soi 9 purchase: pay, close the sheet and show the result in the street. */
+function finishSoi9Purchase(res, { toast, sound = 'build', plotIndex = null, slot = null, nextModal = null }) {
+  if (!res.ok) {
+    showToast(SOI9_ERRORS[res.error] || 'ทำรายการนี้ไม่ได้ตอนนี้');
+    return;
+  }
+  audioSfx.play(sound, { force: true });
+  uiState.modal = nextModal;
+  commit(res.state, toast(res));
+  soi9View.celebrate({ plotIndex, slot });
+}
+
+function handleSoi9Action(act, target) {
+  const plotIndex = Number(target.dataset.plot);
+  const slot = Number(target.dataset.slot);
+  const id = target.dataset.id;
+  const openSheet = (modal) => {
+    uiState.modal = modal;
+    renderAll();
+  };
+  switch (act) {
+    case 'openSoi9':
+      if (uiState.tutorialStep) return showToast('ทำขั้นแรกของหอให้เสร็จก่อน แล้วค่อยออกไปเดินซอย');
+      uiState.modal = null;
+      soi9View.open(getSoi9Context());
+      return renderAll();
+    case 'closeSoi9':
+      soi9View.close();
+      uiState.modal = null;
+      return renderAll(true);
+    case 'soi9Enter':
+    case 'soi9Street':
+      uiState.modal = null;
+      soi9View.go(act === 'soi9Enter' ? plotIndex : null, getSoi9Context());
+      return renderAll();
+    case 'soi9Retry': return soi9View.retry(getSoi9Context());
+    case 'soi9Projects': return openSheet({ kind: 'soi9Projects' });
+    case 'soi9Plot': return openSheet({ kind: 'soi9Plot', plotIndex });
+    case 'soi9Slot': return openSheet({ kind: 'soi9Slot', plotIndex, slot });
+    case 'soi9Book': return openSheet({ kind: 'soi9Book', plotIndex });
+    case 'soi9Darts': return openDarts(plotIndex);
+    case 'soi9Throw': return throwDart(plotIndex);
+    case 'soi9Grill': return openGrill(plotIndex);
+    case 'soi9TakeOff': return takeOffSkewer(plotIndex, slot);
+    case 'soi9Cards': return openFortune(plotIndex);
+    case 'soi9Draw':
+      return showSoi9Result(drawSoi9Card(state, plotIndex, slot), 'unlock', (r) => ({ kind: 'soi9Cards', plotIndex, options: r.options, drawn: r }));
+    case 'soi9News':
+      return showSoi9Result(hearSoi9News(state, plotIndex), 'knock', (r) => ({ kind: 'soi9News', plotIndex, story: r.news }));
+    case 'soi9Theme':
+      return finishSoi9Purchase(setSoi9Theme(state, plotIndex, id), { toast: (r) => `ตลาดเปลี่ยนเป็น${r.theme.name}แล้ว`, plotIndex });
+    case 'soi9Buy':
+      return finishSoi9Purchase(buySoi9Plot(state, plotIndex), {
+        toast: (r) => (r.shop.slotUnlock ? `เปิด${r.shop.name}แล้ว แตะที่ร้านเพื่อเข้าไปจัดแผง` : `เปิด${r.shop.name}แล้ว`),
+        plotIndex,
+      });
+    case 'soi9Place':
+      return finishSoi9Purchase(placeSoi9Item(state, plotIndex, slot, id || null), {
+        toast: (r) => (r.item ? describePlacement(r, slot) : 'เก็บเข้าโกดังแล้ว'),
+        sound: id ? 'build' : 'coin',
+        plotIndex,
+        slot: id ? slot : null,
+      });
+    case 'soi9Upgrade':
+      return finishSoi9Purchase(upgradeSoi9Shop(state, plotIndex), { toast: (r) => `${r.shop.name}ขยายเป็นขั้น ${r.level} แล้ว`, plotIndex });
+    case 'soi9BuyProject':
+      return finishSoi9Purchase(buySoi9Project(state, id), { toast: (r) => `${r.project.name}เสร็จแล้ว`, sound: 'unlock' });
+    case 'soi9Festival':
+      return finishSoi9Purchase(holdSoi9Festival(state, id), { toast: (r) => `เริ่ม${r.festival.name}แล้ว ทั้งหออารมณ์ดีขึ้น`, sound: 'unlock' });
+    default: return undefined;
+  }
+}
+
+/** Every tap of the secret stories. The scene itself is played by the sheet. */
+function handleSecretAction(act, target) {
+  const { id } = target.dataset;
+  const show = (modal) => {
+    uiState.modal = { kind: 'secretCase', ...modal };
+    renderAll();
+  };
+  if (act === 'openSecrets') return show({});
+  if (act === 'secretPick') return show({ pick: id || null });
+
+  const res = {
+    secretLook: () => lookForSecretClue(state, id),
+    secretAccuse: () => accuseSecretSuspect(state, id),
+    secretPickUp: () => pickUpSecretItem(state, id),
+    secretSoothe: () => sootheSecretFeud(state, Number(target.dataset.idx)),
+  }[act]?.();
+  if (!res) return undefined;
+  if (!res.ok) return showToast(SECRET_ERRORS[res.error] || 'ทำรายการนี้ไม่ได้ตอนนี้');
+  audioSfx.play({ secretLook: 'knock', secretPickUp: 'coin', secretSoothe: 'moodUp' }[act] || (res.isRight ? 'unlock' : 'moodDown'), { force: true });
+  if (act === 'secretLook') uiState.modal = { kind: 'secretCase', newClue: id };
+  else if (act === 'secretPickUp') uiState.modal = { kind: 'secretCase', note: res.isNew ? 'ของแบบใหม่ จดลงสมุดเรื่องลับแล้ว' : 'คืนเจ้าของแล้ว เจ้าของรับไปเงียบ ๆ' };
+  else if (act === 'secretSoothe') uiState.modal = { kind: 'secretCase', note: res.text };
+  // A right answer, or a leak after a wrong one, opens a scene at once
+  else uiState.modal = res.state.pendingEvent ? null : { kind: 'secretCase', wrongText: res.text };
+  return commit(res.state, act === 'secretAccuse' && !res.isRight && res.state.pendingEvent ? res.text : null);
+}
+
+function renderBubbles() {
+  const isHidden = uiState.showTitle || uiState.tutorialStep;
+  renderStageBubbles(bubblesEl, uiState.showTitle ? null : uiState.activeBubble, isHidden ? null : getSecretChip(state));
+}
+
 function renderAll(forceWorld = false) {
   if (!state) return;
+  if (uiState.showTitle || uiState.tutorialStep) soi9View.close();
   syncPauseFlags();
   syncAudioContext();
   const snap = timeCtrl.getSnapshot();
@@ -772,12 +1075,17 @@ function renderAll(forceWorld = false) {
   appEl.classList.toggle('is-title-open', Boolean(uiState.showTitle));
   renderHud(hudEl, state, snap, uiState);
   renderDock(dockEl, state, snap, uiState);
-  renderStageBubbles(bubblesEl, uiState.showTitle ? null : uiState.activeBubble);
+  renderBubbles();
   renderTitleScreen(titleScreenEl, state, uiState);
   renderTutorialCard(tutorialCardEl, uiState);
   renderGuideCoachCard(guideCoachEl, state, uiState);
   renderSheet(sheetEl, state, uiState);
   appEl.classList.toggle('is-modal-open', Boolean(sheetEl.open));
+  if (soi9View.isOpen()) {
+    // The dorm is hidden: it is redrawn once when the player walks back
+    soi9View.update(getSoi9Context());
+    return;
+  }
   redrawCtrl.redraw(state, {
     timeOfDay: snap.timeOfDay,
     tutorialTarget: getTutorialTargetKey(),
@@ -963,11 +1271,33 @@ function advanceTutorialIf(stepId, nextStepId) {
 function handleAction(target) {
   const act = target.dataset.act;
   if (!act || !state) return;
+  if (/soi9/i.test(act)) {
+    handleSoi9Action(act, target);
+    return;
+  }
+  if (/secret/i.test(act)) {
+    handleSecretAction(act, target);
+    return;
+  }
 
   if (act === 'continueGame') {
-    const titleInp = document.getElementById('title-dorm-name-input');
-    if (titleInp && typeof titleInp.value === 'string') {
-      const nextName = sanitizeDormName(titleInp.value);
+    uiState.showTitle = false;
+    uiState.modal = null;
+    uiState.hasSavedGame = true;
+    appEl.classList.remove('is-modal-open', 'is-title-open');
+    renderAll();
+    fitCamera(cameraMode);
+    return;
+  }
+  if (act === 'startNewDormFromTitle') {
+    uiState.modal = { kind: 'confirmNewGame', mode: 'firstStart', mutatorId: null, returnTo: 'title', dormName: getDormDisplayName(state) };
+    renderAll();
+    return;
+  }
+  if (act === 'confirmStartFirstDorm') {
+    const confirmInp = document.getElementById('confirm-dorm-name-input');
+    if (confirmInp && typeof confirmInp.value === 'string') {
+      const nextName = sanitizeDormName(confirmInp.value);
       if (nextName && nextName !== getDormDisplayName(state)) {
         const res = setCustomDormName(state, nextName);
         if (res.ok) {
@@ -985,24 +1315,18 @@ function handleAction(target) {
     return;
   }
   if (act === 'newGameFromTitle') {
-    const titleInp = document.getElementById('title-dorm-name-input');
-    const chosenName = titleInp ? sanitizeDormName(titleInp.value) : getDormDisplayName(state);
-    clearLocal();
-    uiState.showTitle = false;
-    uiState.hasSavedGame = true;
-    uiState.modal = null;
-    uiState.monthlyReport = null;
-    uiState.activeBubble = null;
-    uiState.tutorialStep = 'build_stairs';
-    state = createInitialState({ seed: Date.now(), customDormName: chosenName });
-    persistState(state);
-    actorMotion.reset();
-    vehicleCtrl.reset();
-    banterCtrl.clear();
-    appEl.classList.remove('is-modal-open', 'is-title-open');
-    fitCamera('play');
-    renderAll(true);
-    showToast(`เปิดหอ "${state.customDormName}" เรียบร้อย เริ่มสร้างบันไดชั้น 2 ได้เลย`);
+    const chosenName = getDormDisplayName(state);
+    // The save is wiped only after the player confirms on the next sheet
+    uiState.modal = { kind: 'confirmNewGame', mode: 'reset', mutatorId: null, returnTo: 'title', dormName: chosenName };
+    renderAll();
+    return;
+  }
+  if (act === 'openCloudSaveFromTitle') {
+    refreshCloudRuntimeState();
+    uiState.cloud.errorMsg = '';
+    uiState.cloud.statusMsg = '';
+    uiState.modal = { kind: 'cloudSave', returnTo: 'title' };
+    renderAll();
     return;
   }
   if (act === 'randomDormName') {
@@ -1230,8 +1554,55 @@ function handleAction(target) {
       ));
       nextTab = hasUrgentDm ? 'dm' : 'group';
     }
-    uiState.modal = { kind: 'chat', tab: nextTab };
+    const prevChat = uiState.modal?.kind === 'chat' ? uiState.modal : null;
+    uiState.modal = {
+      kind: 'chat',
+      tab: nextTab,
+      pinnedOpen: prevChat ? prevChat.pinnedOpen : undefined,
+      richMenuOpen: prevChat ? prevChat.richMenuOpen : false,
+      selectedDmKey: prevChat && nextTab === 'dm' ? prevChat.selectedDmKey : undefined,
+      selectedThreadId: prevChat && nextTab === prevChat.tab ? prevChat.selectedThreadId : undefined,
+    };
     renderAll();
+    return;
+  }
+  if (act === 'toggleChatPinned') {
+    if (uiState.modal?.kind === 'chat') {
+      const cur = uiState.modal.pinnedOpen !== undefined
+        ? Boolean(uiState.modal.pinnedOpen)
+        : Boolean(state.majorEvent?.pendingChoice);
+      uiState.modal = { ...uiState.modal, pinnedOpen: !cur };
+      renderAll();
+    }
+    return;
+  }
+  if (act === 'toggleChatRichMenu') {
+    if (uiState.modal?.kind === 'chat') {
+      uiState.modal = { ...uiState.modal, richMenuOpen: !uiState.modal.richMenuOpen, scrollToBottom: true };
+      renderAll();
+    }
+    return;
+  }
+  if (act === 'selectDmThread') {
+    if (uiState.modal?.kind === 'chat') {
+      uiState.modal = {
+        ...uiState.modal,
+        tab: 'dm',
+        selectedDmKey: target.dataset.dmKey || '',
+        selectedThreadId: undefined,
+      };
+      renderAll();
+    }
+    return;
+  }
+  if (act === 'selectGroupThread') {
+    if (uiState.modal?.kind === 'chat') {
+      const tid = target.dataset.threadId || target.closest('[data-thread-id]')?.dataset.threadId || '';
+      if (tid) {
+        uiState.modal = { ...uiState.modal, selectedThreadId: tid };
+        renderAll();
+      }
+    }
     return;
   }
   if (act === 'chaseRentDm') {
@@ -1305,11 +1676,21 @@ function handleAction(target) {
     commit(res.state, `ติดตั้ง "${res.prop?.name}" หน้าตึกเรียบร้อย!`);
     return;
   }
+  if (act === 'toggleDormNameEditor') {
+    if (uiState.modal?.kind === 'building') {
+      uiState.modal = { ...uiState.modal, renameOpen: !uiState.modal.renameOpen };
+      renderAll();
+    }
+    return;
+  }
   if (act === 'saveCustomDormName') {
     const inp = document.getElementById('custom-dorm-name-input');
     const rawName = inp ? inp.value : '';
     const res = setCustomDormName(state, rawName);
     if (!res.ok) return showToast('ไม่สามารถบันทึกชื่อหอได้');
+    if (uiState.modal?.kind === 'building') {
+      uiState.modal = { ...uiState.modal, renameOpen: false };
+    }
     audioSfx.play('coin', { force: true });
     commit(res.state, `บันทึกชื่อหอพัก "${res.name}" แล้ว`);
     return;
@@ -1323,6 +1704,7 @@ function handleAction(target) {
   if (act === 'replyRentDefer') {
     const res = resolveRentDeferChat(state, target.dataset.chatId, target.dataset.rentAct);
     if (!res.ok) return showToast('ตอบกลับข้อความนี้ไปแล้ว');
+    if (uiState.modal?.kind === 'chat') uiState.modal = { ...uiState.modal, scrollToBottom: true };
     commit(res.state, 'ตอบกลับลูกบ้านในแชทนิติแล้ว');
     return;
   }
@@ -1343,6 +1725,7 @@ function handleAction(target) {
       return showToast('ตอบกลับเธรดนี้ไม่ได้');
     }
     audioSfx.play((replyAct === 'voucher' || replyAct === 'investigate' || replyAct === 'treat') ? 'coin' : 'click', { force: true });
+    if (uiState.modal?.kind === 'chat') uiState.modal = { ...uiState.modal, scrollToBottom: true };
     const statusLabel = res.threadStatus === 'resolved' ? 'เคลียร์แล้ว' : 'ตึงต่อ';
     commit(res.state, `ลูกบ้านตอบกลับ (${res.tenantBubble?.badge || 'ตอบกลับ'} · ${statusLabel})`);
     return;
@@ -1627,6 +2010,7 @@ function handleAction(target) {
     const nextTab = target.dataset.tab || (uiState.modal?.kind === 'room' && uiState.modal.roomId === target.dataset.roomId ? uiState.modal.tab : 'occupants');
     uiState.modal = { kind: 'room', roomId: target.dataset.roomId, tab: nextTab || 'occupants' };
     if (fromModal && target.dataset.roomId) {
+      returnToDorm();
       highlightRoomInWorld(worldEl, state, target.dataset.roomId, 2600);
     }
     renderAll();
@@ -1647,6 +2031,7 @@ function handleAction(target) {
     const roomId = target.dataset.roomId;
     if (roomId && state.rooms?.[roomId]) {
       uiState.modal = { kind: 'room', roomId, tab: 'occupants' };
+      returnToDorm();
       highlightRoomInWorld(worldEl, state, roomId, 2600);
       renderAll();
     }
@@ -1789,6 +2174,17 @@ function handleAction(target) {
     renderAll();
     return;
   }
+  if (act === 'selectBulkItemCard') {
+    const nextItemId = target.dataset.itemId || '';
+    if (!nextItemId || uiState.modal?.kind !== 'building' || uiState.modal?.tab !== 'bulk') return;
+    uiState.modal = {
+      ...uiState.modal,
+      bulkItemId: nextItemId,
+      bulkSelectedIds: [],
+    };
+    renderAll();
+    return;
+  }
   if (act === 'bulkToggleRoom') {
     const rid = target.dataset.roomId || '';
     if (!rid) return;
@@ -1859,8 +2255,19 @@ function handleAction(target) {
     refreshCloudRuntimeState();
     uiState.cloud.errorMsg = '';
     uiState.cloud.statusMsg = '';
-    uiState.modal = { kind: 'cloudSave' };
+    uiState.modal = { kind: 'cloudSave', returnTo: uiState.modal?.kind === 'settings' ? 'settings' : (uiState.showTitle ? 'title' : 'settings') };
     renderAll();
+    return;
+  }
+  if (act === 'toggleCloudPass') {
+    const inpId = target.dataset.targetInput || 'cloud-password-input';
+    const inp = document.getElementById(inpId);
+    if (inp) {
+      const reveal = inp.type === 'password';
+      inp.type = reveal ? 'text' : 'password';
+      target.setAttribute('aria-pressed', String(reveal));
+      target.replaceChildren(createUiIcon(reveal ? 'eye_off' : 'eye', 18));
+    }
     return;
   }
   if (act === 'setCloudAuthTab') {
@@ -2219,7 +2626,15 @@ function handleAction(target) {
     spawnBillboardBurst(worldEl, pt.x, pt.y, 'dust');
     return;
   }
+  if (act === 'askDigBasement') {
+    const zone = target.dataset.zone;
+    if (Math.round(state.cash || 0) < getBasementDigInfo(state, Number(String(zone).slice(1))).cost) return showToast('เงินหอไม่พอขุดชั้นใต้ดิน');
+    uiState.modal = { kind: 'building', tab: 'communal', zone, askDig: true };
+    renderAll();
+    return;
+  }
   if (act === 'confirmDigBasement') {
+    if (!uiState.modal?.askDig) return;
     const res = digBasementFloor(state);
     if (!res.ok) {
       if (res.error === 'LOCKED') return showToast(res.reason || 'ยังไม่ปลดล็อกโซนนี้');
@@ -2263,12 +2678,18 @@ function handleAction(target) {
   }
   if (act === 'acceptQuest') {
     const res = acceptTenantQuest(state, target.dataset.chatId);
-    if (res.ok) commit(res.state, 'รับคำขอพิเศษแล้ว! ทำให้ทันภายใน 4 สัปดาห์');
+    if (res.ok) {
+      if (uiState.modal?.kind === 'chat') uiState.modal = { ...uiState.modal, scrollToBottom: true };
+      commit(res.state, `รับคำขอพิเศษแล้ว! ทำให้ทันภายใน ${res.remainWeeks || 4} สัปดาห์`);
+    }
     return;
   }
   if (act === 'declineQuest') {
     const res = declineTenantQuest(state, target.dataset.chatId);
-    if (res.ok) commit(res.state, 'ปฏิเสธคำขอพิเศษแล้ว');
+    if (res.ok) {
+      if (uiState.modal?.kind === 'chat') uiState.modal = { ...uiState.modal, scrollToBottom: true };
+      commit(res.state, 'ปฏิเสธคำขอพิเศษแล้ว');
+    }
     return;
   }
   if (act === 'hostBigEvent') {
@@ -2329,8 +2750,17 @@ function handleAction(target) {
     return;
   }
   if (act === 'confirmBuyFurn') {
-    const res = buyFurniture(state, target.dataset.roomId, target.dataset.furnId);
+    const { roomId, furnId } = target.dataset;
+    const furnSlot = getGameData().catalog.FURNITURE.find((f) => f.id === furnId)?.slot;
+    const isReplaceConfirmed = uiState.modal?.kind === 'replaceFurnConfirm';
+    if (!isReplaceConfirmed && furnSlot && state.rooms?.[roomId]?.furniture?.[furnSlot]) {
+      uiState.modal = { kind: 'replaceFurnConfirm', roomId, furnId };
+      renderAll();
+      return;
+    }
+    const res = buyFurniture(state, roomId, furnId);
     if (!res.ok) return showToast('เงินหอไม่พอซื้อเฟอร์นิเจอร์');
+    if (isReplaceConfirmed) uiState.modal = { kind: 'room', roomId, tab: 'furniture' };
     commit(res.state, res.revealedCount > 0 ? 'ติดกล้องแล้ว จับโป๊ะในห้องได้ทันที!' : 'ติดตั้งเฟอร์นิเจอร์แล้ว');
     return;
   }
@@ -2373,7 +2803,7 @@ function handleAction(target) {
   }
   if (act === 'rejectApplicant') {
     const res = rejectApplicant(state, target.dataset.appId);
-    if (res.ok) commit(res.state, 'ปฏิเสธใบสมัครแล้ว');
+    if (res.ok) commit(res.state, res.farewell ? `“${res.farewell}”` : 'ปฏิเสธใบสมัครแล้ว');
     return;
   }
   if (act === 'refreshApplicants') {
@@ -2401,8 +2831,11 @@ function handleAction(target) {
   }
   if (act === 'pickArcChoice' && state.pendingEvent?.type === 'arc') {
     const prevCash = Number(state.cash || 0);
-    const res = resolveArcChoice(state, Number(target.dataset.idx));
+    const before = state;
+    const res = resolveArcChoice(state, Number(target.dataset.idx), getSecretStageResult());
     if (res.ok) {
+      // The verdict that follows a first choice already tells its result
+      if (res.result && !res.state.pendingEvent?.step) uiState.modal = { kind: 'secretResult', before, ev: before.pendingEvent, result: res.result };
       const diff = Math.round(prevCash - Number(res.state.cash || 0));
       if (diff > 0) spawnFloatBadge(floatsEl, `-${diff.toLocaleString()} บ.`, 'warn');
       commit(res.state, diff > 0 ? `จ่ายค่าจัดการเหตุการณ์ -${diff.toLocaleString()} บาท` : null);
@@ -2498,6 +2931,179 @@ function handleAction(target) {
     commit(res.state, 'ลุยต่อโหมด Endless ไม่จำกัดเวลา!');
     return;
   }
+  if (act === 'saveEndingNewspaper') {
+    try {
+      const ending = state.endingReached || {};
+      const stats = ending.stats || {};
+      const endWeek = Math.max(1, Math.floor(ending.week || state.week || 240));
+      const endYear = Math.max(1, Math.floor(stats.year || (Math.floor((endWeek - 1) / 4) + 1)));
+      const isBad = ending.id === 'shutdown_bad';
+      const W = 780;
+      const H = 1040;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return showToast('ไม่สามารถสร้างภาพบนเบราว์เซอร์นี้ได้');
+
+      // Newsprint background + crisp ink frame (zero blur)
+      ctx.fillStyle = '#F7F0E1';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#1F2D3A';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(24, 24, W - 48, H - 48);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(36, 36, W - 72, H - 72);
+
+      const fontSans = '"Kanit", "Sarabun", "Noto Sans Thai", "Segoe UI", sans-serif';
+      const wrapLines = (text, maxW, maxLines = 4) => {
+        const str = String(text || '').trim();
+        if (!str) return [];
+        const lines = [];
+        let cur = '';
+        for (const ch of str) {
+          const test = cur + ch;
+          if (ctx.measureText(test).width > maxW && cur) {
+            lines.push(cur);
+            cur = ch;
+            if (lines.length >= maxLines) break;
+          } else {
+            cur = test;
+          }
+        }
+        if (cur && lines.length < maxLines) lines.push(cur);
+        return lines;
+      };
+
+      // Masthead
+      ctx.fillStyle = '#5B5347';
+      ctx.font = `700 20px ${fontSans}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('หนังสือพิมพ์ประจำชุมชน · ฉบับประวัติศาสตร์', W / 2, 82);
+
+      ctx.fillStyle = '#14233C';
+      ctx.font = `900 54px ${fontSans}`;
+      ctx.fillText('เดลินิวส์ซอย 9', W / 2, 146);
+
+      // Meta rule bar
+      ctx.fillStyle = '#1F2D3A';
+      ctx.fillRect(54, 166, W - 108, 4);
+      ctx.fillRect(54, 212, W - 108, 2);
+      ctx.font = `700 22px ${fontSans}`;
+      ctx.fillStyle = '#22303D';
+      ctx.textAlign = 'left';
+      ctx.fillText(`ฉบับที่ ${endWeek}`, 62, 198);
+      ctx.textAlign = 'center';
+      ctx.fillText(getDormDisplayName(state), W / 2, 198);
+      ctx.textAlign = 'right';
+      ctx.fillText(`ครบ ${endYear} ปี`, W - 62, 198);
+
+      // Badge ribbon + ending name
+      const badgeTxt = ending.badge || 'ฉบับพิเศษ';
+      ctx.font = `800 22px ${fontSans}`;
+      const bw = Math.min(260, ctx.measureText(badgeTxt).width + 36);
+      ctx.fillStyle = isBad ? '#D95C66' : '#E5A93B';
+      ctx.fillRect(54, 236, bw, 42);
+      ctx.strokeStyle = '#1F2D3A';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(54, 236, bw, 42);
+      ctx.fillStyle = isBad ? '#FFFDF7' : '#14233C';
+      ctx.textAlign = 'center';
+      ctx.fillText(badgeTxt, 54 + bw / 2, 265);
+
+      ctx.fillStyle = '#2A727E';
+      ctx.font = `800 26px ${fontSans}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(ending.title || 'หอในฝันแห่งซอย 9', 54 + bw + 18, 266);
+
+      // Headline
+      ctx.fillStyle = '#14233C';
+      ctx.font = `900 38px ${fontSans}`;
+      const headLines = wrapLines(ending.headline || ending.title || '', W - 116, 3);
+      let y = 330;
+      for (const ln of headLines) {
+        ctx.fillText(ln, 58, y);
+        y += 48;
+      }
+
+      // Editorial summary box
+      ctx.fillStyle = '#EFE7D4';
+      ctx.fillRect(54, y + 6, W - 108, 170);
+      ctx.strokeStyle = '#C9BFA9';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(54, y + 6, W - 108, 170);
+      ctx.fillStyle = '#22303D';
+      ctx.font = `600 24px ${fontSans}`;
+      const sumLines = wrapLines(ending.summary || '', W - 150, 4);
+      let sy = y + 48;
+      for (const ln of sumLines) {
+        ctx.fillText(ln, 76, sy);
+        sy += 36;
+      }
+
+      // 2x2 Stats Grid
+      const gridTop = y + 206;
+      const statCards = [
+        { label: 'เงินหอสะสม', val: `${Math.round(stats.cash ?? state.cash ?? 0).toLocaleString()} บ.` },
+        { label: 'เรตติ้งแผนที่', val: `${Number(stats.mapRating ?? state.mapRating ?? 4.2).toFixed(2)} / 5.00` },
+        { label: 'สมุดตำนานซอย 9', val: `${stats.collectionUnlocked ?? 0}/${stats.collectionTotal ?? 54} (${stats.collectionPct ?? 0}%)` },
+        { label: 'ตระกูล / รุ่นสูงสุด', val: `${stats.familyTrees ?? 0} ตระกูล · รุ่นที่ ${stats.maxGen ?? 1}` },
+      ];
+      const cellW = (W - 124) / 2;
+      const cellH = 104;
+      statCards.forEach((sc, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cx = 54 + col * (cellW + 16);
+        const cy = gridTop + row * (cellH + 16);
+        ctx.fillStyle = '#FFFDF7';
+        ctx.fillRect(cx, cy, cellW, cellH);
+        ctx.strokeStyle = '#1F2D3A';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(cx, cy, cellW, cellH);
+        ctx.fillStyle = '#5E6B78';
+        ctx.font = `700 20px ${fontSans}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(sc.label, cx + 18, cy + 38);
+        ctx.fillStyle = '#14233C';
+        ctx.font = `900 28px ${fontSans}`;
+        ctx.fillText(sc.val, cx + 18, cy + 80);
+      });
+
+      // Footer colophon
+      ctx.fillStyle = '#5E6B78';
+      ctx.font = `700 20px ${fontSans}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`หอนี้มีเรื่อง: Full House (v${GAME_VERSION}) · ซอย 9`, W / 2, H - 56);
+
+      canvas.toBlob(async (blob) => {
+        if (!blob) return showToast('ไม่สามารถบันทึกภาพได้ในขณะนี้');
+        const fname = `nosy-landlord-newspaper-y${endYear}.png`;
+        try {
+          if (typeof File === 'function' && navigator.canShare) {
+            const file = new File([blob], fname, { type: 'image/png' });
+            if (navigator.canShare({ files: [file] })) {
+              await navigator.share({ files: [file], title: 'หนังสือพิมพ์ซอย 9 ฉบับพิเศษ' });
+              showToast('เปิดหน้าต่างแชร์ภาพหน้าหนึ่งเรียบร้อย!');
+              return;
+            }
+          }
+        } catch {}
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showToast('บันทึกภาพหน้าหนึ่งหนังสือพิมพ์เรียบร้อย!');
+      }, 'image/png');
+    } catch {
+      showToast('ไม่สามารถสร้างภาพหน้าหนึ่งได้ในขณะนี้');
+    }
+    return;
+  }
   if (act === 'openNgPlus') {
     uiState.modal = { kind: 'ngPlus' };
     renderAll();
@@ -2521,11 +3127,12 @@ function handleAction(target) {
   }
   if (act === 'cancelConfirmNewGame') {
     const back = uiState.modal?.returnTo || null;
-    uiState.modal = back ? { kind: back } : null;
+    uiState.modal = back && back !== 'title' ? { kind: back } : null;
     renderAll();
     return;
   }
   if (act === 'confirmExecuteNewGame') {
+    const fromTitle = uiState.modal?.returnTo === 'title';
     const mode = uiState.modal?.mode || 'reset';
     const mutId = uiState.modal?.mutatorId || null;
     const confirmInp = document.getElementById('confirm-dorm-name-input');
@@ -2551,11 +3158,13 @@ function handleAction(target) {
     } else {
       uiState.tutorialStep = 'build_stairs';
       state = createInitialState({ seed: Date.now(), customDormName: chosenName });
-      saveLocal(state);
+      uiState.hasSavedGame = true;
+      persistState(state);
       actorMotion.reset();
       vehicleCtrl.reset();
       banterCtrl.clear();
-      fitCamera();
+      if (fromTitle) appEl.classList.remove('is-title-open');
+      fitCamera(fromTitle ? 'play' : undefined);
       renderAll(true);
       showToast(`เริ่มหอ "${state.customDormName}" ใหม่เรียบร้อย`);
     }
@@ -2638,7 +3247,7 @@ stageEl.addEventListener('pointermove', (e) => {
     }
     cam.x += dx;
     cam.y += dy;
-    applyCamera();
+    cameraDirty = true;
   } else if (activePointers.size === 2) {
     const pts = Array.from(activePointers.values());
     const rect = getCachedStageRect();
@@ -2655,7 +3264,7 @@ stageEl.addEventListener('pointermove', (e) => {
       const factor = dist / lastPinchDist;
       cam = zoomAroundPoint(cam, cam.k * factor, mid.x, mid.y, rect.width, rect.height, getCachedBounds(state));
     }
-    applyCamera();
+    cameraDirty = true;
     lastPinchDist = dist;
     lastPinchMid = mid;
   }
@@ -2758,23 +3367,33 @@ let lastLoopTod = '';
 let lastLoopErrTs = 0;
 let lastLoopPaused = null;
 let lastHudPauseKey = '';
-let motionAccumMs = 0;
+const frameLimiter = createFrameLimiter();
+const animPacer = createAnimPacer({
+  list: () => document.getAnimations?.(),
+  isFrozen: (node) => Boolean(node?.closest?.('#stage.is-paused, #app.is-soi9 #stage, #soi9-view.is-paused')),
+});
 let lastAnimSyncTs = 0;
 let lastAnimSyncKey = '';
 function loop(ts) {
   const nowTs = Number.isFinite(ts) ? ts : performance.now();
+  if (!frameLimiter.ready(nowTs)) {
+    requestAnimationFrame(loop);
+    return;
+  }
   const rawDt = Number.isFinite(lastTs) ? (nowTs - lastTs) : 16;
   lastTs = nowTs;
   const safeDt = Math.max(0, Math.min(rawDt, 250));
 
   try {
     if (state) {
+      if (cameraDirty) applyCamera();
       if (isDraggingStage) {
         // Dedicate 100% of frame budget to smooth panning while finger is dragging
         if (performance.now() - lastStagePointerTs < STALE_DRAG_MS) return;
         // Pointerup never arrived (in-app browsers, system gestures): release so time cannot freeze
         resetStagePointers();
       }
+      animPacer.step(safeDt);
       syncPauseFlags();
       const ticks = timeCtrl.advance(safeDt);
     const snap = timeCtrl.getSnapshot();
@@ -2797,10 +3416,12 @@ function loop(ts) {
       hidden: document.hidden,
       speed: snap.speed,
     });
+    const isSoi9Open = soi9View.isOpen();
     if (snap.timeOfDay !== lastLoopTod) {
       lastLoopTod = snap.timeOfDay;
       syncAudioContext();
-      redrawCtrl.redraw(state, {
+      if (isSoi9Open) soi9View.update(getSoi9Context());
+      else redrawCtrl.redraw(state, {
         timeOfDay: snap.timeOfDay,
         tutorialTarget: getTutorialTargetKey(),
         seasonInfo: getSeasonInfo(state.week, state.mutator),
@@ -2811,18 +3432,16 @@ function loop(ts) {
         },
       });
     }
-    // Lite devices repaint moving residents/vehicles at ~30fps instead of 60 (same travel speed)
-    motionAccumMs = Math.min(250, motionAccumMs + safeDt);
-    if (!liteDevice || motionAccumMs >= LITE_MOTION_STEP_MS) {
-      const motionSnap = {
-        running: running && uiState.sceneAnimEnabled !== false,
-        speed: snap.speed,
-        timeOfDay: snap.timeOfDay,
-      };
-      actorMotion.step(motionAccumMs, state, motionSnap);
-      vehicleCtrl.step(motionAccumMs, state, motionSnap);
-      motionAccumMs = 0;
-    }
+    const motionSnap = {
+      running: running && uiState.sceneAnimEnabled !== false,
+      speed: snap.speed,
+      timeOfDay: snap.timeOfDay,
+    };
+    if (isSoi9Open) {
+      soi9View.step(safeDt, motionSnap.running);
+    } else {
+    actorMotion.step(safeDt, state, motionSnap);
+    vehicleCtrl.step(safeDt, state, motionSnap);
     banterCtrl.step(safeDt, state, {
       running,
       speed: snap.speed,
@@ -2848,7 +3467,7 @@ function loop(ts) {
         uiState.activeBubble.remainingMs -= safeDt;
         if (uiState.activeBubble.remainingMs <= 0) {
           uiState.activeBubble = null;
-          renderStageBubbles(bubblesEl, null);
+          renderBubbles();
         }
       } else if (!uiState.tutorialStep && Object.keys(state.households).length > 0) {
         if (uiState.nextBubbleCooldownMs === null) {
@@ -2857,13 +3476,14 @@ function loop(ts) {
           const bub = pickRandomBubble(state, visRng);
           if (bub) {
             uiState.activeBubble = { ...bub, remainingMs: BUBBLE_TTL_MS };
-            renderStageBubbles(bubblesEl, uiState.activeBubble);
+            renderBubbles();
           }
           uiState.nextBubbleCooldownMs = 14000 + visRng.int(0, 6000);
         } else {
           uiState.nextBubbleCooldownMs -= safeDt;
         }
       }
+    }
     }
 
     if (ticks > 0) {
@@ -2912,7 +3532,7 @@ function loop(ts) {
         spawnFloatBadge(floatsEl, dedSummary.floatText, 'warn');
       }
       const outEntries = Object.entries(res.report.roomOutputs || {});
-      if (outEntries.length > 0) {
+      if (outEntries.length > 0 && !soi9View.isOpen()) {
         if (!playedCoin) audioSfx.play('coin', { speed: snap.speed });
         // The FX layer keeps 10 floats at most, so never build more than that per week
         outEntries.slice(0, 10).forEach(([key, out], idx) => {
@@ -3105,6 +3725,16 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (uiState.modal || state.pendingEvent || uiState.monthlyReport) return;
+  if (ev.key === 'Escape' && soi9View.isOpen()) {
+    ev.preventDefault();
+    handleSoi9Action(soi9View.isInShop() ? 'soi9Street' : 'closeSoi9', document.body);
+    return;
+  }
+  if (ev.key === 'Enter' && ev.target?.classList?.contains('soi9-hit')) {
+    ev.preventDefault();
+    handleAction(ev.target);
+    return;
+  }
   if (ev.code === 'Space') {
     ev.preventDefault();
     timeCtrl.toggleManualPause();

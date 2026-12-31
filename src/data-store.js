@@ -10,6 +10,9 @@ const FILES = {
   interviews: 'data/interviews.json',
   chats: 'data/chats.json',
   banter: 'data/banter.json',
+  soi: 'data/soi.json',
+  soi9: 'data/soi9.json',
+  secrets: 'data/secrets.json',
   whatsNew: 'data/whatsNew.json',
   version: 'version.json',
 };

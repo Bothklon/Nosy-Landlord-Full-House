@@ -5,6 +5,8 @@
  * localStorage prefix: nlfh_
  */
 
+import { normalizeSoi9State, isSoi9Untouched } from './soi9.js';
+import { normalizeSecretsState, isSecretsUntouched } from './secrets.js';
 import {
   FURN_SLOTS,
   getBasementDepth,
@@ -75,6 +77,16 @@ function base64ToUtf8(b64) {
  * - Prevents NaN / Infinity across all numeric fields
  * - Enforces FURN_SLOTS from engine.js (Single Source of Truth)
  */
+function sanitizeWeekMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [key, week] of Object.entries(raw)) {
+    const w = Math.floor(safeNum(week, 0));
+    if (/^[a-z0-9_]{1,40}$/.test(key) && w > 0) out[key] = w;
+  }
+  return out;
+}
+
 export function normalizeState(raw) {
   const base = createInitialState(safeNum(raw?.seed, 20261221));
   if (!raw || typeof raw !== 'object') return base;
@@ -639,6 +651,14 @@ export function normalizeState(raw) {
 
   out.activeArc = raw.activeArc && typeof raw.activeArc === 'object' ? { ...raw.activeArc } : null;
   out.completedArcs = Array.isArray(raw.completedArcs) ? raw.completedArcs.filter((x) => typeof x === 'string') : [];
+  // v0.3.37: guest tenants + neighbourhood arcs (old saves start with a short wait before the first guest)
+  out.soiArcWeeks = sanitizeWeekMap(raw.soiArcWeeks);
+  out.guestsMet = sanitizeWeekMap(raw.guestsMet);
+  out.nextGuestWeek = Math.max(1, Math.floor(safeNum(raw.nextGuestWeek, Math.max(6, out.week + 2))));
+  out.lastGuestId = typeof raw.lastGuestId === 'string' ? raw.lastGuestId : null;
+  // v0.3.37: the soi starts as four plots nobody owns (old saves included)
+  out.soi9 = normalizeSoi9State(raw.soi9);
+  out.secrets = normalizeSecretsState(raw.secrets);
   out.recentBubbles = Array.isArray(raw.recentBubbles) ? raw.recentBubbles.filter((x) => typeof x === 'string').slice(-30) : [];
   out.pendingEvent = raw.pendingEvent && typeof raw.pendingEvent === 'object' ? structuredClone(raw.pendingEvent) : null;
   out.lastBuildingEventId = typeof raw.lastBuildingEventId === 'string' && raw.lastBuildingEventId.trim()
@@ -959,6 +979,12 @@ function pruneHistoricalRecords(out) {
  */
 export function compactStateForSave(clean) {
   const s = { ...clean };
+  for (const k of ['soiArcWeeks', 'guestsMet']) {
+    if (s[k] && Object.keys(s[k]).length === 0) delete s[k];
+  }
+  if (s.lastGuestId === null) delete s.lastGuestId;
+  if (isSoi9Untouched(s.soi9)) delete s.soi9;
+  if (isSecretsUntouched(s.secrets)) delete s.secrets;
   // Never serialize duplicate chatNotices alongside chats
   delete s.chatNotices;
 

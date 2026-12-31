@@ -5,9 +5,80 @@
  */
 
 import { createRand, createHrRng } from './rng.js';
+import {
+  isGuestId,
+  getGuestList,
+  getSoiArcs,
+  pickNextGuest,
+  buildGuestApplicant,
+  getGuestChatLine,
+  listStartableSoiArcs,
+  isSoiCastIntact,
+  getSoiCastRooms,
+  buildSoiEpisode,
+  fillSoiText,
+} from './soi.js';
+import {
+  SOI9_SHOP_IDS,
+  SOI9_MAX_LEVEL,
+  EMPTY_SOI9_DATA,
+  createSoi9State,
+  getSoi9Plots,
+  getSoi9Shops,
+  getShopMeta,
+  getShopItem,
+  createShopPlot,
+  arrangeLayout,
+  getPlayMeta,
+  getPlay,
+  getPlacedItems,
+  getActivePairs,
+  getThemeList,
+  getShopWish,
+  pickShopWish,
+  isWishOver,
+  getDartsStatus,
+  getDartsFriend,
+  hasSoi9Project,
+  getPlotPrice,
+  getShopLevelCost,
+  getSoi9Value,
+  getSoi9MonthlyUpkeep,
+  getSoi9Effects,
+  getSoi9MoodDelta,
+  getFestivalStatus,
+  pickSoi9Event,
+  pickSoi9Visitors,
+} from './soi9.js';
+import {
+  EMPTY_SECRETS_DATA,
+  CASE_WEEKS,
+  FEUD_WEEKS,
+  LOOKS_PER_WEEK,
+  PICKUP_WEEKS,
+  SOOTHE_COST,
+  createSecretsState,
+  getSecrets,
+  getFlirtAnswer,
+  getHiddenTraits,
+  getFirstName,
+  getClueText,
+  getCaseView,
+  getDueStory,
+  getSceneChoices,
+  getStageBonus,
+  findStory,
+  findScene,
+  isSecretCastValid,
+  roomOfPerson,
+  describeSecretChoice,
+  buildSecretEvent,
+} from './secrets.js';
+import { getDartsRules, getFortuneOptions, getFortuneStatus, getGrillStatus, getNewsStatus, getNewsTeller, getServedStep, pickNews } from './soi9-play.js';
+import { maxCookScore } from './core/timing-cook.js';
 import { generateRandomLook, inheritLook, inheritTraits, inheritSecretTrait, normalizeGender } from './genetics.js';
 
-export const GAME_VERSION = '0.3.36';
+export const GAME_VERSION = '0.3.38';
 export const SAVE_VERSION = 1;
 export const DEFAULT_DORM_NAME = 'หอนี้มีเรื่อง';
 export const DORM_NAME_MAX_LEN = 24;
@@ -411,6 +482,7 @@ const DEFAULT_DATA = {
       { id: 'sec_fallback_1', category: 'gossip_secret', lineA: 'เมื่อคืนได้ยินเสียงแปลกปะ', lineB: 'ชู่ว เดี๋ยวนิติได้ยิน', secret: true },
     ],
   },
+  soi: { guests: [], arcs: [] },
   whatsNew: { version: GAME_VERSION, highlights: [] },
 };
 
@@ -425,6 +497,9 @@ export function initGameData(loaded) {
     interviews: loaded.interviews || DEFAULT_DATA.interviews,
     chats: loaded.chats || DEFAULT_DATA.chats,
     banter: loaded.banter || DEFAULT_DATA.banter,
+    soi: loaded.soi || DEFAULT_DATA.soi,
+    soi9: loaded.soi9 || EMPTY_SOI9_DATA,
+    secrets: loaded.secrets || EMPTY_SECRETS_DATA,
     whatsNew: loaded.whatsNew || DEFAULT_DATA.whatsNew,
   };
   return activeData;
@@ -1059,6 +1134,12 @@ export function createInitialState(seedOrOpts = 20261221) {
     applicants: [],
     activeArc: null,
     completedArcs: [],
+    soiArcWeeks: {},
+    guestsMet: {},
+    nextGuestWeek: 6,
+    lastGuestId: null,
+    soi9: createSoi9State(),
+    secrets: createSecretsState(),
     recentBubbles: [],
     pendingEvent: null,
     lastBuildingEventId: null,
@@ -1088,6 +1169,7 @@ export function createInitialState(seedOrOpts = 20261221) {
       bankruptWeeks: 0,
       bubblesResolved: 0,
       arcsCompleted: 0,
+      stormReady: 0,
       policeRaids: 0,
       pageExposes: 0,
       shadyReveals: 0,
@@ -3459,19 +3541,61 @@ function ensureApplicantsForVacancy(state) {
   if (prestigeAppChance > 0 && hrRng.chance(prestigeAppChance)) baseDesired = Math.min(5, baseDesired + 1);
   const relicBonusesForApp = getEquippedRelicBonuses(state);
   if (relicBonusesForApp.applicantBonus > 0) baseDesired = Math.min(5, baseDesired + relicBonusesForApp.applicantBonus);
+  baseDesired = Math.min(5, baseDesired + getSoi9Effects(state, activeData.soi9).applicants);
 
   const desired = safeNum(state.ratingPenaltyWeeks, 0) > 0 ? Math.max(1, baseDesired - 2) : baseDesired;
   while (state.applicants.length < desired) {
     state.applicants.push(generateApplicant(state, hrRng));
   }
   state.hrRngState = hrRng.getState();
+  inviteGuestIfDue(state);
+}
+
+/** Guests from the first game knock one at a time; no RNG stream is touched. */
+function inviteGuestIfDue(state) {
+  const hash = chatStableHash(`${state.seed}:${state.week}:guest`);
+  const guest = pickNextGuest(state, activeData.soi, hash);
+  if (!guest) return;
+  state.applicants.push(buildGuestApplicant(guest, state.week));
+  state.lastGuestId = guest.id;
+  state.nextGuestWeek = state.week + 10 + (hash % 8);
+}
+
+export function getGuestById(guestId) {
+  return getGuestList(activeData.soi).find((g) => g.id === guestId) || null;
+}
+
+/** Collection rows for the guest page: who has moved in so far, and where they are now. */
+export function getGuestCollection(state) {
+  const items = getGuestList(activeData.soi).map((guest) => {
+    const metWeek = safeNum(state?.guestsMet?.[guest.id], 0);
+    const resident = Object.values(state?.persons || {}).find((p) => p && p.vipId === guest.id && p.status === 'active') || null;
+    const roomId = resident?.householdId ? state.households?.[resident.householdId]?.roomId : null;
+    return { guest, metWeek, met: metWeek > 0, resident, room: roomId ? state.rooms?.[roomId] || null : null };
+  });
+  return { items, metCount: items.filter((i) => i.met).length, totalCount: items.length };
+}
+
+function pushGuestChats(state) {
+  for (const p of Object.values(state.persons || {})) {
+    if (p?.status !== 'active' || !isGuestId(p.vipId)) continue;
+    const text = getGuestChatLine(getGuestById(p.vipId), p, state.week);
+    if (!text) continue;
+    pushChat(state, {
+      kind: 'info',
+      senderName: p.name,
+      roomId: state.households?.[p.householdId]?.roomId || null,
+      text,
+      meta: { subKind: 'guest', personId: p.id },
+    });
+  }
 }
 
 export function refreshApplicants(state) {
   const next = cloneState(state);
   const vacant = getVacantRooms(next);
   if (vacant.length === 0) return { ok: false, error: 'NO_VACANT_ROOMS', state };
-  next.applicants = (next.applicants || []).filter((a) => a.isLocalChild && safeNum(a.expiresWeek, 0) >= next.week);
+  next.applicants = (next.applicants || []).filter((a) => (a.isLocalChild || isGuestId(a.vipId)) && safeNum(a.expiresWeek, 0) >= next.week);
   ensureApplicantsForVacancy(next);
   return { ok: true, state: next };
 }
@@ -3513,6 +3637,9 @@ export function askInterviewQuestion(state, applicantId, topicId) {
     }
   }
   if (!chosen) chosen = respBank.default || { text: 'อยู่เรียบง่าย ไม่มีปัญหาอะไรแน่นอน', tell: null, isLie: false };
+
+  const flirtAnswer = getFlirtAnswer(next, app, topicId, activeData.secrets);
+  if (flirtAnswer) chosen = { ...chosen, ...flirtAnswer };
 
   app.askedTopics.push(topicId);
   if (chosen.revealTrait && (app.traits || []).includes(chosen.revealTrait) && !app.revealedTraits.includes(chosen.revealTrait)) {
@@ -3722,6 +3849,20 @@ export function acceptApplicant(state, applicantId, roomId) {
   if (room.furniture?.security === 'sec_cctv') {
     revealRoomSecretsAndTraits(next, room, false);
   }
+  if (isGuestId(app.vipId)) {
+    if (!next.guestsMet || typeof next.guestsMet !== 'object') next.guestsMet = {};
+    next.guestsMet[app.vipId] = next.week;
+    const welcome = getGuestById(app.vipId)?.text?.accepted;
+    if (welcome) {
+      pushChat(next, {
+        kind: 'info',
+        senderName: app.name,
+        roomId,
+        text: welcome,
+        meta: { subKind: 'guest', personId },
+      });
+    }
+  }
   unlockTenantLegendForPerson(next, next.persons[personId]);
   syncDynamicTitles(next);
   return { ok: true, state: next, personId, householdId: hhId };
@@ -3732,6 +3873,12 @@ export function rejectApplicant(state, applicantId) {
   const idx = (next.applicants || []).findIndex((a) => a.id === applicantId);
   if (idx === -1) return { ok: false, error: 'APPLICANT_NOT_FOUND', state };
   const [removed] = next.applicants.splice(idx, 1);
+  let farewell = null;
+  if (isGuestId(removed?.vipId)) {
+    farewell = getGuestById(removed.vipId)?.text?.rejected || null;
+    if (farewell) pushLog(next, `${removed.name}: "${farewell}"`, 'tenant');
+    next.nextGuestWeek = next.week + 6;
+  }
   if (removed?.isLocalChild && removed.existingPersonId) {
     const person = next.persons?.[removed.existingPersonId];
     if (person && person.status === 'waiting_room') {
@@ -3746,7 +3893,7 @@ export function rejectApplicant(state, applicantId) {
       pushLog(next, `${person.name} ไม่ได้ห้องแยกในหอ จึงย้ายออกไปตั้งตัว`, 'life');
     }
   }
-  return { ok: true, state: next };
+  return { ok: true, state: next, farewell };
 }
 
 export function getRoomRent(state, roomId, chemSummary = null) {
@@ -4456,10 +4603,406 @@ export function resolveBubble(state, bubbleId, choiceIndex, roomId = null) {
   return { ok: true, state: next };
 }
 
-export function resolveArcChoice(state, choiceIndex) {
+// ---------------------------------------------------------------------------
+// "ซอยนี้มีเรื่อง" — branching arcs from data/soi.json
+// ---------------------------------------------------------------------------
+
+function applyTopFloorWear(state, wear) {
+  // Highest floor that has rooms, so an empty top floor does not absorb the damage
+  const topFloor = Math.max(...Object.values(state.rooms || {}).map((r) => safeNum(r?.floor, 1)));
+  for (const room of Object.values(state.rooms || {})) {
+    if (room?.floor !== topFloor) continue;
+    room.wearScore = wear === 'clear'
+      ? 0
+      : Number(Math.max(0, safeNum(room.wearScore, 0) + wear).toFixed(1));
+  }
+}
+
+function applySoiEffects(state, fx, cast) {
+  if (!fx) return;
+  if (Number.isFinite(fx.moodCast)) {
+    const { roomA, roomB } = getSoiCastRooms(state, cast);
+    const people = new Set([roomA, roomB].flatMap((r) => getRoomActiveMembers(state, r)));
+    for (const p of people) p.mood = clamp(p.mood + fx.moodCast, 0, 100);
+  }
+  if (fx.wearTop === 'clear' || Number.isFinite(fx.wearTop)) applyTopFloorWear(state, fx.wearTop);
+  if (fx.stat) state.stats[fx.stat] = safeNum(state.stats[fx.stat], 0) + 1;
+  if (fx.installThickWall) {
+    const { roomA } = getSoiCastRooms(state, cast);
+    if (roomA) roomA.upgrades = { ...(roomA.upgrades || {}), thick_wall: true };
+  }
+  if (fx.castEnd === 'breakup') movePersonOutAfterBreakup(state, cast.aId);
+  if (fx.castEnd === 'evictB') {
+    const hhId = state.persons?.[cast.bId]?.householdId;
+    if (hhId) {
+      vacateHousehold(state, hhId, 'move_out', 'ย้ายออกหลังเคลียร์ศึกข้างห้อง');
+      state.stats.earlyMoveOuts += 1;
+    }
+  }
+}
+
+function movePersonOutAfterBreakup(state, personId) {
+  const person = state.persons?.[personId];
+  const hh = person?.householdId ? state.households?.[person.householdId] : null;
+  if (!person || person.status !== 'active' || !hh) return;
+  const wasHead = person.relationToHead === 'head';
+  hh.memberIds = hh.memberIds.filter((id) => id !== personId);
+  const heir = state.persons?.[hh.memberIds.find((id) => safeNum(state.persons?.[id]?.age, 0) >= 20)] || state.persons?.[hh.memberIds[0]];
+  if (wasHead && heir) {
+    heir.relationToHead = 'head';
+    hh.memberIds = [heir.id, ...hh.memberIds.filter((id) => id !== heir.id)];
+  }
+  const floor = safeNum(state.rooms?.[hh.roomId]?.floor, 2);
+  archivePerson(state, person, 'move_out', floor, 'แยกทางกับคู่ แล้วย้ายออกไปเริ่มใหม่');
+  pushLog(state, `${person.name} แยกทางกับคู่และย้ายออกจากหอ`, 'life');
+}
+
+/** Opens episode `epId` as the pending event and applies what happens on arrival (e.g. storm damage). */
+function openSoiEpisode(state, arc, epId, cast, epIndex) {
+  const def = arc.episodes.find((e) => e.id === epId);
+  if (!def) return false;
+  const episode = buildSoiEpisode(state, arc, epId, cast, formatRoomNumber);
+  if (def.onEnter) {
+    applyChoiceEffects(state, def.onEnter);
+    applySoiEffects(state, def.onEnter, cast);
+  }
+  state.pendingEvent = {
+    type: 'arc',
+    soi: true,
+    arcId: arc.id,
+    arcTitle: arc.title,
+    epIndex,
+    epId,
+    cast,
+    episode,
+    targetRoomId: getSoiCastRooms(state, cast).roomA?.id || null,
+  };
+  return true;
+}
+
+function endSoiArc(state, arc) {
+  state.soiArcWeeks = { ...(state.soiArcWeeks || {}), [arc.id]: state.week };
+  state.activeArc = null;
+}
+
+function advanceSoiArc(state) {
+  const active = state.activeArc;
+  const arc = getSoiArcs(activeData.soi).find((a) => a.id === active.arcId);
+  if (!arc) {
+    state.activeArc = null;
+    return;
+  }
+  if (!isSoiCastIntact(state, arc, active.cast)) {
+    endSoiArc(state, arc);
+    pushLog(state, `เรื่อง "${arc.title}" จบไปเอง เพราะคนในเรื่องย้ายหรือแยกกันไปแล้ว`, 'event');
+    return;
+  }
+  if (!openSoiEpisode(state, arc, active.step, active.cast, safeNum(active.epIndex, 0))) state.activeArc = null;
+}
+
+/** Tries to start a soi arc. Uses a stable hash only, so the core RNG stream stays as it was. */
+function tryStartSoiArc(state) {
+  const hash = chatStableHash(`${state.seed}:${state.week}:soi`);
+  const legacyLeft = (activeData.arcs.arcs || []).some((a) => !(state.completedArcs || []).includes(a.id));
+  if (legacyLeft && hash % 2 === 0) return false;
+  const ready = listStartableSoiArcs(state, activeData.soi, {
+    hash: hash >>> 3,
+    isRainy: getSeasonInfo(state.week, state.mutator).isRainy,
+  });
+  if (ready.length === 0) return false;
+  const { arc, cast } = ready[(hash >>> 5) % ready.length];
+  return openSoiEpisode(state, arc, arc.episodes[0].id, cast, 0);
+}
+
+function resolveSoiArcChoice(next, ev, choiceIndex, original) {
+  const arc = getSoiArcs(activeData.soi).find((a) => a.id === ev.arcId);
+  const choice = arc?.episodes.find((e) => e.id === ev.epId)?.choices?.[choiceIndex];
+  if (!choice) return { ok: false, error: 'INVALID_ARC_CHOICE', state: original };
+  next.pendingEvent = null;
+  applyChoiceEffects(next, choice);
+  applySoiEffects(next, choice, ev.cast);
+  if (choice.end || !choice.goto) {
+    endSoiArc(next, arc);
+    next.stats.arcsCompleted += 1;
+    pushLog(next, `จบเรื่อง "${arc.title}"`, 'event');
+  } else {
+    next.activeArc = {
+      arcId: arc.id,
+      soi: true,
+      step: choice.goto,
+      epIndex: safeNum(ev.epIndex, 0) + 1,
+      cast: ev.cast,
+      targetRoomId: ev.targetRoomId,
+      nextTriggerWeek: next.week + safeNum(arc.wait, 2),
+    };
+  }
+  return { ok: true, state: next };
+}
+
+// ---------------------------------------------------------------------------
+// "เรื่องลับในหอ" — data/secrets.json (rules in secrets.js)
+// ---------------------------------------------------------------------------
+
+const SECRET_GAP_WEEKS = 5;
+const WRONG_ACCUSE_MOOD = -4;
+
+export const getSecretsData = () => activeData.secrets || EMPTY_SECRETS_DATA;
+
+function addMood(people, delta) {
+  for (const p of people) if (p?.status === 'active') p.mood = clamp(safeNum(p.mood, 50) + delta, 0, 100);
+}
+
+const getFloorPeople = (state, floor) => Object.values(state.rooms).filter((r) => r.floor === floor).flatMap((r) => getRoomActiveMembers(state, r));
+
+/** a leaves alone when another adult can keep the room, otherwise the whole room moves out. */
+function movePersonOutAfterSecret(state, personId) {
+  const person = state.persons[personId];
+  const hh = state.households[person?.householdId];
+  if (!hh || person.status !== 'active') return;
+  const stays = hh.memberIds.some((id) => id !== personId && state.persons[id]?.status === 'active' && safeNum(state.persons[id].age, 0) >= 20);
+  if (stays) {
+    movePersonOutAfterBreakup(state, personId);
+    return;
+  }
+  vacateHousehold(state, hh.id, 'move_out', 'ย้ายออกหลังเรื่องลับแตก');
+  state.stats.earlyMoveOuts += 1;
+}
+
+function applySecretEffects(state, fx, cast, floor) {
+  const people = [cast.aId, cast.bId, cast.cId].map((id) => state.persons[id]).filter(Boolean);
+  applyChoiceEffects(state, { cash: fx.cash, mood: fx.mood, pageRisk: fx.pageRisk });
+  if (fx.moodCast) addMood(people, fx.moodCast);
+  if (fx.moodVictims) addMood(people.slice(1), fx.moodVictims);
+  if (fx.moodA) addMood(people.slice(0, 1), fx.moodA);
+  if (fx.moodFloor) addMood(getFloorPeople(state, floor), fx.moodFloor);
+  const [hidden] = fx.revealSecret ? getHiddenTraits(state, cast.aId) : [];
+  if (hidden) people[0].revealedTraits = [...(people[0].revealedTraits || []), hidden];
+  if (fx.reform) state.secrets.flirts[cast.aId] = { level: 2, reformed: true };
+  if (fx.feud && cast.bId) {
+    const other = state.persons[cast.aId]?.householdId === state.persons[cast.cId]?.householdId || !cast.cId ? cast.aId : cast.cId;
+    const feud = { aId: other, bId: cast.bId, until: state.week + FEUD_WEEKS };
+    state.secrets.feuds = [feud, ...state.secrets.feuds.filter((x) => x.aId !== feud.aId || x.bId !== feud.bId)].slice(0, 4);
+  }
+  if (fx.castEnd === 'evictA') movePersonOutAfterSecret(state, cast.aId);
+  if (fx.castEnd === 'breakup') movePersonOutAfterBreakup(state, cast.aId);
+}
+
+function openSecretScene(state, storyId, sceneId, cast, extra = {}) {
+  const ev = buildSecretEvent(state, getSecretsData(), { storyId, sceneId, cast, ...extra }, formatRoomNumber);
+  if (!ev) return false;
+  state.pendingEvent = ev;
+  return true;
+}
+
+/** Closes the story: next one waits a while, and a flirt moves one step on. */
+function endSecretStory(state, story, cast) {
+  const sc = state.secrets;
+  sc.case = null;
+  sc.storyWeeks = { ...sc.storyWeeks, [story.id]: state.week };
+  sc.nextWeek = state.week + SECRET_GAP_WEEKS + (chatStableHash(`${state.seed}:${state.week}:gap`) % 4);
+  if (story.cast === 'flirt') {
+    const old = sc.flirts[cast.aId];
+    sc.flirts = { ...sc.flirts, [cast.aId]: { level: Math.min(2, safeNum(story.flirtLevel, 0) + 1), reformed: Boolean(old?.reformed) } };
+  }
+}
+
+function resolveSecretChoice(next, ev, choiceIndex, original, stage) {
+  const data = getSecretsData();
+  const story = findStory(data, ev.storyId);
+  const scene = findScene(data, ev.sceneId);
+  const choice = getSceneChoices(scene, ev.step)[choiceIndex];
+  if (!story || !choice) {
+    // The data changed under an old save: let the player go on instead of locking the game
+    if (story && scene) return { ok: false, error: 'INVALID_ARC_CHOICE', state: original };
+    next.pendingEvent = null;
+    return { ok: true, state: next };
+  }
+  const { cast } = ev;
+  const fill = (t) => fillSoiText(t, next, cast, formatRoomNumber);
+  const floor = safeNum(next.rooms[ev.targetRoomId]?.floor, 2);
+  const bonus = scene.lines && !ev.step ? getStageBonus(stage) : { pageRisk: 0, moodCast: 0 };
+  const fx = choice.effects || {};
+  const result = {
+    title: fill(scene.title),
+    label: fill(choice.label),
+    text: fill(choice.result),
+    summary: describeSecretChoice(next, choice, cast),
+    bonus,
+    storyId: story.id,
+    sceneId: scene.id,
+    choiceId: choice.id,
+    isNew: false,
+  };
+  next.pendingEvent = null;
+  applySecretEffects(next, { ...fx, pageRisk: safeNum(fx.pageRisk, 0) + bonus.pageRisk, moodCast: safeNum(fx.moodCast, 0) + bonus.moodCast }, cast, floor);
+
+  if (choice.goto && openSecretScene(next, story.id, choice.goto, cast)) return { ok: true, state: next, result };
+  if (choice.next && openSecretScene(next, story.id, scene.id, cast, { step: choice.id, stepText: result.text })) {
+    return { ok: true, state: next, result };
+  }
+
+  const key = `${scene.id}.${choice.id}`;
+  result.isNew = !next.secrets.endings[key];
+  next.secrets.endings = { ...next.secrets.endings, [key]: next.week };
+  endSecretStory(next, story, cast);
+  if (scene.lines) {
+    next.secrets.pickup = { until: next.week + PICKUP_WEEKS, floor, items: scene.props.slice(0, 3) };
+    const talkers = getFloorPeople(next, floor).filter((p) => p.age >= 15 && !Object.values(cast).includes(p.id));
+    (scene.aftermath || []).forEach((text, i) => {
+      const p = talkers[(chatStableHash(`${next.seed}:${next.week}:after`) + i) % Math.max(1, talkers.length)];
+      const roomId = p ? next.households[p.householdId]?.roomId : null;
+      if (p && (i === 0 || talkers.length > 1)) pushChat(next, { kind: 'info', senderName: p.name, roomId, text: fill(text), meta: { subKind: 'secret', personId: p.id } });
+    });
+  }
+  pushLog(next, `จบเรื่องลับ "${story.title}" → ${result.label}`, 'event');
+  return { ok: true, state: next, result };
+}
+
+function tickSecrets(state) {
+  const data = getSecretsData();
+  if (data.stories.length === 0) return;
+  if (!state.secrets) state.secrets = createSecretsState();
+  const sc = state.secrets;
+  if (!sc.nextWeek) sc.nextWeek = state.week + 2;
+
+  sc.feuds = sc.feuds.filter((x) => x.until > state.week && isFeudAlive(state, x));
+  for (const feud of sc.feuds) {
+    addMood([feud.aId, feud.bId].flatMap((id) => getRoomActiveMembers(state, roomOfPerson(state, id))), -1);
+  }
+  // A known flirt keeps gloomy neighbours of the floor smiling
+  const cheered = new Set();
+  for (const id of Object.keys(sc.flirts)) {
+    const floor = state.persons[id]?.status === 'active' && !sc.flirts[id].reformed ? roomOfPerson(state, id)?.floor : null;
+    if (!floor || cheered.has(floor)) continue;
+    cheered.add(floor);
+    addMood(getFloorPeople(state, floor).filter((p) => p.id !== id && p.age >= 20 && p.mood < 60), 1);
+  }
+  if (sc.pickup && sc.pickup.until <= state.week) sc.pickup = null;
+
+  if (sc.case) {
+    const story = findStory(data, sc.case.id);
+    if (!story || !isSecretCastValid(state, story, sc.case.cast)) {
+      if (story) pushChatNotice(state, 'info', data.gone.replace('{title}', story.title));
+      sc.case = null;
+      sc.nextWeek = state.week + 3;
+      return;
+    }
+    if (sc.case.leakWeek <= state.week && !state.pendingEvent) openSecretScene(state, story.id, story.leak, sc.case.cast);
+    else sc.case.looks = LOOKS_PER_WEEK;
+    return;
+  }
+  if (state.pendingEvent || state.week < 6) return;
+  const due = getDueStory(state, data);
+  if (!due) return;
+  if (due.story.scene) {
+    openSecretScene(state, due.story.id, due.story.scene, due.cast);
+    return;
+  }
+  sc.case = {
+    id: due.story.id,
+    cast: due.cast,
+    suspects: due.suspects,
+    found: [],
+    cleared: [],
+    looks: LOOKS_PER_WEEK,
+    startWeek: state.week,
+    leakWeek: state.week + CASE_WEEKS,
+  };
+  const rumor = fillSoiText(due.story.rumor, state, due.cast, formatRoomNumber);
+  pushChatNotice(state, 'info', `มีเรื่องลับในหอ: ${rumor}`);
+  pushLog(state, `มีเรื่องลับในหอ "${due.story.title}"`, 'event');
+}
+
+function isFeudAlive(state, feud) {
+  return [feud.aId, feud.bId].every((id) => state.persons[id]?.status === 'active' && roomOfPerson(state, id));
+}
+
+export const getSecretCase = (state) => getCaseView(state, getSecretsData(), formatRoomNumber);
+
+/** Feuds and dropped things still waiting for the landlord. */
+export function getSecretLeftovers(state) {
+  const sc = getSecrets(state);
+  return {
+    feuds: sc.feuds.filter((x) => isFeudAlive(state, x)).map((x) => ({
+      weeksLeft: Math.max(1, x.until - state.week),
+      people: [x.aId, x.bId].map((id) => state.persons[id]),
+      rooms: [x.aId, x.bId].map((id) => formatRoomNumber(roomOfPerson(state, id))),
+    })),
+    pickup: sc.pickup ? { ...sc.pickup, weeksLeft: Math.max(1, sc.pickup.until - state.week) } : null,
+  };
+}
+
+export function lookForSecretClue(state, spotId) {
+  const data = getSecretsData();
+  const open = getSecrets(state).case;
+  if (!open || !data.spots.some((s) => s.id === spotId)) return { ok: false, error: 'NO_CASE', state };
+  if (open.found.includes(spotId)) return { ok: false, error: 'ALREADY_FOUND', state };
+  if (open.looks <= 0) return { ok: false, error: 'NO_LOOKS_LEFT', state };
+  const next = cloneState(state);
+  next.secrets.case.looks -= 1;
+  next.secrets.case.found.push(spotId);
+  return { ok: true, state: next, clue: getClueText(next, data, spotId, formatRoomNumber) };
+}
+
+/** Right: a quiet talk opens. Wrong: that room is upset and the secret leaks one week sooner. */
+export function accuseSecretSuspect(state, personId) {
+  const data = getSecretsData();
+  const open = getSecrets(state).case;
+  if (state.pendingEvent) return { ok: false, error: 'EVENT_PENDING', state };
+  if (!open || !open.suspects.includes(personId) || open.cleared.includes(personId)) return { ok: false, error: 'NOT_A_SUSPECT', state };
+  const story = findStory(data, open.id);
+  const next = cloneState(state);
+  if (!story || !isSecretCastValid(next, story, open.cast)) return { ok: false, error: 'CAST_GONE', state };
+  if (personId === open.cast.aId) {
+    next.secrets.solved += 1;
+    openSecretScene(next, story.id, story.solved, open.cast);
+    pushLog(next, `จับได้ว่าใครอยู่เบื้องหลัง "${story.title}"`, 'event');
+    return { ok: true, state: next, isRight: true };
+  }
+  next.secrets.wrong += 1;
+  next.secrets.case.cleared.push(personId);
+  next.secrets.case.leakWeek -= 1;
+  addMood(getRoomActiveMembers(next, roomOfPerson(next, personId)), WRONG_ACCUSE_MOOD);
+  const name = getFirstName(next, personId);
+  const lines = data.wrong;
+  const text = String(lines[chatStableHash(`${next.seed}:${personId}:${next.week}`) % lines.length] || '').replaceAll('{x}', name);
+  if (next.secrets.case.leakWeek <= next.week) openSecretScene(next, story.id, story.leak, open.cast);
+  return { ok: true, state: next, isRight: false, text, moodDelta: WRONG_ACCUSE_MOOD };
+}
+
+export function pickUpSecretItem(state, itemId) {
+  const pickup = getSecrets(state).pickup;
+  if (!pickup?.items.includes(itemId)) return { ok: false, error: 'NOT_HERE', state };
+  const next = cloneState(state);
+  const sc = next.secrets;
+  const isNew = !sc.lost[itemId];
+  sc.lost[itemId] = safeNum(sc.lost[itemId], 0) + 1;
+  sc.pickup.items = sc.pickup.items.filter((x) => x !== itemId);
+  if (sc.pickup.items.length === 0) sc.pickup = null;
+  addMood(getFloorPeople(next, pickup.floor), 1);
+  return { ok: true, state: next, isNew };
+}
+
+export function sootheSecretFeud(state, index) {
+  const feud = getSecrets(state).feuds[index];
+  if (!feud) return { ok: false, error: 'NO_FEUD', state };
+  if (safeNum(state.cash, 0) < SOOTHE_COST) return { ok: false, error: 'NOT_ENOUGH_CASH', state };
+  const next = cloneState(state);
+  if (!spendCash(next, SOOTHE_COST).ok) return { ok: false, error: 'NOT_ENOUGH_CASH', state };
+  next.secrets.feuds.splice(index, 1);
+  addMood([feud.aId, feud.bId].flatMap((id) => getRoomActiveMembers(next, roomOfPerson(next, id))), 4);
+  const data = getSecretsData();
+  pushLog(next, `เลี้ยงหมูกระทะให้สองห้องคืนดีกัน (-${SOOTHE_COST.toLocaleString()} บาท)`, 'event');
+  return { ok: true, state: next, text: data.soothe };
+}
+
+/** `stage` = what the player did while a fight played: { watchers, caught }. */
+export function resolveArcChoice(state, choiceIndex, stage = null) {
   const next = cloneState(state);
   const ev = next.pendingEvent;
   if (!ev || ev.type !== 'arc') return { ok: false, error: 'NO_PENDING_ARC', state };
+  if (ev.soi) return resolveSoiArcChoice(next, ev, choiceIndex, state);
+  if (ev.secret) return resolveSecretChoice(next, ev, choiceIndex, state, stage);
   const arc = (activeData.arcs.arcs || []).find((a) => a.id === ev.arcId);
   const ep = arc?.episodes?.[ev.epIndex];
   const choice = ep?.choices?.[choiceIndex];
@@ -4965,6 +5508,101 @@ export function executeRoomMove(state, fromRoomId, toRoomId, mode = 'willing') {
  * Interactive reply to a monthly rent-deferral chat message:
  * action = 'defer' | 'fine' | 'ultimatum'
  */
+const LINE_CHAT_DEFAULT_REPLIES = {
+  rent_defer: {
+    juristic: 'ได้ รอบนี้ให้ผัดไปสัปดาห์หน้านะ',
+    tenant: ['ขอบคุณมากนิติ อาทิตย์หน้าเงินออกแล้วโอนให้ทันทีเลย'],
+    sticker: 'thanks',
+    tone: 'accept',
+    badge: 'รับทราบ',
+    effectNote: 'อารมณ์ +5 · จ่ายสัปดาห์หน้า',
+  },
+  rent_fine: {
+    juristic: 'เลื่อนได้ แต่ขอคิดค่าปรับช้า +250 บ. ตามกฎหอนะ',
+    tenant: ['เข้าใจตามกฎ... เดี๋ยวรีบหามาเคลียร์ให้นะนิติ'],
+    sticker: 'ok',
+    tone: 'neutral',
+    badge: 'ยอมรับปรับ',
+    effectNote: '+250 บ. · อารมณ์ -8',
+  },
+  rent_ultimatum: {
+    juristic: 'รอบนี้ผัดไม่ได้จริง ๆ ขอเก็บเต็มยอดวันนี้เลยนะ',
+    tenant: ['โหดจังนิติ เดี๋ยวไปกดมาจ่ายให้เดี๋ยวนี้เลย'],
+    sticker: null,
+    tone: 'defiant',
+    badge: 'จ่ายทันที',
+    effectNote: 'เก็บเต็มทันที · เพจแฉ +4%',
+  },
+  quest_accept: {
+    juristic: 'รับเรื่องไว้แล้ว เดี๋ยวจัดให้ทันภายใน {weeks} สัปดาห์นะ',
+    tenant: ['ขอบคุณมากเลยนิติ เดี๋ยวสมทบให้ตามที่คุยไว้เลย!'],
+    sticker: 'thanks',
+    tone: 'accept',
+    badge: 'ขอบคุณ',
+    effectNote: 'รับคำขอแล้ว · เดดไลน์ ส.{deadline}',
+  },
+  quest_decline: {
+    juristic: 'รอบนี้ขอผ่านก่อนนะ งบหอยังตึงอยู่',
+    tenant: ['โอเค เข้าใจนะนิติ ไว้โอกาสหน้าค่อยว่ากัน'],
+    sticker: 'ok',
+    tone: 'neutral',
+    badge: 'รับทราบ',
+    effectNote: 'ปฏิเสธคำขอแล้ว',
+  },
+};
+
+function resolveLineReplyTemplates(key, seedKey, vars = {}) {
+  const dataReplies = getGameData()?.chats?.lineReplies;
+  const src = (dataReplies && typeof dataReplies === 'object' && dataReplies[key]) || {};
+  const def = LINE_CHAT_DEFAULT_REPLIES[key] || {};
+  const fill = (raw) => String(raw || '')
+    .replace(/\{weeks\}/g, String(vars.weeks ?? 4))
+    .replace(/\{deadline\}/g, String(vars.deadline ?? ''))
+    .replace(/\{amount\}/g, Number(vars.amount || 0).toLocaleString());
+  const jText = fill(typeof src.juristic === 'string' && src.juristic.trim() ? src.juristic : def.juristic);
+  const tPool = Array.isArray(src.tenant) && src.tenant.length > 0
+    ? src.tenant
+    : (typeof src.tenant === 'string' && src.tenant.trim() ? [src.tenant] : (def.tenant || []));
+  let hash = 0;
+  const k = String(seedKey || key);
+  for (let i = 0; i < k.length; i += 1) hash = ((hash * 31) + k.charCodeAt(i)) % 997;
+  const tRaw = tPool.length > 0 ? tPool[hash % tPool.length] : '';
+  return {
+    juristic: jText,
+    tenant: fill(tRaw),
+    sticker: src.sticker !== undefined ? src.sticker : (def.sticker || null),
+    tone: src.tone || def.tone || 'neutral',
+    badge: src.badge || def.badge || 'ตอบกลับ',
+    effectNote: fill(src.effectNote || def.effectNote || ''),
+  };
+}
+
+function appendLineReplyPair(msg, next, key, personId, vars = {}) {
+  if (!Array.isArray(msg.replies)) msg.replies = [];
+  const tpl = resolveLineReplyTemplates(key, `${msg.id || ''}:${key}`, vars);
+  if (tpl.juristic) {
+    msg.replies.push({
+      senderRole: 'juristic',
+      senderName: 'นิติหอพัก',
+      text: tpl.juristic,
+      week: next.week,
+    });
+  }
+  if (tpl.tenant) {
+    msg.replies.push({
+      senderRole: 'tenant',
+      senderName: msg.senderName || 'ลูกบ้าน',
+      personId: personId || msg.meta?.personId || null,
+      text: tpl.tenant,
+      tone: tpl.tone,
+      badge: tpl.badge,
+      sticker: tpl.sticker || null,
+      effectNote: tpl.effectNote || '',
+      week: next.week,
+    });
+  }
+}
+
 export function resolveRentDeferChat(state, chatId, action) {
   const next = cloneState(state);
   const list = Array.isArray(next.chats) ? next.chats : [];
@@ -4976,6 +5614,7 @@ export function resolveRentDeferChat(state, chatId, action) {
   const amount = Math.max(0, Math.round(safeNum(msg.meta?.amount, 0)));
   const hh = hhId ? next.households?.[hhId] : null;
   const members = hh ? hh.memberIds.map((pid) => next.persons?.[pid]).filter((p) => p && p.status === 'active') : [];
+  const headPid = members[0]?.id || msg.meta?.personId || null;
 
   if (action === 'defer') {
     msg.actionState = 'deferred';
@@ -4985,6 +5624,7 @@ export function resolveRentDeferChat(state, chatId, action) {
     if (hh) {
       hh.pendingRentDefer = { amount, dueWeek: next.week + 1 };
     }
+    appendLineReplyPair(msg, next, 'rent_defer', headPid, { amount });
     pushLog(next, `ยอมให้ ${msg.senderName || 'ลูกบ้าน'} ผัดค่าเช่า 1 สัปดาห์ (อารมณ์ +5)`, 'tenant');
     return { ok: true, state: next, action };
   }
@@ -4999,6 +5639,7 @@ export function resolveRentDeferChat(state, chatId, action) {
     next.stats.totalFinesCollected = safeNum(next.stats.totalFinesCollected, 0) + 250;
     for (const m of members) m.mood = clamp(m.mood - 8, 0, 100);
     if (hh) hh.rentArrears = Math.max(0, hh.rentArrears - 1);
+    appendLineReplyPair(msg, next, 'rent_fine', headPid, { amount });
     pushLog(next, `เก็บค่าเช่าพร้อมค่าปรับล่าช้า +250 จาก ${msg.senderName || 'ลูกบ้าน'}`, 'event');
     return { ok: true, state: next, action };
   }
@@ -5011,6 +5652,7 @@ export function resolveRentDeferChat(state, chatId, action) {
     next.stats.totalRentCollected = safeNum(next.stats.totalRentCollected, 0) + amount;
     next.pageRisk = clamp(next.pageRisk + 4, 0, 100);
     if (hh) hh.rentArrears = Math.max(0, hh.rentArrears - 1);
+    appendLineReplyPair(msg, next, 'rent_ultimatum', headPid, { amount });
     pushLog(next, `ยื่นคำขาดเก็บค่าเช่าทันทีจาก ${msg.senderName || 'ลูกบ้าน'} (เพจแฉ +4%)`, 'event');
     return { ok: true, state: next, action };
   }
@@ -7417,7 +8059,7 @@ function unlockTenantLegendForPerson(state, person) {
   if (person.jobId && jobMap[person.jobId]) {
     unlockCollectionItem(state, 'tenants', jobMap[person.jobId]);
   }
-  if (person.vipId || safeNum(person.vipRentBonus, 0) > 0) {
+  if (!isGuestId(person.vipId) && (person.vipId || safeNum(person.vipRentBonus, 0) > 0)) {
     unlockCollectionItem(state, 'tenants', 't_disguised_tycoon');
   }
   const traits = Array.isArray(person.traits) ? person.traits : [];
@@ -7647,7 +8289,7 @@ export function setCustomDormName(state, name) {
 }
 
 /**
- * 10 Landlord Milestones (Manual Claim + Retroactive Progress Scan).
+ * Landlord Milestones (Manual Claim + Retroactive Progress Scan). IDs live in saves: add only, never remove.
  */
 export const MILESTONE_DEFS = Object.freeze([
   { id: 'tenants_3', title: 'มีผู้เช่าครบ 3 ห้อง', rewardText: '+1,200 บาท', cash: 1200, target: 3 },
@@ -7660,6 +8302,25 @@ export const MILESTONE_DEFS = Object.freeze([
   { id: 'room_lv2_2', title: 'อัปเกรดห้องเป็น Lv.2+ ครบ 2 ห้อง', rewardText: '+2,500 บาท', cash: 2500, target: 2 },
   { id: 'child_rent_1', title: 'รับลูกหลานในหอเข้าห้องแยก 1 คน', rewardText: '+3,000 บาท', cash: 3000, target: 1 },
   { id: 'year3_clean', title: 'ผ่านปีที่ 3 โดยเพ่งเล็ง < 60% และเพจแฉ < 60%', rewardText: '+5,000 บาท · ตราเจ้าสัวหอพัก', cash: 5000, tycoonBadge: true, target: 1 },
+  { id: 'guest_1', title: 'รับแขกรับเชิญเข้าหอ 1 คน', rewardText: '+1,500 บาท', cash: 1500, target: 1 },
+  { id: 'tenants_12', title: 'มีผู้เช่าครบ 12 ห้อง', rewardText: '+3,000 บาท', cash: 3000, target: 12 },
+  { id: 'storm_ready', title: 'เตรียมหอเต็มที่ก่อนพายุเข้า 1 ครั้ง', rewardText: '+2,000 บาท', cash: 2000, target: 1 },
+  { id: 'floor_8', title: 'ต่อตึกถึงชั้น F8', rewardText: '+4,000 บาท', cash: 4000, target: 8 },
+  { id: 'soi_4', title: 'ผ่านเรื่องใหญ่ในซอยครบ 4 แบบ', rewardText: '+5,000 บาท', cash: 5000, target: 4 },
+  { id: 'couples_5', title: 'มีคู่รักแต่งงานในหอครบ 5 คู่', rewardText: '+2,500 บาท', cash: 2500, target: 5 },
+  { id: 'year10_rating', title: 'ถึงปีที่ 10 โดยเรตติ้งแผนที่ 4.5 ขึ้นไป', rewardText: '+4,000 บาท', cash: 4000, target: 1 },
+  { id: 'year20_calm', title: 'ถึงปีที่ 20 โดยเพ่งเล็ง < 50% และเพจแฉ < 50%', rewardText: '+6,000 บาท', cash: 6000, target: 1 },
+  { id: 'child_rent_5', title: 'รับลูกหลานในหอเข้าห้องแยกครบ 5 คน', rewardText: '+4,000 บาท', cash: 4000, target: 5 },
+  { id: 'room_lv2_8', title: 'อัปเกรดห้องเป็น Lv.2+ ครบ 8 ห้อง', rewardText: '+5,000 บาท', cash: 5000, target: 8 },
+  { id: 'guests_all', title: 'รับแขกรับเชิญครบทุกคน', rewardText: '+6,000 บาท', cash: 6000, target: 6 },
+  { id: 'soi9_shop', title: 'เปิดร้านแรกในซอย 9', rewardText: '+3,000 บาท', cash: 3000, target: 1 },
+  { id: 'soi9_projects', title: 'ทำงานใหญ่ของซอย 9 ครบ 4 อย่าง', rewardText: '+15,000 บาท', cash: 15000, target: 4 },
+  { id: 'secret_1', title: 'จับได้ว่าใครเป็นต้นเรื่อง 1 ครั้ง', rewardText: '+1,500 บาท', cash: 1500, target: 1 },
+  { id: 'secret_lost_6', title: 'เก็บของหล่นหลังศึกครบ 6 แบบ', rewardText: '+2,000 บาท', cash: 2000, target: 6 },
+  { id: 'secret_ends_12', title: 'เจอตอนจบของเรื่องลับครบ 12 แบบ', rewardText: '+5,000 บาท', cash: 5000, target: 12 },
+  { id: 'endless_full', title: 'หลังจบปีที่ 60: มี 15 ห้องขึ้นไปและไม่มีห้องว่าง', rewardText: '+8,000 บาท', cash: 8000, target: 1 },
+  { id: 'endless_year70', title: 'หลังจบปีที่ 60: บริหารต่อถึงปีที่ 70', rewardText: '+10,000 บาท', cash: 10000, target: 70 },
+  { id: 'endless_year100', title: 'หลังจบปีที่ 60: บริหารต่อถึงปีที่ 100', rewardText: '+20,000 บาท', cash: 20000, target: 100 },
 ]);
 
 export function getMilestonesStatus(state) {
@@ -7684,6 +8345,9 @@ export function getMilestonesStatus(state) {
   const localChildren = safeNum(state?.stats?.age20RentedLocal, 0);
   const year3Clean = safeNum(state?.week, 1) >= 13 && safeNum(state?.heat, 0) < 60 && safeNum(state?.pageRisk, 0) < 60 ? 1 : 0;
 
+  const year = Math.floor((Math.max(1, safeNum(state?.week, 1)) - 1) / WEEKS_PER_YEAR) + 1;
+  const guestsMet = Object.keys(state?.guestsMet || {}).length;
+
   const progressMap = {
     tenants_3: occupiedCount,
     chem_2: chemCount,
@@ -7695,6 +8359,25 @@ export function getMilestonesStatus(state) {
     room_lv2_2: lv2Rooms,
     child_rent_1: localChildren,
     year3_clean: year3Clean,
+    guest_1: guestsMet,
+    guests_all: guestsMet,
+    tenants_12: occupiedCount,
+    storm_ready: safeNum(state?.stats?.stormReady, 0),
+    floor_8: floorsCount,
+    soi_4: Object.keys(state?.soiArcWeeks || {}).length,
+    couples_5: marriages,
+    year10_rating: year >= 10 && safeNum(state?.mapRating, 0) >= 4.5 ? 1 : 0,
+    year20_calm: year >= 20 && safeNum(state?.heat, 0) < 50 && safeNum(state?.pageRisk, 0) < 50 ? 1 : 0,
+    child_rent_5: localChildren,
+    room_lv2_8: lv2Rooms,
+    soi9_shop: getSoi9Shops(state).length,
+    soi9_projects: (state?.soi9?.projects || []).length,
+    secret_1: getSecrets(state).solved,
+    secret_lost_6: Object.keys(getSecrets(state).lost).length,
+    secret_ends_12: Object.keys(getSecrets(state).endings).length,
+    endless_full: state?.endlessMode && rooms.length >= 15 && occupiedCount === rooms.length ? 1 : 0,
+    endless_year70: state?.endlessMode ? year : 0,
+    endless_year100: state?.endlessMode ? year : 0,
   };
 
   const items = MILESTONE_DEFS.map((def) => {
@@ -7804,8 +8487,11 @@ export function acceptTenantQuest(state, chatId) {
   const chat = (next.chats || []).find((c) => c.id === chatId && c.kind === 'quest');
   if (!chat || chat.actionState !== 'pending') return { ok: false, error: 'QUEST_NOT_PENDING', state };
   const meta = chat.meta || {};
-  const deadlineWeek = Math.max(next.week + 1, Math.floor(safeNum(meta.deadlineWeek, next.week + 4)));
+  const deadlineWeek = Math.max(next.week + 4, Math.floor(safeNum(meta.deadlineWeek, next.week + 4)));
+  const remainWeeks = Math.max(1, deadlineWeek - next.week);
   chat.actionState = 'accepted';
+  chat.read = true;
+  chat.meta = { ...meta, deadlineWeek };
   if (!Array.isArray(next.activeQuests)) next.activeQuests = [];
   next.activeQuests.push({
     id: nextId(next, 'qst'),
@@ -7818,9 +8504,14 @@ export function acceptTenantQuest(state, chatId) {
     deadlineWeek,
     status: 'accepted',
   });
+  appendLineReplyPair(chat, next, 'quest_accept', meta.personId || null, {
+    weeks: remainWeeks,
+    deadline: deadlineWeek,
+    amount: safeNum(meta.rewardCash, 1000),
+  });
   pushLog(next, `รับคำขอพิเศษจาก ${chat.senderName || 'ลูกบ้าน'} (กำหนดเสร็จสัปดาห์ที่ ${deadlineWeek})`, 'event');
   checkAndCompleteQuests(next);
-  return { ok: true, state: next };
+  return { ok: true, state: next, deadlineWeek, remainWeeks };
 }
 
 export function declineTenantQuest(state, chatId) {
@@ -7828,6 +8519,9 @@ export function declineTenantQuest(state, chatId) {
   const chat = (next.chats || []).find((c) => c.id === chatId && c.kind === 'quest');
   if (!chat || chat.actionState !== 'pending') return { ok: false, error: 'QUEST_NOT_PENDING', state };
   chat.actionState = 'declined';
+  chat.threadStatus = 'resolved';
+  chat.read = true;
+  appendLineReplyPair(chat, next, 'quest_decline', chat.meta?.personId || null, {});
   pushLog(next, `ปฏิเสธคำขอพิเศษจาก ${chat.senderName || 'ลูกบ้าน'}`, 'info');
   return { ok: true, state: next };
 }
@@ -8397,8 +9091,10 @@ export function computeMonthlyUpkeep(state) {
   const adjFloorUpkeep = Math.max(0, Math.round(floorUpkeep * themeUpkeepMult));
   const rawTotal = adjFloorUpkeep + basementUpkeep + roomUpkeep + repairCost + seasonSurcharge;
   const mutatorSurcharge = state.mutator === 'permanent_flood' ? Math.round(rawTotal * 0.2) : 0;
-  const total = Math.max(0, Math.round((rawTotal + mutatorSurcharge) * (1 + relicUpkeepPct)));
+  const soi9Upkeep = getSoi9MonthlyUpkeep(state, activeData.soi9);
+  const total = Math.max(0, Math.round((rawTotal + mutatorSurcharge) * (1 + relicUpkeepPct))) + soi9Upkeep;
   return {
+    soi9Upkeep,
     floorBaseUpkeep: Math.round(floorBaseUpkeep * themeUpkeepMult),
     floorProgressiveUpkeep: Math.round(floorProgressiveUpkeep * themeUpkeepMult),
     floorUpkeep: adjFloorUpkeep,
@@ -8476,13 +9172,15 @@ export function computeMonthlyPreview(state) {
   }
   const staffMonthly = staffWeekly * 4;
   const upkeep = computeMonthlyUpkeep(state);
-  const netNormal = Math.round(rentTotal + f1Monthly - upkeep.total);
+  const soi9Monthly = getSoi9Effects(state, activeData.soi9, getSeasonInfo(state.week, state.mutator)).income * 4;
+  const netNormal = Math.round(rentTotal + f1Monthly + soi9Monthly - upkeep.total);
   const netWithBribe = Math.round(netNormal + bribeProjected);
   const willShortfall = safeNum(state.cash, 0) + netNormal < 0;
 
   return {
     rentTotal: Math.round(rentTotal),
     f1Monthly: Math.round(f1Monthly),
+    soi9Monthly,
     bribeProjected: Math.round(bribeProjected),
     staffMonthly,
     upkeep,
@@ -8492,6 +9190,284 @@ export function computeMonthlyPreview(state) {
     activeBribeRooms,
     heatPerWeekProjected: Number(heatPerWeekProjected.toFixed(1)),
   };
+}
+
+/* ---------- Soi 9 neighbourhood (rules live in soi9.js) ---------- */
+
+export function getSoi9Data() {
+  return activeData.soi9;
+}
+
+function withSoi9(state) {
+  const next = cloneState(state);
+  if (!next.soi9) next.soi9 = createSoi9State();
+  return next;
+}
+
+/** Buys the land of one plot and opens the shop that belongs there. */
+export function buySoi9Plot(state, plotIndex) {
+  const i = Number(plotIndex);
+  const meta = getShopMeta(activeData.soi9, SOI9_SHOP_IDS[i]);
+  if (!Number.isInteger(i) || !meta) return { ok: false, error: 'INVALID_PLOT', state };
+  if (getSoi9Plots(state)[i]) return { ok: false, error: 'ALREADY_OWNED', state };
+  if (meta.comingSoon) return { ok: false, error: 'NOT_OPEN', state };
+  const cost = getPlotPrice(state, activeData.soi9, i);
+  const next = withSoi9(state);
+  const pay = spendCash(next, cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+  next.soi9.plots[i] = createShopPlot(activeData.soi9, meta.id);
+  refreshSoi9Wish(next, i);
+  pushLog(next, `ซื้อที่ดินเปิด${meta.name}ในซอย 9 (-${cost.toLocaleString()} บาท)`, 'build');
+  return { ok: true, state: next, cost, shop: meta };
+}
+
+/** Puts an item into a shop slot (null = back to storage). A new item is paid once, moving is free. */
+export function placeSoi9Item(state, plotIndex, slot, itemId = null) {
+  const i = Number(plotIndex);
+  const plot = getSoi9Plots(state)[i];
+  if (!plot) return { ok: false, error: 'NOT_OWNED', state };
+  const layout = arrangeLayout(activeData.soi9, plot, Number(slot), itemId);
+  if (!layout) return { ok: false, error: 'INVALID_SLOT', state };
+  const item = itemId === null ? null : getShopItem(activeData.soi9, plot.shopId, itemId);
+  const next = withSoi9(state);
+  const target = next.soi9.plots[i];
+  let cost = 0;
+  if (item && !target.owned.includes(item.id)) {
+    cost = item.cost;
+    const pay = spendCash(next, cost);
+    if (!pay.ok) return { ok: false, error: pay.error, state };
+    target.owned.push(item.id);
+    pushLog(next, `ซื้อ${item.name}ไว้ใน${getShopMeta(activeData.soi9, plot.shopId).name} (-${cost.toLocaleString()} บาท)`, 'build');
+  }
+  target.layout = layout;
+  return { ok: true, state: next, cost, item, ...(item ? settleSoi9Play(next, target) : {}) };
+}
+
+function cheerDorm(next, amount) {
+  for (const p of Object.values(next.persons || {})) {
+    if (p?.status === 'active') p.mood = clamp(safeNum(p.mood, 50) + amount, 0, 100);
+  }
+}
+
+/** After a move: notes new pairs in the book and serves the person whose stall just came out. */
+function settleSoi9Play(next, plot) {
+  const data = activeData.soi9;
+  const meta = getPlayMeta(data, plot.shopId);
+  if (!meta) return {};
+  plot.play = getPlay(plot);
+  const themesBefore = getThemeList(data, plot).filter((t) => t.isOpen).map((t) => t.id);
+  const found = getActivePairs(data, plot).filter((x) => !plot.play.finds.includes(x.id));
+  for (const pair of found) {
+    plot.play.finds.push(pair.id);
+    pushLog(next, `เจอคู่เด็ดในตลาด: ${pair.name}`, 'event');
+  }
+  if (found.length > 0) cheerDorm(next, meta.findMood);
+  const wish = getShopWish(next, data, plot);
+  const served = wish && getPlacedItems(data, plot).includes(wish.item.id) ? wish : null;
+  if (served) {
+    served.person.mood = clamp(safeNum(served.person.mood, 50) + meta.wishMood, 0, 100);
+    plot.play.served += getServedStep(next, data, plot);
+    plot.play.wish = null;
+    pushLog(next, `${served.person.name}ได้${served.item.name}สมใจ`, 'event');
+  }
+  const themes = getThemeList(data, plot).filter((t) => t.isOpen && !themesBefore.includes(t.id));
+  return { found, served, themes };
+}
+
+/** A wish waits until it is served or too old. The next one comes with a new week. */
+function refreshSoi9Wish(next, plotIndex) {
+  const plot = next.soi9.plots[plotIndex];
+  if (!getPlayMeta(activeData.soi9, plot?.shopId) || !isWishOver(next, activeData.soi9, plot)) return;
+  plot.play = getPlay(plot);
+  plot.play.wish = pickShopWish(next, activeData.soi9, plot, chatStableHash(`${next.seed}:${next.week}:wish:${plot.shopId}`));
+}
+
+export function getSoi9DartsFriend(state) {
+  return getDartsFriend(state, chatStableHash(`${state.seed}:${state.week}:darts`));
+}
+
+/** Ends the balloon game of this week. The prize is a good mood and a doll, never cash. */
+export function finishSoi9Darts(state, plotIndex, hits) {
+  const i = Number(plotIndex);
+  const status = getDartsStatus(state, activeData.soi9, getSoi9Plots(state)[i]);
+  if (!status.ok) return { ok: false, error: status.reason, state };
+  const next = withSoi9(state);
+  const plot = next.soi9.plots[i];
+  const { dolls } = getPlayMeta(activeData.soi9, plot.shopId);
+  const darts = getDartsRules(next, activeData.soi9, plot);
+  const score = clamp(Math.floor(safeNum(hits, 0)), 0, darts.throws);
+  plot.play = getPlay(plot);
+  const themesBefore = getThemeList(activeData.soi9, plot).filter((t) => t.isOpen).map((t) => t.id);
+  plot.play.playWeek = next.week;
+  const friend = getSoi9DartsFriend(next);
+  if (friend) friend.mood = clamp(safeNum(friend.mood, 50) + darts.mood, 0, 100);
+  if (score === darts.throws) cheerDorm(next, darts.perfectMood);
+  const doll = score >= darts.dollAt ? dolls.find((d) => !plot.play.dolls.includes(d.id)) || null : null;
+  if (doll) {
+    plot.play.dolls.push(doll.id);
+    pushLog(next, `ปาโป่งได้ตุ๊กตา${doll.name}`, 'event');
+  }
+  const themes = getThemeList(activeData.soi9, plot).filter((t) => t.isOpen && !themesBefore.includes(t.id));
+  return { ok: true, state: next, score, friend, doll, themes };
+}
+
+/** Runs one change of the play record and tells which looks it opened. */
+function changeSoi9Play(state, plotIndex, change) {
+  const next = withSoi9(state);
+  const plot = next.soi9.plots[Number(plotIndex)];
+  plot.play = { ...getPlay(plot) };
+  const openThemes = () => getThemeList(activeData.soi9, plot).filter((t) => t.isOpen);
+  const before = openThemes().map((t) => t.id);
+  const extra = change(next, plot, plot.play);
+  return { ok: true, state: next, ...extra, themes: openThemes().filter((t) => !before.includes(t.id)) };
+}
+
+/** Ends a grill round. Every round can set a new best, a good one is shared with the dorm once a week. */
+export function finishSoi9Grill(state, plotIndex, points) {
+  const status = getGrillStatus(state, activeData.soi9, getSoi9Plots(state)[Number(plotIndex)]);
+  if (!status.ok) return { ok: false, error: status.reason, state };
+  return changeSoi9Play(state, plotIndex, (next, plot, play) => {
+    const { grill } = getPlayMeta(activeData.soi9, plot.shopId);
+    const score = clamp(Math.floor(safeNum(points, 0)), 0, maxCookScore(grill));
+    const isBest = score > play.grillBest;
+    const isShared = status.canShare && score >= grill.shareAt;
+    if (isBest) play.grillBest = score;
+    if (isShared) {
+      play.grillWeek = next.week;
+      cheerDorm(next, grill.mood);
+      pushLog(next, 'ย่างหมูปิ้งแจกทั้งหอ', 'event');
+    }
+    return { score, isBest, isShared };
+  });
+}
+
+export function getSoi9FortuneOptions(state, plotIndex) {
+  return getFortuneOptions(state, activeData.soi9, getSoi9Plots(state)[Number(plotIndex)], chatStableHash);
+}
+
+/** Turns one of the three cards. Its help lasts for this week. */
+export function drawSoi9Card(state, plotIndex, spot) {
+  const status = getFortuneStatus(state, activeData.soi9, getSoi9Plots(state)[Number(plotIndex)]);
+  if (!status.ok) return { ok: false, error: status.reason, state };
+  const options = getSoi9FortuneOptions(state, plotIndex);
+  const card = options[Number(spot)];
+  if (!card) return { ok: false, error: 'INVALID_CARD', state };
+  return changeSoi9Play(state, plotIndex, (next, plot, play) => {
+    const isNew = !play.cards.includes(card.id);
+    if (isNew) play.cards = [...play.cards, card.id];
+    play.card = { week: next.week, id: card.id };
+    if (card.effect.mood) cheerDorm(next, card.effect.mood);
+    pushLog(next, `หมอดูเปิดไพ่${card.name}: ${card.use}`, 'event');
+    return { card, options, isNew };
+  });
+}
+
+/** Listens to the next story in the market. A story about a habit is noted on the resident. */
+export function hearSoi9News(state, plotIndex) {
+  const data = activeData.soi9;
+  const current = getSoi9Plots(state)[Number(plotIndex)];
+  if (getNewsStatus(state, data, current).left <= 0) return { ok: false, error: 'NO_NEWS', state };
+  return changeSoi9Play(state, plotIndex, (next, plot, play) => {
+    const teller = getNewsTeller(data, plot);
+    const { person = null, ...story } = pickNews(next, data, plot, chatStableHash(`${next.seed}:${next.week}:news:${play.news}`), {
+      isHiding: (p) => hasActiveSecretTrait(p) && !p.hiddenRevealed && !isPetRuleExempt(next, p.secretTrait) && Boolean(getSecretTraitMeta(p.secretTrait)),
+      secretMeta: getSecretTraitMeta,
+      traitMeta: (id) => (activeData.traits?.traits || []).find((t) => t.id === id) || null,
+      floorOf: (p) => next.rooms[next.households[p.householdId]?.roomId]?.floor || null,
+    });
+    if (story.traitId) person.revealedTraits = [...(person.revealedTraits || []), story.traitId];
+    play.newsCount = getNewsStatus(next, data, plot).heard + 1;
+    play.newsWeek = next.week;
+    play.news += 1;
+    pushLog(next, `ข่าวในตลาด: ${story.text}`, 'event');
+    return { news: { ...story, teller, personId: person?.id || null } };
+  });
+}
+
+export function setSoi9Theme(state, plotIndex, themeId) {
+  const i = Number(plotIndex);
+  const theme = getThemeList(activeData.soi9, getSoi9Plots(state)[i]).find((t) => t.id === themeId);
+  if (!theme?.isOpen) return { ok: false, error: 'THEME_LOCKED', state };
+  const next = withSoi9(state);
+  next.soi9.plots[i].play = { ...getPlay(next.soi9.plots[i]), theme: theme.id };
+  return { ok: true, state: next, theme };
+}
+
+export function upgradeSoi9Shop(state, plotIndex) {
+  const plot = getSoi9Plots(state)[Number(plotIndex)];
+  if (!plot?.shopId) return { ok: false, error: 'NO_SHOP', state };
+  if (plot.level >= SOI9_MAX_LEVEL) return { ok: false, error: 'MAX_LEVEL', state };
+  const level = plot.level + 1;
+  const meta = getShopMeta(activeData.soi9, plot.shopId);
+  const cost = getShopLevelCost(activeData.soi9, plot.shopId, level);
+  const next = withSoi9(state);
+  const pay = spendCash(next, cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+  next.soi9.plots[Number(plotIndex)].level = level;
+  pushLog(next, `ขยาย${meta.name}เป็นขั้น ${level} (-${cost.toLocaleString()} บาท)`, 'build');
+  return { ok: true, state: next, cost, shop: meta, level };
+}
+
+export function buySoi9Project(state, projectId) {
+  const meta = (activeData.soi9.projects || []).find((p) => p.id === projectId);
+  if (!meta) return { ok: false, error: 'UNKNOWN_PROJECT', state };
+  if (hasSoi9Project(state, projectId)) return { ok: false, error: 'ALREADY_OWNED', state };
+  const next = withSoi9(state);
+  const pay = spendCash(next, meta.cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+  next.soi9.projects.push(projectId);
+  pushLog(next, `ทำ${meta.name}เสร็จแล้ว (-${meta.cost.toLocaleString()} บาท)`, 'build');
+  return { ok: true, state: next, project: meta };
+}
+
+export function holdSoi9Festival(state, festivalId) {
+  const meta = (activeData.soi9.festivals || []).find((x) => x.id === festivalId);
+  if (!meta) return { ok: false, error: 'UNKNOWN_FESTIVAL', state };
+  if (!getFestivalStatus(state, WEEKS_PER_YEAR).ready) return { ok: false, error: 'FESTIVAL_NOT_READY', state };
+  const next = withSoi9(state);
+  const pay = spendCash(next, meta.cost);
+  if (!pay.ok) return { ok: false, error: pay.error, state };
+  cheerDorm(next, safeNum(meta.mood, 0));
+  applyPageRiskDelta(next, safeNum(meta.pageRisk, 0));
+  if (meta.bonusApplicant) {
+    const hrRng = createHrRng(next.hrRngState);
+    next.applicants = [generateApplicant(next, hrRng, { cleanGuarantee: true }), ...(next.applicants || [])].slice(0, 6);
+    next.hrRngState = hrRng.getState();
+  }
+  next.soi9.festivalWeek = next.week;
+  next.soi9.festivalId = meta.id;
+  next.soi9.festivalCount += 1;
+  pushLog(next, `จัด${meta.name}ในซอย 9 (-${meta.cost.toLocaleString()} บาท)`, 'event');
+  return { ok: true, state: next, festival: meta };
+}
+
+export function getSoi9Visitors(state, timeOfDay, max) {
+  return pickSoi9Visitors(state, activeData.soi9, timeOfDay, chatStableHash, max);
+}
+
+/** Weekly shop income and effects. Uses no RNG, so games without shops play out exactly as before. */
+function applySoi9Week(next, season) {
+  const fx = getSoi9Effects(next, activeData.soi9, season);
+  if (getSoi9Shops(next).length === 0) return fx;
+  next.cash = Math.round(next.cash + fx.income);
+  next.soi9.monthIncome = Math.round(safeNum(next.soi9.monthIncome, 0) + fx.income);
+  next.soi9.plots.forEach((plot, i) => { if (plot) refreshSoi9Wish(next, i); });
+  if (fx.pageRisk !== 0) applyPageRiskDelta(next, fx.pageRisk);
+  for (const p of Object.values(next.persons || {})) {
+    if (p?.status !== 'active') continue;
+    const d = getSoi9MoodDelta(p, fx);
+    if (d !== 0) p.mood = clamp(safeNum(p.mood, 50) + d, 0, 100);
+  }
+  return fx;
+}
+
+function tryStartSoi9Event(next) {
+  const ev = pickSoi9Event(next, activeData.soi9, chatStableHash(`${next.seed}:${next.week}:soi9`));
+  if (!ev) return;
+  next.pendingEvent = ev;
+  next.soi9.lastEventWeek = next.week;
+  const id = ev.eventId.slice('soi9_'.length);
+  next.soi9.recentEvents = [id, ...(next.soi9.recentEvents || []).filter((x) => x !== id)].slice(0, 5);
 }
 
 export function tickWeek(state) {
@@ -8637,6 +9613,7 @@ export function tickWeek(state) {
       if (p && p.status === 'active') p.mood = clamp(safeNum(p.mood, 50) + relicBonuses.weeklyMood, 0, 100);
     }
   }
+  const soi9Fx = applySoi9Week(next, season);
   // v0.3.0: B1 storage weekly chance to discover a locked relic
   const hasB1Storage = Array.isArray(next.communal?.B1) && next.communal.B1.some((it) => it && it.id === 'storage');
   if (hasB1Storage && rand.chance(0.12)) {
@@ -9312,7 +10289,7 @@ export function tickWeek(state) {
       : (pol === 'allow'
         ? Math.min(10, 2 + overflowCount)
         : Math.min(MAX_WEEKLY_CURB_RISK_ADD - 3, 3 + overflowCount * 2));
-    const riskAdd = Math.max(1, Math.round(rawRiskAdd * guardMult));
+    const riskAdd = Math.max(1, Math.round((rawRiskAdd + soi9Fx.curbRisk) * guardMult));
     next.parking.curbRisk = clamp(Number((next.parking.curbRisk + riskAdd).toFixed(1)), 0, 100);
 
     if (pol === 'fine') {
@@ -9713,13 +10690,15 @@ export function tickWeek(state) {
     const fineMonthly = Math.round(safeNum(next.monthlyFineIncome, 0));
     const staffMonthly = Math.round(safeNum(next.monthlyStaffPaid, 0));
     const eventExpenseMonthly = Math.round(safeNum(next.monthlyEventExpense, 0));
-    const netTotal = Math.round(rentTotal + f1Monthly + bribeMonthly + fineMonthly - upkeepInfo.total);
+    const soi9Monthly = Math.round(safeNum(next.soi9?.monthIncome, 0));
+    const netTotal = Math.round(rentTotal + f1Monthly + soi9Monthly + bribeMonthly + fineMonthly - upkeepInfo.total);
 
     monthlyReport = {
       month: Math.floor(next.week / 4),
       week: next.week,
       rentTotal,
       f1Monthly,
+      soi9Monthly,
       bribeMonthly,
       fineMonthly,
       upkeep: upkeepInfo.total,
@@ -9738,6 +10717,7 @@ export function tickWeek(state) {
     };
     next.lastMonthlyReport = monthlyReport;
     next.monthlyF1Income = 0;
+    if (next.soi9) next.soi9.monthIncome = 0;
     next.monthlyBribeIncome = 0;
     next.monthlyFineIncome = 0;
     next.monthlyStaffPaid = 0;
@@ -9837,6 +10817,7 @@ export function tickWeek(state) {
       if (id === 'soi9_pet_contest' && !hasPetActivity) return false;
       if ((id === 'tv_legend_dorm' || id === 'series_shoot_floor') && curYear < 15) return false;
       if (id === 'landlord_assoc_contest' && curYear < 20) return false;
+      if ((id === 'soi_outage' || id === 'summer_brownout_crisis') && hasSoi9Project(next, 'cables')) return false;
       if (id === 'alumni_homecoming' && curYear < 15 && (!Array.isArray(next.alumni) || next.alumni.length === 0)) return false;
       return true;
     });
@@ -9854,7 +10835,9 @@ export function tickWeek(state) {
     if (next.activeArc && next.dormRules?.allowPets && PET_BAN_ARC_IDS.has(next.activeArc.arcId)) {
       next.activeArc = null;
     }
-    if (next.activeArc && next.week >= next.activeArc.nextTriggerWeek) {
+    if (next.activeArc?.soi) {
+      if (next.week >= safeNum(next.activeArc.nextTriggerWeek, 0)) advanceSoiArc(next);
+    } else if (next.activeArc && next.week >= next.activeArc.nextTriggerWeek) {
       const arc = (activeData.arcs.arcs || []).find((a) => a.id === next.activeArc.arcId);
       const ep = arc?.episodes?.[next.activeArc.epIndex];
       if (arc && ep) {
@@ -9880,7 +10863,9 @@ export function tickWeek(state) {
         return Object.values(next.persons).some((p) => p.status === 'active' && p.secretTrait === a.requireSecret);
       });
       const chosenArc = rand.pick(eligible);
-      if (chosenArc) {
+      if (tryStartSoiArc(next)) {
+        // a neighbourhood story takes this slot; the legacy arc stays available for later
+      } else if (chosenArc) {
         const targetRoom = Object.values(next.rooms).find((r) => r.householdId) || null;
         next.pendingEvent = {
           type: 'arc',
@@ -9893,6 +10878,11 @@ export function tickWeek(state) {
       }
     }
   }
+
+  if (!next.pendingEvent) tryStartSoi9Event(next);
+  tickSecrets(next);
+
+  pushGuestChats(next);
 
   // 7. Keep applicants topped up & cap unbounded history/archived persons
   ensureApplicantsForVacancy(next);
@@ -10061,6 +11051,7 @@ export function computeNetWorth(state) {
       total += Math.round(safeNum(pr.cost, 0));
     }
   }
+  total += getSoi9Value(state, activeData.soi9);
   return Number.isFinite(total) ? total : 0;
 }
 

@@ -9,6 +9,7 @@
 
 import { el, f, l, circle, R, CREAM } from './scene-kit.js';
 import { SHADOWBOX_PALETTE, RR, paperShape, shadeHex } from './shadowbox-kit.js';
+import { appendSignatureBody, appendSignatureHead } from './avatar-signature.js';
 
 export const CARRY_PROP_KEYS = Object.freeze([
   'convenience_bag',
@@ -339,6 +340,7 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false, tell = 
   root.appendChild(f(ARM_R, p.top));
   root.appendChild(f(ARM_R, SHADOW_INK, { opacity: 0.11 }));
   appendHandProp(root, p.prop);
+  appendSignatureBody(root, p.sig);
   root.appendChild(circle(76, 122, 6, skin));
 
   // Layer 8: Ears + Head + cheek shade + sunlit rim + inner bangs shadow + face (4 moods)
@@ -364,6 +366,7 @@ function buildCharacterLayers(lookInput, mood = 'main', isChild = false, tell = 
   root.appendChild(l('M41 13q9-3.5 18 0', '#FFFDF7', 1.1, { opacity: 0.45 }));
   for (const hAcc of headAccs) appendHeadAcc(root, hAcc);
   if (p.glasses) appendGlasses(root, p.glasses);
+  appendSignatureHead(root, p.sig);
 
   return root;
 }

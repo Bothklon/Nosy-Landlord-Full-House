@@ -111,6 +111,32 @@ const ICON_SHAPES = {
       'stroke-width': 1.2,
     }));
   },
+  star_empty: (g) => {
+    g.appendChild(sEl('polygon', {
+      points: '12,2.8 14.8,8.7 21.2,9.5 16.5,14 17.7,20.4 12,17.3 6.3,20.4 7.5,14 2.8,9.5 9.2,8.7',
+      fill: '#E8DFCE',
+      stroke: '#B4A78F',
+      'stroke-width': 1.2,
+    }));
+  },
+  pokdeng: (g) => {
+    // Upright fanned pair of playing cards (26x26 balanced with mama_cup, paper-cut crisp)
+    const backCard = sEl('g', { transform: 'rotate(-14 10 14)' });
+    backCard.append(
+      sEl('rect', { x: 4.5, y: 4.5, width: 10.5, height: 15, rx: 2, fill: '#14233C', opacity: 0.22 }),
+      sEl('rect', { x: 3.5, y: 3.5, width: 10.5, height: 15, rx: 2, fill: '#F7EFE0', stroke: '#14233C', 'stroke-width': 1.6 }),
+      sEl('polygon', { points: '8.8,8.2 11,11 8.8,13.8 6.6,11', fill: '#D95C66' })
+    );
+    const frontCard = sEl('g', { transform: 'rotate(11 15 13)' });
+    frontCard.append(
+      sEl('rect', { x: 10.5, y: 5.5, width: 10.5, height: 15, rx: 2, fill: '#14233C', opacity: 0.22 }),
+      sEl('rect', { x: 9.5, y: 4.5, width: 10.5, height: 15, rx: 2, fill: '#FFFDF7', stroke: '#14233C', 'stroke-width': 1.6 }),
+      sEl('path', { d: 'M14.7 8.4 C16.3 10.2 17.5 11.4 17.5 12.7 C17.5 13.8 16.6 14.5 15.6 14.5 C15.2 14.5 14.9 14.3 14.7 14 C14.5 14.3 14.2 14.5 13.8 14.5 C12.8 14.5 11.9 13.8 11.9 12.7 C11.9 11.4 13.1 10.2 14.7 8.4 Z', fill: '#14233C' }),
+      sEl('path', { d: 'M14.7 13.8 L13.4 16.3 H16 Z', fill: '#14233C' }),
+      sEl('circle', { cx: 12.2, cy: 7.4, r: 1, fill: '#D95C66' })
+    );
+    g.append(backCard, frontCard);
+  },
   trophy: (g) => {
     g.append(
       sEl('path', { d: 'M7 4.5 H17 V10.5 C17 13.5 14.8 15.8 12 15.8 C9.2 15.8 7 13.5 7 10.5 Z', fill: '#F2C14E', stroke: '#9B6E14', 'stroke-width': 1.4 }),
@@ -287,6 +313,12 @@ const ICON_SHAPES = {
       sEl('path', { d: 'M6 11.5 V18.2 C6 19.2 6.8 20 7.8 20 H16.2 C17.2 20 18 19.2 18 18.2 V11.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.1, 'stroke-linecap': 'round' })
     );
   },
+  refresh: (g) => {
+    g.append(
+      sEl('path', { d: 'M19.2 12 A7.2 7.2 0 1 1 17.1 6.9', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round' }),
+      sEl('path', { d: 'M17.2 3.8 V7.5 H13.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+    );
+  },
   book: (g) => {
     g.append(
       // Crisp outer dark navy cover silhouette with center spine notch
@@ -348,15 +380,6 @@ const ICON_SHAPES = {
       sEl('circle', { cx: 18.2, cy: 18.2, r: 4.1, fill: '#14233C', opacity: 0.18 }),
       sEl('circle', { cx: 17.5, cy: 17.5, r: 4.1, fill: '#F2C14E' }),
       sEl('circle', { cx: 17.5, cy: 17.5, r: 2.4, fill: '#FFF5DC' })
-    );
-  },
-  pokdeng: (g) => {
-    g.append(
-      sEl('rect', { x: 4.4, y: 4.9, width: 12.5, height: 16.5, rx: 2.2, fill: '#14233C', opacity: 0.18 }),
-      sEl('rect', { x: 3.5, y: 4, width: 12.5, height: 16.5, rx: 2.2, fill: '#1D3C52' }),
-      sEl('rect', { x: 8.9, y: 3.9, width: 12.5, height: 17.5, rx: 2.2, fill: '#14233C', opacity: 0.18 }),
-      sEl('rect', { x: 8, y: 3, width: 12.5, height: 17.5, rx: 2.2, fill: '#FFFDF8' }),
-      sEl('path', { d: 'M14.25 15.2 C14.25 15.2 10.6 12.6 10.6 10.3 C10.6 9 11.6 8.1 12.8 8.1 C13.5 8.1 14 8.5 14.25 9 C14.5 8.5 15 8.1 15.7 8.1 C16.9 8.1 17.9 9 17.9 10.3 C17.9 12.6 14.25 15.2 14.25 15.2 Z', fill: '#D95C66' })
     );
   },
   suit_spade: (g) => {
@@ -481,6 +504,38 @@ const ICON_SHAPES = {
       // Red Thai chili paper cut
       sEl('path', { d: 'M5 17.8 C4.8 12.2 8.2 7.2 13.6 5.6 C12.4 9.8 10.6 14.2 6.8 18.2 C6 18.8 5 18.5 5 17.8 Z', fill: '#D95C66' }),
       sEl('path', { d: 'M13.2 5.8 C14.4 4.2 16 3.8 17.2 4.6', fill: 'none', stroke: '#2A727E', 'stroke-width': 1.8, 'stroke-linecap': 'round' })
+    );
+  },
+  photo: (g) => {
+    g.append(
+      sEl('rect', { x: 3.5, y: 5, width: 17, height: 14, rx: 2.2, fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }),
+      sEl('circle', { cx: 8.5, cy: 9.5, r: 1.6, fill: 'currentColor' }),
+      sEl('path', { d: 'M4.5 17 L9.5 12.5 L13 15.5 L16 12 L19.5 17', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+    );
+  },
+  coffee: (g) => {
+    g.append(
+      sEl('path', { d: 'M4.5 9.5 H16 V15.5 C16 18 14 20 11.5 20 H9 C6.5 20 4.5 18 4.5 15.5 Z', fill: 'currentColor' }),
+      sEl('path', { d: 'M16 11 H18.2 C19.5 11 20.5 12 20.5 13.3 C20.5 14.6 19.5 15.6 18.2 15.6 H16', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round' }),
+      sEl('path', { d: 'M7.5 6.8 C7.5 5.4 8.7 5.2 8.7 3.8 M11.5 6.8 C11.5 5.4 12.7 5.2 12.7 3.8', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round' })
+    );
+  },
+  download: (g) => {
+    g.append(
+      sEl('path', { d: 'M12 4.5 V14.5 M8 11 L12 15 L16 11', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M5 17.5 V19 C5 19.6 5.4 20 6 20 H18 C18.6 20 19 19.6 19 19 V17.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round' })
+    );
+  },
+  eye: (g) => {
+    g.append(
+      sEl('path', { d: 'M2.5 12 C4.8 7.8 8.2 6 12 6 C15.8 6 19.2 7.8 21.5 12 C19.2 16.2 15.8 18 12 18 C8.2 18 4.8 16.2 2.5 12 Z', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linejoin': 'round' }),
+      sEl('circle', { cx: 12, cy: 12, r: 3, fill: 'currentColor' })
+    );
+  },
+  eye_off: (g) => {
+    g.append(
+      sEl('path', { d: 'M3 12 C5.2 8 8.4 6.2 12 6.2 C15.6 6.2 18.8 8 21 12 C18.8 16 15.6 17.8 12 17.8 C8.4 17.8 5.2 16 3 12 Z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9, 'stroke-linejoin': 'round', opacity: 0.72 }),
+      sEl('path', { d: 'M4.5 19.5 L19.5 4.5', fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linecap': 'round' })
     );
   },
 };
@@ -1143,5 +1198,212 @@ export function createMamaPotSvg(recipeId = 'egg', stage = 'idle') {
     sEl('path', { d: 'M114 49 L162 63', stroke: '#B86E4B', 'stroke-width': 3.2, 'stroke-linecap': 'round' })
   );
 
+  return svg;
+}
+
+/**
+ * Round 3: Crisp 26x26 playing-card suit SVGs (currentColor, zero emoji).
+ */
+const POKDENG_SUIT_PATHS = {
+  spades: 'M13 3C13 3 5 10.2 5 15.2C5 18 7.1 20 9.6 20C11.1 20 12.2 19.3 13 18.2C13.8 19.3 14.9 20 16.4 20C18.9 20 21 18 21 15.2C21 10.2 13 3 13 3ZM11 20L9.5 23.5H16.5L15 20H11Z',
+  hearts: 'M13 22.5L11.6 21.2C6.6 16.7 3.5 13.8 3.5 10.2C3.5 7.2 5.8 5 8.8 5C10.5 5 12.1 5.8 13 7.1C13.9 5.8 15.5 5 17.2 5C20.2 5 22.5 7.2 22.5 10.2C22.5 13.8 19.4 16.7 14.4 21.2L13 22.5Z',
+  diamonds: 'M13 3L21 13L13 23L5 13L13 3Z',
+  clubs: 'M13 4C10.8 4 9 5.8 9 8C9 9.1 9.5 10.1 10.2 10.8C9.6 10.5 8.9 10.3 8.2 10.3C6 10.3 4.2 12.1 4.2 14.3C4.2 16.5 6 18.3 8.2 18.3C9.8 18.3 11.2 17.4 11.8 16L10.3 22.5H15.7L14.2 16C14.8 17.4 16.2 18.3 17.8 18.3C20 18.3 21.8 16.5 21.8 14.3C21.8 12.1 20 10.3 17.8 10.3C17.1 10.3 16.4 10.5 15.8 10.8C16.5 10.1 17 9.1 17 8C17 5.8 15.2 4 13 4Z',
+};
+
+export function createSuitIcon(suitId, size = 26, extraClass = '') {
+  const svg = sEl('svg', {
+    viewBox: '0 0 26 26',
+    width: size,
+    height: size,
+    fill: 'currentColor',
+    class: extraClass ? `ui-svg-icon pd-suit-svg ${extraClass}` : 'ui-svg-icon pd-suit-svg',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  svg.appendChild(sEl('path', { d: POKDENG_SUIT_PATHS[suitId] || POKDENG_SUIT_PATHS.spades }));
+  return svg;
+}
+
+/**
+ * Round 3: Crisp 32x32 Mama Cup recipe SVGs (ink stroke, zero emoji).
+ */
+export function createMamaRecipeIcon(recipeId, size = 32, extraClass = '') {
+  const svg = sEl('svg', {
+    viewBox: '0 0 32 32',
+    width: size,
+    height: size,
+    fill: 'none',
+    class: extraClass ? `ui-svg-icon mama-recipe-svg ${extraClass}` : 'ui-svg-icon mama-recipe-svg',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  if (recipeId === 'cheese_bomb') {
+    svg.append(
+      sEl('path', { d: 'M5 12L25 7L27 22H5V12Z', fill: '#FCD34D', stroke: '#22303D', 'stroke-width': 2, 'stroke-linejoin': 'round' }),
+      sEl('circle', { cx: 12, cy: 17, r: 2.2, fill: '#D99B38' }),
+      sEl('circle', { cx: 20, cy: 14, r: 1.8, fill: '#D99B38' }),
+      sEl('circle', { cx: 22, cy: 19, r: 1.5, fill: '#D99B38' })
+    );
+  } else if (recipeId === 'secret_broth') {
+    svg.append(
+      sEl('path', { d: 'M9 22C13 24.5 21 21.5 24 13C24.5 11.5 23.5 10 22 10C19.5 10 17.5 15 10.5 18.5C8.5 19.5 7.5 21 9 22Z', fill: '#D95C66', stroke: '#22303D', 'stroke-width': 2, 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M22.5 10.5C23.5 8 25 7 26.5 7', stroke: '#237A57', 'stroke-width': 2.2, 'stroke-linecap': 'round' }),
+      sEl('circle', { cx: 11, cy: 11, r: 4, fill: '#A3DE83', stroke: '#22303D', 'stroke-width': 1.8 })
+    );
+  } else {
+    svg.append(
+      sEl('path', { d: 'M7 18C6 12.5 10.5 7 16.5 7.5C22.5 8 26.5 13 25 18.5C23.5 24 18 25.5 12.5 24C9 23 7.5 21 7 18Z', fill: '#FFFDF7', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('circle', { cx: 16.5, cy: 16, r: 5.5, fill: '#F59E0B', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('circle', { cx: 15, cy: 14.5, r: 1.5, fill: '#FEF3C7' })
+    );
+  }
+  return svg;
+}
+
+/**
+ * Round 3 (#18): Paper-cut line-art family tree SVG for empty state.
+ */
+export function createFamilyTreeEmptySvg() {
+  const svg = sEl('svg', {
+    viewBox: '0 0 120 72',
+    width: 120,
+    height: 72,
+    fill: 'none',
+    class: 'tree-empty-svg',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  svg.append(
+    // Orthogonal dashed family connectors
+    sEl('path', { d: 'M44 20 H76 M60 20 V38 M32 38 H88 M32 38 V52 M60 38 V52 M88 38 V52', stroke: '#8E8371', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-dasharray': '4 3' }),
+    // Parent nodes (top)
+    sEl('circle', { cx: 36, cy: 20, r: 10, fill: '#FFFDF7', stroke: '#2A727E', 'stroke-width': 2 }),
+    sEl('circle', { cx: 36, cy: 17.5, r: 3.2, fill: '#2A727E' }),
+    sEl('path', { d: 'M30.5 25.5 C31.5 22.5 40.5 22.5 41.5 25.5', stroke: '#2A727E', 'stroke-width': 1.8, 'stroke-linecap': 'round' }),
+    sEl('circle', { cx: 84, cy: 20, r: 10, fill: '#FFFDF7', stroke: '#D95C66', 'stroke-width': 2 }),
+    sEl('circle', { cx: 84, cy: 17.5, r: 3.2, fill: '#D95C66' }),
+    sEl('path', { d: 'M78.5 25.5 C79.5 22.5 88.5 22.5 89.5 25.5', stroke: '#D95C66', 'stroke-width': 1.8, 'stroke-linecap': 'round' }),
+    // Heart union dot
+    sEl('circle', { cx: 60, cy: 20, r: 4.5, fill: '#D99B38', stroke: '#FFFDF7', 'stroke-width': 1.5 }),
+    // Child placeholder slots (bottom)
+    sEl('circle', { cx: 32, cy: 56, r: 7.5, fill: '#F4EFE4', stroke: '#B5A992', 'stroke-width': 1.8, 'stroke-dasharray': '3 2' }),
+    sEl('circle', { cx: 60, cy: 56, r: 7.5, fill: '#F4EFE4', stroke: '#B5A992', 'stroke-width': 1.8, 'stroke-dasharray': '3 2' }),
+    sEl('circle', { cx: 88, cy: 56, r: 7.5, fill: '#F4EFE4', stroke: '#B5A992', 'stroke-width': 1.8, 'stroke-dasharray': '3 2' })
+  );
+  return svg;
+}
+
+/**
+ * Round 3 (#19): 58x58 paper-cut event stage illustration (zero blur, zero emoji).
+ */
+export function createEventStageSvg(evType = 'building_event', ev = null) {
+  const svg = sEl('svg', {
+    viewBox: '0 0 52 52',
+    width: 58,
+    height: 58,
+    fill: 'none',
+    class: 'event-stage-svg',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  const titleText = String(ev?.title || ev?.arcTitle || '');
+  const isWater = titleText.includes('น้ำ') || titleText.includes('ท่อ') || titleText.includes('รั่ว') || titleText.includes('ฝน');
+  if (evType === 'police_raid') {
+    svg.append(
+      sEl('path', { d: 'M26 6 L44 12.5 V26 C44 36.5 36.5 43.5 26 47 C15.5 43.5 8 36.5 8 26 V12.5 Z', fill: '#1D3C52', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('path', { d: 'M26 11 L39 15.8 V25.6 C39 33.2 33.4 38.5 26 41.4 C18.6 38.5 13 33.2 13 25.6 V15.8 Z', fill: '#2A727E' }),
+      sEl('polygon', { points: '26,16 28.8,22.8 36,23.4 30.5,28.2 32.2,35.4 26,31.5 19.8,35.4 21.5,28.2 16,23.4 23.2,22.8', fill: '#F2C14E' })
+    );
+  } else if (evType === 'page_expose') {
+    svg.append(
+      sEl('rect', { x: 8, y: 10, width: 36, height: 32, rx: 4, fill: '#FFFDF7', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('rect', { x: 13, y: 15, width: 13, height: 10, rx: 1.5, fill: '#D95C66' }),
+      sEl('rect', { x: 29, y: 16, width: 10, height: 3, rx: 1.5, fill: '#2A727E' }),
+      sEl('rect', { x: 29, y: 21, width: 10, height: 3, rx: 1.5, fill: '#2A727E' }),
+      sEl('rect', { x: 13, y: 29, width: 26, height: 3, rx: 1.5, fill: '#1D3C52' }),
+      sEl('rect', { x: 13, y: 35, width: 18, height: 3, rx: 1.5, fill: '#6DA8B0' })
+    );
+  } else if (evType === 'annual_award') {
+    svg.append(
+      sEl('path', { d: 'M15 10 H37 V23 C37 29.5 32 34.5 26 34.5 C20 34.5 15 29.5 15 23 Z', fill: '#F2C14E', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('path', { d: 'M15 14 H9 C9 20.5 11.5 24.5 15.5 25.5 M37 14 H43 C43 20.5 40.5 24.5 36.5 25.5', stroke: '#22303D', 'stroke-width': 2, 'stroke-linecap': 'round' }),
+      sEl('rect', { x: 22.5, y: 34.5, width: 7, height: 6, fill: '#D99B38', stroke: '#22303D', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 16, y: 40, width: 20, height: 5, rx: 2, fill: '#8B5A2B', stroke: '#22303D', 'stroke-width': 1.8 })
+    );
+  } else if (evType === 'deposit_drama') {
+    svg.append(
+      sEl('rect', { x: 10, y: 8, width: 32, height: 36, rx: 4, fill: '#FFFDF7', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('circle', { cx: 26, cy: 20, r: 7, fill: '#F2C14E', stroke: '#22303D', 'stroke-width': 1.8 }),
+      sEl('path', { d: 'M26 16 V24 M23.5 18.5 H28.5 M23.5 21.5 H28.5', stroke: '#22303D', 'stroke-width': 1.6, 'stroke-linecap': 'round' }),
+      sEl('rect', { x: 16, y: 31, width: 20, height: 3, rx: 1.5, fill: '#2A727E' }),
+      sEl('rect', { x: 16, y: 37, width: 14, height: 3, rx: 1.5, fill: '#D95C66' })
+    );
+  } else if (evType === 'arc') {
+    svg.append(
+      sEl('rect', { x: 8, y: 10, width: 36, height: 32, rx: 4, fill: '#FFFDF7', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('path', { d: 'M26 10 V42', stroke: '#22303D', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 12, y: 16, width: 10, height: 3, rx: 1.5, fill: '#2A727E' }),
+      sEl('rect', { x: 12, y: 22, width: 10, height: 3, rx: 1.5, fill: '#6DA8B0' }),
+      sEl('rect', { x: 12, y: 28, width: 8, height: 3, rx: 1.5, fill: '#6DA8B0' }),
+      sEl('polygon', { points: '35,16 37,21 42,21.5 38,24.8 39.2,30 35,27.2 30.8,30 32,24.8 28,21.5 33,21', fill: '#F2C14E', stroke: '#22303D', 'stroke-width': 1.4 })
+    );
+  } else if (isWater) {
+    // Leaking pipe + bold collars + layered water drops
+    svg.append(
+      sEl('rect', { x: 5, y: 15, width: 42, height: 10, rx: 2, fill: '#5F9DA6', stroke: '#22303D', 'stroke-width': 2.2 }),
+      sEl('rect', { x: 8, y: 17, width: 36, height: 3, rx: 1, fill: '#94C8CF' }),
+      sEl('rect', { x: 18, y: 12, width: 16, height: 16, rx: 3, fill: '#2A727E', stroke: '#22303D', 'stroke-width': 2.2 }),
+      sEl('path', { d: 'M23 16 H29', stroke: '#87BCC4', 'stroke-width': 2, 'stroke-linecap': 'round' }),
+      sEl('path', { d: 'M26 30 C26 30 19.5 37.5 19.5 41.2 C19.5 44.8 22.4 47.5 26 47.5 C29.6 47.5 32.5 44.8 32.5 41.2 C32.5 37.5 26 30 26 30 Z', fill: '#5BC0E6', stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('path', { d: 'M24.2 38.5 C23.2 40 23.2 42 24.4 43.2', stroke: '#FFFDF7', 'stroke-width': 1.8, 'stroke-linecap': 'round' }),
+      sEl('path', { d: 'M14 32 C14 32 10.5 36.2 10.5 38.5 C10.5 40.5 12 42 14 42 C16 42 17.5 40.5 17.5 38.5 C17.5 36.2 14 32 14 32 Z', fill: '#A8E0F4', stroke: '#22303D', 'stroke-width': 1.8 })
+    );
+  } else {
+    // General dorm incident / alert megaphone & house
+    svg.append(
+      sEl('polygon', { points: '26,8 44,41 8,41', fill: '#F2C14E', stroke: '#22303D', 'stroke-width': 2, 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M26 19 V30', stroke: '#22303D', 'stroke-width': 3, 'stroke-linecap': 'round' }),
+      sEl('circle', { cx: 26, cy: 35.5, r: 2.2, fill: '#D95C66' })
+    );
+  }
+  return svg;
+}
+
+/**
+ * Round 4 (#30): Vintage paper-cut editorial seal for 60-year Ending Newspaper front page.
+ */
+export function createNewspaperSealSvg(isBad = false) {
+  const svg = sEl('svg', {
+    viewBox: '0 0 64 64',
+    width: 60,
+    height: 60,
+    fill: 'none',
+    class: 'newspaper-seal-svg',
+    'aria-hidden': 'true',
+    focusable: 'false',
+  });
+  const ringFill = isBad ? '#FDE8EA' : '#FDF3D7';
+  const ringStroke = isBad ? '#B83640' : '#B57B1E';
+  const mainFill = isBad ? '#D95C66' : '#E5A93B';
+  svg.append(
+    sEl('circle', { cx: 32, cy: 32, r: 28, fill: ringFill, stroke: ringStroke, 'stroke-width': 2.5 }),
+    sEl('circle', { cx: 32, cy: 32, r: 23, fill: 'none', stroke: ringStroke, 'stroke-width': 1.5, 'stroke-dasharray': '3 2.5' })
+  );
+  if (isBad) {
+    svg.append(
+      sEl('polygon', { points: '32,16 46,43 18,43', fill: mainFill, stroke: '#22303D', 'stroke-width': 2, 'stroke-linejoin': 'round' }),
+      sEl('path', { d: 'M32 25 V34', stroke: '#FFFDF7', 'stroke-width': 2.8, 'stroke-linecap': 'round' }),
+      sEl('circle', { cx: 32, cy: 38.5, r: 1.9, fill: '#FFFDF7' })
+    );
+  } else {
+    svg.append(
+      sEl('path', { d: 'M22 18 H42 V29 C42 35 37.6 39.2 32 39.2 C26.4 39.2 22 35 22 29 Z', fill: mainFill, stroke: '#22303D', 'stroke-width': 2 }),
+      sEl('path', { d: 'M22 22 H17 C17 27.5 19.2 30.8 22.5 31.6 M42 22 H47 C47 27.5 44.8 30.8 41.5 31.6', stroke: '#22303D', 'stroke-width': 2, 'stroke-linecap': 'round' }),
+      sEl('rect', { x: 28.8, y: 39.2, width: 6.4, height: 5.2, fill: '#C88B24', stroke: '#22303D', 'stroke-width': 1.8 }),
+      sEl('rect', { x: 23, y: 44, width: 18, height: 4.5, rx: 1.8, fill: '#1D3C52', stroke: '#22303D', 'stroke-width': 1.8 }),
+      sEl('polygon', { points: '32,22 33.8,26 38,26.4 34.8,29.2 35.8,33.4 32,31.2 28.2,33.4 29.2,29.2 26,26.4 30.2,26', fill: '#FFFDF7' })
+    );
+  }
   return svg;
 }

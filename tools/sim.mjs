@@ -28,6 +28,7 @@ import {
   resolveDepositDrama,
   resolveBuildingEvent,
   resolveAnnualAward,
+  resolveCurbDrama,
   resolveRentDeferChat,
   replyJuristicChat,
   resolveMajorEvent,
@@ -191,6 +192,9 @@ function runSuite(label, runs, weeksPerRun, seedOffset, opts = {}) {
         if (res.ok) s = res.state;
       } else if (s.pendingEvent?.type === 'building_event') {
         const res = resolveBuildingEvent(s, s.cash >= 2500 ? 0 : 1);
+        if (res.ok) s = res.state;
+      } else if (s.pendingEvent?.type === 'curb_drama') {
+        const res = resolveCurbDrama(s, i % 2);
         if (res.ok) s = res.state;
       } else if (s.pendingEvent?.type === 'annual_award') {
         const res = resolveAnnualAward(s);
